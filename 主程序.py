@@ -2086,6 +2086,7 @@ def main():
                 "length": current_length,            # 长度：当前两方块中心距离
                 "default_length": rope_def["default_length"],  # (默认)长度：标准长度
                 "toughness": rope_def["toughness"],  # 韧性（小数）
+                "pull_exponent": rope_def["pull_exponent"],  # 拉力指数 x（当前长度-默认长度）的次方
                 "max_length": (rope_def["default_length"]
                                * (1.0 + rope_def["toughness"])),  # 最大可拉长长度
                 "will_break": rope_def["will_break"],  # 是否会断：0/1
@@ -2149,9 +2150,11 @@ def main():
                         b["vy"] -= uy * outward_speed * 0.5
                 elif dist > rope["default_length"]:
                     # 默认长度和最大长度之间：受"拉向绳子中心"的力。
-                    # 位移修正量 = 韧性 × 超出默认长度的大小 × 系数 × dt（乘算）。
+                    # 位移修正量 = 韧性 × (超出默认长度)^pull_exponent × 系数 × dt（乘算）。
+                    # pull_exponent 是每种绳子自己的属性。
                     stretch = dist - rope["default_length"]
-                    pull = (stretch * rope["toughness"]
+                    stretch_power = stretch ** rope["pull_exponent"]
+                    pull = (stretch_power * rope["toughness"]
                             * config.ROPE_PULL_COEF * dt)
                     if pull > 0:
                         mid_x = (a_cx + b_cx) * 0.5
