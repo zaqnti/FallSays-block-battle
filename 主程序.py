@@ -2149,9 +2149,10 @@ def main():
                         b["vy"] -= uy * outward_speed * 0.5
                 elif dist > rope["default_length"]:
                     # 默认长度和最大长度之间：受"拉向绳子中心"的力。
-                    # 拉长量越大，这一步往中心修正的位移越多。
+                    # 位移修正量 = 韧性 × 超出默认长度的大小 × 系数 × dt（乘算）。
                     stretch = dist - rope["default_length"]
-                    pull = stretch * min(1.0, config.ROPE_PULL_RATE * dt)
+                    pull = (stretch * rope["toughness"]
+                            * config.ROPE_PULL_COEF * dt)
                     if pull > 0:
                         mid_x = (a_cx + b_cx) * 0.5
                         mid_y = (a_cy + b_cy) * 0.5
