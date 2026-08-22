@@ -1,0 +1,3237 @@
+# -*- coding: utf-8 -*-
+"""
+方块战斗 —— 主程序（场景一：开始界面 + 初始方块运动）
+
+场景内容：
+    1. 一个白色的战斗矩形平台（窗口上半部分就是平台），像素卡通风格。
+       窗口下半部分是"面板"（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2），
+       只铺淡灰色基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）；战斗效果（方块、火焰区、墙壁）
+       不会越过下墙进入面板，只有血条、buff栏、伤害/回血数字可以穿过下墙
+       显示在面板里。面板还放了两样操作/信息控件：
+       左上角 = "暂停/继续"按钮（点一下整场比赛冻结，再点一下恢复，
+       开局前和打完后的按钮是灰色不可点的），
+       右上角 = 比赛计时器（点"开始游戏"时从 00:00.00 开始走，
+       暂停时停住，战斗结束停在最终数值，格式 分:秒，秒精确到 0.01 秒）。
+       两者的大小、颜色、文字全在 config.py 的
+       "面板：计时器与暂停按钮设置"里调。
+    2. 平台左侧有一个初始方块（block_1）。
+    3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
+    4. 鼠标移到判定区里，文字变暗；鼠标在判定区里左键点击，文字消失。
+    5. 点击后初始方块朝随机方向获得一个较慢的初速度，开始运动。
+6. 战斗场景摩擦阻力 = 0：方块获得初速度后，只要不撞墙、不撞别的方块，
+       速度就永远保持，不会自动慢慢减速、也不会自己停下。
+    7. 每个方块都有"碰撞箱"（正方形或圆形，图鉴里指定），四周墙壁也有碰撞箱。
+       方块撞到墙壁是"完全反弹"：速度方向反一下、速度大小完全不变（不损失移速）；
+       方块之间互相碰撞符合"现实的质量逻辑"：每个方块有自己的质量
+       （图鉴里的 mass，数字越大越重），碰撞时按"动量守恒"的完全弹性公式
+       临时交换速度——撞击那一刻，被撞的方块获得移速、撞人的方块失去移速，
+       按质量比例分配（重的方块变化小、轻的方块被弹得更远）。
+        这个速度变化是"临时的"：碰撞结束后每个方块的速度大小会快速回归
+        回自己的"巡航速度"（图鉴里的 speed，也就是开局时给它的初速度），
+        方向不变——所以方块不会越撞越快（临时提速很快被拉回），
+        也不会慢慢停下（速度永远朝自己的 speed 收敛）。回归快慢在
+        config.py 的 SPEED_RETURN_RATE 里调。
+        碰撞伤害还有"背面撞击减伤"：每个方块有一个朝向（它当前速度的主轴方向，
+        上/下/左/右），如果被撞时撞它的方块在它朝向的相反一侧（撞在"背面"），
+        它这次打出的碰撞伤害减半（系数在 config.py 的 BACK_HIT_DAMAGE_FACTOR 里调）。
+    8. 战斗场景摩擦阻力 = 0：方块只要不撞墙、不撞别的方块，速度就永远保持，
+       不会自己慢下来（想恢复摩擦规则就改 config.py 的"摩擦（阻力）规则"段说明）。
+    9. 方块身上盖着"贴图"文件夹里的贴图（PNG 格式），贴图正好罩住碰撞箱。
+    10. 还没点"开始游戏"时，可以用鼠标按住方块拖动摆放位置：
+        方块会朝鼠标方向缓缓移动，撞到墙壁或别的碰撞箱不会穿模，
+        而是顶着对方的边缘朝侧边滑过去（拖动速度在 config.py 里调）。
+        拖动时平台右上角会显示这个方块当前的坐标（拖动时实时更新，
+        松开后坐标留在右上角，直到下次拖动或开始游戏才消失），
+        方便把摆好的位置抄进 config.py 的参战名单里。
+    11. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
+        冰块（block_ice）撞到别的方块时只负责"给谁哪个状态、持续多久"，
+        具体效果（减速多少、掉多少血）全写在 config.py 的 状态图鉴（STATUS_DEFS）里。
+        每种状态用一个 id 存在方块字典的 "statuses" 里（has_status/get_status/
+        set_status/remove_status 四个函数统一管理），限时状态的剩余秒数存在
+        状态的 time_left 里，由施术者（冰块）把时长写进状态，状态本身没有固定时长。
+        冰块撞到目标的逻辑：
+        - 目标没有"冰-减速" → 施加 ice_slow_seconds 秒的"冰-减速"状态
+          （效果：贴图变蓝一些、速度减 30%、攻击力下降 20%）；
+        - 目标已经有"冰-减速" → 先删掉"冰-减速"，改而施加 freeze_seconds 秒的
+          "冰冻"状态（效果：贴图冰蓝、攻击力变 0、不能动、被撞会较飞，
+          冰冻结束掉"解冻伤害"）；
+        - 目标已经有"冰冻" → 不再重复施加（冰块再撞它时冻住时间延长 freeze_extend 秒）；
+        - 冰块自己免疫：有特殊技能（登记在 config.py 的 SPECIAL_ABILITIES 里）
+          的方块不会吃到状态。
+        冰冻方块撞到被冻住的方块的具体表现：
+        - 被冻住的方块被别的方块撞到：额外掉 5 点生命，并朝被撞的方向
+被撞飞（速度 = 撞它的方块的速度 × 0.6），撞飞的速度每半秒衰减 5，
+          撞它的方块会反弹（方向反一下）但速度大小不变；
+        - 冰块撞被冻住的方块时，冻住时间 +0.5 秒，并在"本次冻住期间
+          被冰块撞到的次数"上 +1（方块右上角会显示这个次数；
+          左上角会显示剩余冰冻时间，精确到 0.01 秒）；
+        - 冻住结束时间结束：自动解除，撞飞的速度清零；解冻那一刻还在动的话，
+          就按之前的运动方向恢复"被减速前"的速度，否则朝随机方向继续运动；
+          解冻损失 = 20 + 0.8% 最大生命 + （每被冰块撞一次多损失 0.45%
+          最大生命，最多叠到 20%）。
+
+    12. 结局：场上只剩 1 个方块时，自动进入"结局倒计时"（默认 3 秒，
+        在 config.py 的 VICTORY_DELAY 里调），倒计时结束就在窗口正中间
+        显示"xx胜利了！"（xx = 这个方块在参战名单里写的显示名字）；
+        如果倒计时结束时一个方块都不剩（同归于尽，或唯一幸存者也在
+        倒计时里死了），就显示"平局"。无论哪种结局，显示后整个
+        程序停止运行（方块不动、不扣血），但窗口保持打开，
+        用户仍可点叉号或按 ESC 关闭窗口。
+
+    13. 阵营（队伍）：还没点"开始游戏"时，把鼠标放到某个方块上，
+        按 A/B/C/D 键可把它编入 A/B/C/D 队（贴图边缘出现一圈
+        半透明的队伍颜色边框，颜色、粗细、不透明度都在 config.py
+        的"阵营（队伍）设置"里调），按 Q 键让它离开队伍。
+        开局后同一队伍的方块互相碰撞只弹开（位置和速度正常变化），
+        不掉血、不触发特殊技能。判定结局时一整个队伍算一个整体：
+        最后只剩某个队伍的方块（不管还剩几个）→ 显示"xx队胜利了！"；
+        只无障碍 → 显示"平局"。
+
+    14. buff栏（状态图标栏）：方块最下端 20% 的区域是一块看不见的 buff栏
+        （背景完全透明，只有图标不透明）。方块带的状态（buff）如果有图标
+        （状态图鉴 STATUS_DEFS 里登记了 icon），就按"从左到右、从上到下"
+        的顺序一格一格摆在 buff栏里，每格占 buff栏总面积的 5%（2 排 × 10 列
+        正好铺满）。状态消失时图标跟着消失，剩下的图标自动往前补位；
+        没有图标的（icon = None）不显示、也不占格子。
+        所有大小/开关在 config.py 的"buff栏（状态图标栏）设置"里调。
+
+15. 烧伤（burn）状态：带"等级 + 层数"的持续掉血状态。每过 config 的
+        tick_interval 秒（默认 2 秒）烧一次：扣 等级 × 烧伤系数 的血、层数 -1，
+        层数烧完自动结束。烧伤图标和普通 buff 一样进"buff栏（状态图标栏）"，
+        但在格子里占得比普通状态图标更大（格子边长 × config.BURN_ICON_GRID_RATIO，
+        默认 1.4 倍），并在图标上叠两个小数字：左下角 = 等级、右下角 = 层数
+        （黄橙色满不透明度 config.BURN_NUM_COLOR；想要的字号 = 图标大小 ×
+        BURN_NUM_FONT_SIZE_RATIO，程序会自动放大到正好填满图标：数字少就按
+        config 比例那么大，数字多就自动缩小到两个数字放下、绝不互相重叠）。施加用模块开头的
+        apply_burn(方块, 等级, 层数)；效果数值全在 config.STATUS_DEFS["burn"] 里调。
+        "获得 x 级 y 层的烧伤" = 累加：带着烧伤的方块再获得时等级 +x、层数 +y
+        （比如已是 3 级 2 层，再获得 5 级 3 层 → 8 级 5 层），
+        各夹在 max_level / max_stacks（默认 99）之间。
+
+16. 火焰方块（block_fire）与地面火焰区：
+        - 火焰方块撞到别的（非队友的）方块时：被撞方的烧伤
+          等级 +2、层数 +2（数值在 config.SPECIAL_ABILITIES["block_fire"]
+          里调），并在"碰撞中心"留下一团贴在地上的火焰（火焰区）。
+          烧伤会让所有方块获得（冰块、其他火焰方块也一样），
+          只有"伤害"被火焰方块免疫；
+        - 火焰方块无论撞到谁的方块（含同一个队伍的方块），撞上那一
+          刻都会给自己叠加烧伤等级、层数（数值同样在 config 的
+          SPECIAL_ABILITIES["block_fire"] 里调：self_burn_level /
+          self_burn_stacks，默认不加等级、层数 +2（每次撞人叠 2 层）。
+          它只免烧伤的"掉血"，所以给自己烧再多也不会掉血，
+          只是自己状态栏里的烧伤图标越来越亮；撞墙壁不算撞人，
+          不会触发这层"自己烧"。这层机制在"刚撞上"那一刻才触发
+        （两个方块一直叠着贴住时不会每步重复加）；
+        - 同一个队伍的火焰方块互相撞到：双方都不掉血、也不在碰撞中心
+          种火，但照样互相给对方叠加烧伤等级/层数（火焰方块只免疫烧伤的
+          "伤害"，获得烧伤照常，自家队伍的火烧到自家火方块也一样烧）。
+        - 火焰方块撞到墙壁时：也会留下一团火，但更大、更久——
+          半径 × fire_zone_wall_radius_multiplier（默认 1.5）、
+          持续 fire_zone_duration × fire_zone_wall_duration_multiplier
+          （默认 4 秒 × 1.5）；撞方块留下的火只持续 fire_zone_duration
+          （默认 4 秒）就熄灭；
+        - 火焰区有自己的 id（"fire_zone"），是独立对象：有圆心坐标、
+          触发半径、所属队伍（继承种下它的火方块的队伍）、剩余时间，
+          用"调用贴图"的方式画出来（不是等别的方块到达坐标才触发）——
+          每个物理步检查有哪个方块走进它的范围，方块一走进去就叠加烧伤
+          等级 +2、层数 +0（在范围里待着不重复触发，走出去再走进来
+          才会再触发）。队友（和种火方块同队伍）不触发——只有火焰方块
+          例外：任何队伍的火焰区都会给它叠加烧伤等级/层数；
+        - 火焰方块免疫"烧伤"的伤害：它被烧到不掉血，但烧伤的等级/层数
+          照常累积、层数照常烧完（状态本身照常运行）；
+        - 只有冰冻方块（block_ice）撞到被冻住的方块才会延长冰冻时间。
+
+    17. 烈焰升级（火焰方块 block_fire 专属机制）：
+        - 火焰方块身上的"烧伤等级 + 烧伤层数"同时达到条件时（数值在
+          config.py 的 FLAME_UPGRADE 里调，默认第 1 次 等级≥15 且 层数≥5、
+          第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20），
+          自动消耗掉它全部烧伤等级与层数（烧伤状态结束），完成 1 次升级；
+        - 升级必须按顺序 1 → 2 → 3，总共最多 3 次，升满后不再触发；
+        - 第 1 次：航行速度 speed +20，立即失去 10 点生命；
+          第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
+          第 3 次：受到的碰撞伤害（基础伤害）减 5，烧伤层数每次 -1 时恢复 5 生命；
+        - 只有火焰方块（block_fire）能升级，其他方块永远不会触发。
+          效果的触发、数值全部在 config.FLAME_UPGRADE 里调（主程序只负责执行）。
+        - 视觉反馈（"更换贴图"）：每次升级后，火焰方块画的贴图换成
+          "中心高亮区域更大一圈"的变体（越升级越亮），升满 3 次后整个
+          方块都变亮。高亮半径/亮度在 config.FLAME_UPGRADE 每次升级的
+          glow_radius / glow_strength 里调。
+
+     18. 图鉴编辑器（面板的"创建方块"界面）：
+        - 还没点"开始游戏"时，面板左下角有一个"创建方块"按钮；点一下，
+          面板的暂停按钮、计时器全部消失，左上角出现"返回"按钮，
+          config.py 图鉴里的每一种方块自动排进面板（从"返回"按钮的下面
+          一行开始，从左到右、从上到下，方块之间留固定空隙）；
+        - 编辑器里可以把战场上的方块按住拖进面板：松开鼠标那一刻方块从
+          战场上消失（从参战名单里移除）；也可以把面板里的图鉴方块拖进
+          战场：松开鼠标时在鼠标落点生成一个同属性的全新方块（松手还
+          在面板里 = 不生成，只是拿起来又放下）；
+        - 面板里所有图鉴方块只是"贴图"：没有碰撞箱，不碰撞、不掉血、
+          不触发技能；编辑器里拖动战场方块时（长按选中那张图起）它的
+          碰撞箱临时失效——不受墙壁阻挡、也不会顶开别的方块，
+          可以直接穿过去拖进面板。
+
+方块的一切数值属性（初速度、大小、颜色、质量、生命、攻击）都在 config.py 里。
+主程序只负责"随机方向"、"撞墙反向"和"碰撞（速度）结算"这三件事。
+
+运行方式：
+    双击游戏文件夹里的"启动游戏.bat"即可，不需要任何安装。
+    也可以用命令行手动运行：
+        runtime\python.exe 主程序.py
+
+小提示：
+    在命令行后面加上 --selftest 可以自动测试 1 秒后自动关闭，
+    用来快速检查运行环境是否正常。
+"""
+
+import sys          # sys 模块：用来读取命令行参数（比如 --selftest）
+import os           # os 模块：用来计算"主程序所在文件夹"的路径
+import random       # random 模块：用来产生随机方向
+import math         # math 模块：用来算随机方向的三角函数
+import pygame       # pygame 模块：整个游戏都用它来画窗口和动画
+import ctypes       # ctypes 模块：用来调用 Windows 系统自带的"藏窗口"功能
+
+# 把"主程序所在文件夹"（也就是 config.py 所在的位置）加入搜索路径。
+# 不写这行的话，嵌入式 Python 会找不到旁边的 config.py。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import config       # config 模块：所有能调的数值都在这个文件里
+import ptext        # ptext 模块：画文字的库（自动缓存、对齐、阴影，替代手写字体渲染）
+# 告诉 ptext 默认用什么字体（config.py 的 FONT_NAME 里调，默认微软雅黑）。
+# 这样下面所有 ptext.draw 都不用每次重复写字体名。
+ptext.DEFAULT_SYSFONT_NAME = config.FONT_NAME
+
+# 是否进入"自动测试模式"？
+# 方法是看命令行参数里有没有 --selftest 这个词
+IS_SELF_TEST = "--selftest" in sys.argv
+
+# 是否需要隐藏黑色控制台窗口？
+# 只有"启动游戏.bat"会传 --hide-console 这个词。
+# 手动用命令行运行程序时没有这个词，控制台窗口就正常保留，方便看报错。
+HIDE_CONSOLE = "--hide-console" in sys.argv
+
+
+def 显示或隐藏控制台(要显示):
+    """
+    显示或隐藏程序自己的黑色控制台窗口（Windows 专用功能）。
+
+    参数：
+        要显示 = True  → 把黑色窗口重新显示出来
+        要显示 = False → 把黑色窗口藏起来（只留游戏窗口）
+
+    原理：调用 Windows 系统自带的两个函数：
+        GetConsoleWindow() 找到"当前程序的控制台窗口"的编号
+        ShowWindow()       让这个窗口 显示/隐藏
+    """
+    try:
+        # 找到当前程序的控制台窗口编号（如果没有控制台窗口，结果是 0）
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:  # 只有确实存在黑色窗口时才动手
+            # 5 表示"显示"，0 表示"隐藏"（这是 Windows 的固定规定）
+            flag = 5 if 要显示 else 0
+            # 执行 显示/隐藏 动作
+            ctypes.windll.user32.ShowWindow(hwnd, flag)
+    except Exception:
+        pass  # 万一藏窗口失败也没关系，不影响游戏本身
+
+
+def has_status(ball, status_id):
+    """
+    判断某个方块现在是否带着某个状态（状态机制的查询口）。
+
+    参数：
+        ball      —— 方块字典（要查哪个方块）
+        status_id —— 状态的 id（比如 "ice_slow"=冰-减速、"frozen"=冰冻）
+    返回：True = 带着这个状态，False = 没带着。
+    用起来就是：if has_status(球, "frozen"): ......
+    """
+    return status_id in ball["statuses"]
+
+
+def get_status(ball, status_id):
+    """
+    取出某个方块身上某个状态的"实例"（一个字典），没带着就返回 None。
+
+    状态的实例（存在 球["statuses"] 里，键 = 状态 id）长这样：
+        "id"        —— 状态在图鉴里登记的英文 id（比如 "frozen"）
+        "name"      —— 状态的显示名字（比如 "冰冻"）
+        "time_left" —— 剩余持续秒数（每物理步会减去 dt，减到 0 自动移除）
+        "params"    —— 施加这次状态时放进来的附加参数（由施术者放，
+                       比如"被减速前的速度"、"本次冻住期间被冰块撞到的次数"）
+    想读剩余时间就写：get_status(球, "frozen")["time_left"]
+    """
+    return ball["statuses"].get(status_id)
+
+
+def set_status(ball, status_id, seconds, params=None):
+    """
+    给某个方块施加（或刷新）某个状态。
+
+    限时状态（冰-减速/冰冻）的"持续多少秒"由施加者提供（打进 seconds 参数），
+    状态本身没有固定的时长——这正是限时状态的特性：时间跟着"谁给的"走。
+
+    参数：
+        ball      —— 要施加状态的方块
+        status_id —— 状态 id（必须已经在 config.STATUS_DEFS 里登记过）
+        seconds   —— 持续多少秒（每物理步减 time_left，减到 0 自动移除）
+        params    —— 附加参数（可选字典），施术者把这次施术要用的数据放进来
+                     供状态效果和解除时读取
+    """
+    ball["statuses"][status_id] = {
+        "id": status_id,
+        "name": config.STATUS_DEFS[status_id]["display_name"],
+        "time_left": seconds,
+        "params": params or {},
+    }
+
+
+def remove_status(ball, status_id):
+    """
+    把某个状态从方块身上移除（状态结束，效果不再生效）。
+    移除一个根本不存在的状态也不会报错。
+    """
+    ball["statuses"].pop(status_id, None)
+
+
+def do_freeze(ball, seconds, prev_speed):
+    """
+    把某个方块"冻住"：这是"冰冻"状态生效的那一刻要做的事——
+    立刻停住、按 config.STATUS_DEFS 里的"冰冻"配置算好解冻代价，
+    然后施加"frozen"状态（剩余秒数 = seconds，由施术者给定）。
+
+    参数：
+        ball       —— 要被冻住的方块
+        seconds    —— 冰冻持续秒数（施术者定的）
+        prev_speed —— 冻住之前的速度大小（解冻时用它恢复运动，
+                      来自它之前被"冰-减速"时记下的速度）
+    """
+    frozen_def = config.STATUS_DEFS["frozen"]
+    # 冻住 = 完全不能动：速度立刻清零，之后每步也不让它动
+    ball["vx"] = 0.0
+    ball["vy"] = 0.0
+    # 提前算好"解冻那一刻要损失的生命值"（基础值 + 最大生命的比例），
+    # 存在状态的参数里，解冻时直接扣
+    thaw_damage = (frozen_def["thaw_damage_base"]
+                   + frozen_def["thaw_damage_ratio"] * ball["max_hp"])
+    # 被撞飞的撞飞速度会随时间衰减：config 里写的是"每半秒衰减多少"，
+    # 这里换算成"每秒钟衰减多少"，冻住期间每步按它衰减
+    knock_decay_rate = frozen_def["freeze_knock_decay"] / 0.5
+    set_status(ball, "frozen", seconds, {
+        "orig_speed": prev_speed,            # 解冻时恢复运动用的速度
+        "thaw_damage": thaw_damage,          # 解冻那一刻损失的生命值
+        "knock_decay_rate": knock_decay_rate,  # 被撞飞的撞飞速度每秒衰减量
+        "freeze_hit_count": 0,               # 本次冻住期间被冰块撞到的次数（清零重计）
+    })
+
+
+def apply_ice_status(hit_ball, ice_block):
+    """
+    冰冻方块的特殊技能（现在以"状态"的方式施加效果）：
+        - 撞到目标 → 给目标施加 xx 秒"冰-减速"状态；
+        - 如果目标已经有"冰-减速"状态 → 先把它删掉，改而给目标施加 xx 秒"冰冻"；
+        - 如果目标已经有"冰冻"状态 → 不再重复施加（已经被冻住的方块由碰撞代码
+          里单独处理冻住时间延长）；
+        - 冰块自己免疫：有特殊技能（登记在 config.SPECIAL_ABILITIES 里）的方块
+          不会吃到状态。
+
+    数值分工（状态机制的核心）：
+        - 状态"持续多少秒"写在施术者的 SPECIAL_ABILITIES 里（这里查），
+          由施术者决定（限时状态的时长和施加者有关，状态本身不固定时长）；
+        - 状态"有什么效果"（减速比例、解冻伤害等）全部写在 config.STATUS_DEFS
+          的状态图鉴里，施术者不关心效果，只负责"给谁、给多久"。
+
+    参数：
+        hit_ball  —— 被碰到的方块（要施加状态的那一个）
+        ice_block —— 冰冻方块本身（冰块自己不中招）
+    """
+    # 冰块自身免疫：有特殊技能的方块被别的冰块碰到也不中招
+    if hit_ball["id"] in config.SPECIAL_ABILITIES:
+        return
+    # 从施术者（冰块）的配置里查出两个状态的持续秒数
+    skill = config.SPECIAL_ABILITIES[ice_block["id"]]
+    # 已经被冻住了：不重复生效（等冻住时间走完再说）
+    if has_status(hit_ball, "frozen"):
+        return
+    # 已经有"冰-减速"状态 → 删掉它，改而施加"冰冻"状态
+    if has_status(hit_ball, "ice_slow"):
+        # 把"被减速前的速度"从冰-减速状态里拿出来，交给冰冻状态
+        # （解冻时要按这个速度恢复运动）
+        old_slow = get_status(hit_ball, "ice_slow")
+        prev_speed = old_slow["params"].get("orig_speed", 0.0)
+        remove_status(hit_ball, "ice_slow")
+        do_freeze(hit_ball, skill["freeze_seconds"], prev_speed)
+        return
+    # 第一次被碰到 → 施加"冰-减速"状态
+    # 先记下"被减速前"的速度大小，状态结束 / 解冻时用这个速度恢复
+    slow_def = config.STATUS_DEFS["ice_slow"]
+    current_speed = (hit_ball["vx"] ** 2 + hit_ball["vy"] ** 2) ** 0.5
+    # 速度 × (1 - 减速比例)：比例 0.3 就是速度变成原来的 70%
+    hit_ball["vx"] *= (1 - slow_def["slow_ratio"])
+    hit_ball["vy"] *= (1 - slow_def["slow_ratio"])
+    set_status(hit_ball, "ice_slow", skill["ice_slow_seconds"], {
+        "orig_speed": current_speed,   # 减速前的速度大小（状态结束恢复用）
+        "attack_mult": 1 - slow_def["attack_reduce_ratio"],  # 减速期间打出去的攻击力倍率
+    })
+
+
+def apply_burn(ball, level, stacks):
+    """
+    给某个方块施加"烧伤"状态（id = burn）。
+
+    烧伤是一种"带等级 + 层数"的持续掉血状态，规则（数值全在 config.STATUS_DEFS["burn"] 里）：
+        - 每过 tick_interval 秒（默认 2 秒）烧一次：扣 烧伤等级 × 烧伤系数 的血，
+          同时 烧伤层数 -1；
+        - 层数烧到 0 就自动结束（所以"层数"可以理解为"还能烧几次"；
+          "等级"决定每次烧掉多少血）。
+    也就是：等级越高单次掉血越多，层数越多烧得越久。
+
+    "获得 x 级 y 层的烧伤" = 累加：已经带着烧伤的方块，再获得时等级 +x、层数 +y
+    （比如已经是 3 级 2 层，再获得 5 级 3 层 → 变成 8 级 5 层），
+    等级、层数分别夹在 config 的 max_level / max_stacks（默认 99）之间；
+    还没烧伤的方块 = 从 0 开始加，等于直接拥有 x 级 y 层。
+
+    层数参数的特殊用法（给 0）：
+        这是"只加等级、不改层数"的意思（和"自动补级"两码事，见下）。
+        目标已经带着烧伤 → 等级照常 +x，层数保持不变（已有的层数继续烧）；
+        目标还没烧伤 → 自动补上 1 层"点着"，让这级烧伤真的有火可烧
+        （不会出现"有等级却一点层数都没有"的烧不起来的烧伤）。
+
+    等级参数的特殊用法（给 0）：
+        这是"只加层数、不加等级"的意思。
+        目标已经带着烧伤、且强度不是 0 → 层数照常 +y，等级保持不变、不补级；
+        目标当前的烧伤强度是 0（还没烧起来）→ 自动补上 1 级"点火"（只有 0 级的话
+        每次烧 0 血等于白烧），再加上给的层数，直接烧起来。
+
+    参数：
+        ball   —— 要施加烧伤的方块（字典）
+        level  —— 要累加的烧伤等级（上限在 config 的 max_level，默认 99）；
+                  为 0 表示"只加层数、不加等级"（会自动补级，见上）
+        stacks —— 要累加的烧伤层数（上限在 config 的 max_stacks，默认 99）；
+                  为 0 表示"只加等级、不改层数"
+
+    烧伤不像"冰冻/冰-减速"那样有时间上限：它不会因为时间到期而解除，
+    只靠层数烧完结束（施术者给多少层就烧多久，不是"持续几秒"）。
+    """
+    burn_def = config.STATUS_DEFS["burn"]
+    # 等级、层数先四舍五入成整数，再夹在 0 ~ max 之间（上限 99 保证左下角/右下角
+    # 的小数字最多 2 位，不会和别的数字挤在一起）。
+    level = int(max(0, min(int(round(level)), burn_def["max_level"])))
+    stacks = int(max(0, min(int(round(stacks)), burn_def["max_stacks"])))
+    if level <= 0 and stacks <= 0:
+        return  # 等级、层数都是 0：既没强度也没火，烧不起来，干脆不施加
+    old_burn = get_status(ball, "burn")
+    if old_burn:
+        params = old_burn["params"]
+        # 等级：只在"也给了等级"时才累加；等级给 0 = 只加层数不改等级，
+        #       只有当目标的"烧伤强度"是 0（还没烧起来）时才补上 1 级，
+        #       让新加的层真的有火可烧；目标已经带强度在烧 → 只加层数、不补级。
+        if level > 0:
+            params["level"] = min(params["level"] + level, burn_def["max_level"])
+        elif params["level"] <= 0:
+            params["level"] = 1
+        # 层数：只在"也给了层数"时才累加；层数给 0 = 只加等级不改层数
+        if stacks > 0:
+            params["stacks"] = min(params["stacks"] + stacks, burn_def["max_stacks"])
+    else:
+        # 还没带着烧伤：必须"有等级能烧" + "有层数点火"才烧得起来。
+        # 只给了层数（等级给 0）→ 自动补 1 级，否则 0 级算掉血 0、烧了白烧；
+        # 只给了等级（层数给 0）→ 自动补 1 层"点着"，否则有等级却没有火。
+        if level <= 0:
+            level = 1
+        if stacks <= 0:
+            stacks = 1
+        # 走通用的施加状态函数。剩下的层数到底烧多少次由 statuses 的周期结算。
+        set_status(ball, "burn", 1e9, {
+            "level": level,                                 # 烧伤等级：每次烧掉的血 = 等级 × 系数
+            "stacks": stacks,                               # 烧伤层数：每被烧一次 -1，烧到 0 结束
+            "tick_timer": burn_def["tick_interval"],        # 下一次烧的倒计时（秒），到点就烧一次
+        })
+    # 每次往方块身上叠加烧伤之后，顺手检查"烈焰升级"能不能触发：
+    # 只有火焰方块（block_fire）会触发；条件够了自动消耗全部等级/层数升级（见 try_flame_upgrade）。
+    try_flame_upgrade(ball)
+
+
+def try_flame_upgrade(ball):
+    """
+    烈焰升级：只有"火焰方块"（block_fire）能触发的自动强化机制。
+
+    规则（触发条件和效果数值全部在 config.py 的 FLAME_UPGRADE 里调，主程序不用动）：
+        1. 火焰方块身上的"烧伤等级"和"烧伤层数"必须同时达到某一次升级的
+           要求才能触发（默认：第 1 次 等级≥15 且 层数≥5；第 2 次 等级≥20
+           且 层数≥10；第 3 次 等级≥60 且 层数≥20）；
+        2. 达到条件的那一刻（一般发生在把它烧伤叠进去之后），自动消耗掉
+           它身上**全部**的烧伤等级与层数（烧伤状态直接结束），完成这一次升级；
+        3. 升级必须按顺序 1 → 2 → 3 进行，总共最多 3 次，升满后不再触发；
+        4. 只有火焰方块（block_fire，按 id 判断）能升级，其他方块（哪怕
+           带着烧伤）永远不会触发。
+
+    三次升级的效果（默认数值都在 config.FLAME_UPGRADE 里调）：
+        第 1 次：本局航行速度（speed，图鉴里那个巡航速度）提升 20，
+                 立即失去 10 点生命；
+        第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
+        第 3 次：受到的碰撞伤害（基础伤害）减少 5 点；烧伤层数每次 -1
+                 （被烧一次）时恢复 5 点生命。
+
+    触发时机：apply_burn 每次往方块身上叠加烧伤之后都会调用本函数
+    （函数开头会拦掉非火焰方块），所以条件一到，升级自动发生、无需玩家操作。
+    """
+    if ball["id"] != "block_fire":
+        return                           # 烈焰升级是火焰方块专属，别的方块不触发
+    upgrade_list = config.FLAME_UPGRADE  # 三次升级的配置（config.py 里调）
+    idx = ball["flame_upgrade"]           # 已经完成的升级次数（0/1/2/3，见方块创建时的初始值）
+    if idx >= len(upgrade_list):
+        return                            # 3 次都用完了，不管烧伤怎么叠都不再升级
+    upgrade = upgrade_list[idx]           # 本次要尝试的"下一次"升级（按顺序来）
+    burn = get_status(ball, "burn")       # 火焰方块身上的烧伤状态
+    if burn is None:
+        return                            # 没带烧伤，等级/层数为 0，条件自然不成立
+    params = burn["params"]
+    # 等级、层数要同时达标才算"满足条件"
+    if (params["level"] < upgrade["needs_level"]
+            or params["stacks"] < upgrade["needs_stacks"]):
+        return                            # 还差一点，先不升级
+    # ── 条件满足：消耗全部烧伤等级与层数（烧伤直接结束），并记下升级次数 ──
+    remove_status(ball, "burn")
+    ball["flame_upgrade"] = idx + 1
+    # ── 按"第几次升级"分别执行对应的效果（数值都在 config.FLAME_UPGRADE 里调） ──
+    if idx == 0:
+        # 第 1 次：航行速度（speed）提升 +speed_bonus，立即失去 hp_cost 点生命
+        ball["speed"] += upgrade["speed_bonus"]
+        ball["hp"] -= upgrade["hp_cost"]
+        # 升级那一刻就把当前速度也拉到新的巡航速度（方向不变），提速立竿见影；
+        # 之后"速度回归"机制也会把速度稳定在新 speed 上（见 step_physics 的速度回归段）
+        current_speed = (ball["vx"] ** 2 + ball["vy"] ** 2) ** 0.5
+        if current_speed > 0.001:
+            scale_ratio = ball["speed"] / current_speed
+            ball["vx"] *= scale_ratio
+            ball["vy"] *= scale_ratio
+        else:
+            # 万一升级那一刻它恰好没在动（理论上战斗里不会发生），随便给个方向跑起来
+            random_angle = random.uniform(0, 2 * math.pi)
+            ball["vx"] = ball["speed"] * math.cos(random_angle)
+            ball["vy"] = ball["speed"] * math.sin(random_angle)
+    elif idx == 1:
+        # 第 2 次：最大生命 +max_hp_bonus、当前生命 +hp_bonus、基础攻击力 +attack_bonus
+        ball["max_hp"] += upgrade["max_hp_bonus"]
+        ball["hp"] += upgrade["hp_bonus"]
+        ball["attack"] += upgrade["attack_bonus"]
+    else:
+        # 第 3 次：受到的碰撞伤害（基础伤害）减 collision_damage_reduce；
+        # 烧伤层数每次 -1（被烧一次）恢复 burn_heal_hp 生命（见烧伤周期结算）
+        ball["collision_damage_reduce"] += upgrade["collision_damage_reduce"]
+        ball["burn_heal_hp"] += upgrade["burn_heal_hp"]
+
+
+def format_battle_time(total_seconds):
+    """
+    把已经过去的秒数格式化成"分:秒"的文字（面板右上角比赛计时器用）。
+    例如：0 秒 → "00:00.00"，65 秒 → "01:05.00"，3661 秒 → "61:01.00"。
+    秒精确到 0.01 秒（显示两位小数，不满 0.01 秒不显示），分钟不足两位时补零。
+    """
+    t = max(0.0, float(total_seconds))
+    total_centis = int(t * 100)   # 把秒换算成"百分之一秒"，取整 = 精确到 0.01 秒
+    minutes = total_centis // 6000          # 每 6000 个百分之一秒 = 1 分钟
+    seconds = (total_centis % 6000) / 100.0  # 余下的百分之一秒转回"秒"
+    return "{:02d}:{:05.2f}".format(minutes, seconds)
+
+
+def main():
+    """
+    游戏主函数：程序真正干活的地方都从这里开始。
+    """
+    try:
+        # ---------- 第零步：藏起黑色控制台窗口 ----------
+        # 双击"启动游戏.bat"时会执行到这里，把黑窗口藏起来，只留游戏窗口。
+        # 自动测试模式（--selftest）下不藏，方便看测试结果。
+        if HIDE_CONSOLE and not IS_SELF_TEST:
+            显示或隐藏控制台(False)
+
+        # ---------- 第一步：初始化 pygame ----------
+        pygame.init()   # 打开 pygame，准备画图
+
+        # ---------- 第二步：创建游戏窗口（战斗场景 + 下方面板） ----------
+        # 窗口被分成上下两部分：
+        #   上半部分 = 原始战斗场景：宽 800、高 600，四周有黑色墙壁（战斗平台），
+        #              方块、火焰区、墙壁都只在这里出现；
+        #   下半部分 = 新开的"面板"：宽 = 战斗场景宽（800），
+        #              高 = 战斗场景高 ÷ 2（300），暂时不放任何单位，
+        #              只铺淡灰色当基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）。
+        #              只有血条、buff栏、伤害/回血数字可以穿过战斗场景的下墙、
+        #              显示到这片区域里（见画画面部分：
+        #              战斗内容画在"裁切区"里，血条/buff栏/伤害/回血数字在裁切外画）。
+        battle_width = 800     # 战斗场景宽（像素）
+        battle_height = 600    # 战斗场景高（像素）
+        panel_height = battle_height // 2   # 面板高 = 战斗场景高 ÷ 2 = 300
+        window_size = (battle_width, battle_height + panel_height)  # 整个窗口 = 800 × 900
+        # set_mode 就是"创建一个窗口"，以后所有画面都画在这个窗口里。
+        # 加上"垂直同步"（vsync=1）：画面刷新会跟显示器刷新对齐
+        # （普通 60Hz 屏就是每秒 60 次），帧间隔完全均匀，
+        # 慢速方块缓慢爬行时画面也不再一顿一顿。
+        # 用 try 包一层：万一这台电脑的显卡驱动不支持垂直同步，
+        # 会自动退回普通的窗口模式，游戏照常能玩，不会报错。
+        try:
+            screen = pygame.display.set_mode(window_size, pygame.SCALED, vsync=1)
+        except pygame.error:
+            screen = pygame.display.set_mode(window_size)
+        # 设置窗口标题（显示在窗口最上面的标题栏）
+        pygame.display.set_caption("方块战斗")
+        # 设置窗口标题栏的图标（一个白色小方块，和场景风格一致）
+        pygame.display.set_icon(图标方块())
+
+        # 超采样画布：画游戏时先画在这张 superscale 倍大的画布上，
+        # 每帧画完后"平滑缩小"到窗口再显示。
+        # 为什么要这样做？方块速度慢时，一帧只移动零点几个像素，
+        # 直接画在窗口上会被四舍五入成"停几帧、跳一格"，看起来一顿一顿；
+        # 先画大再缩小，缩小过程会自动把半个像素混出过渡色，
+        # 慢速移动看起来就是连续平滑的。倍数在 config.py 的 SUPERSCALE 里调。
+        superscale = config.SUPERSCALE
+        internal_screen = pygame.Surface(
+            (window_size[0] * superscale, window_size[1] * superscale))
+
+        # ---------- 第三步：准备一个时钟 ----------
+        # 时钟用来控制画面刷新速度（每秒 60 帧，动画才流畅）
+        clock = pygame.time.Clock()
+
+        # ---------- 第四步：画平台需要的"墙壁"参数 ----------
+        # 平台四周有一条黑色的粗边框，当作小方块会撞到的"墙壁"。
+        # 墙的厚度（像素）。边框越厚，像素卡通感越明显。
+        墙壁厚度 = 16
+        # 四周墙壁的碰撞箱：每条黑边都是一个矩形碰撞箱。
+        # 方块撞到墙壁碰撞箱，就会发生反弹（碰撞箱之间的碰撞判定）。
+        # 注意：墙壁只围住"上半部分的战斗场景"（高 = battle_height），
+        # 下半部分的面板没有墙（也没有单位），方块永远到不了那里。
+        墙壁碰撞箱列表 = [
+            pygame.Rect(0, 0, battle_width, 墙壁厚度),                        # 上墙
+            pygame.Rect(0, battle_height - 墙壁厚度, battle_width, 墙壁厚度), # 下墙
+            pygame.Rect(0, 0, 墙壁厚度, battle_height),                        # 左墙
+            pygame.Rect(battle_width - 墙壁厚度, 0, 墙壁厚度, battle_height), # 右墙
+        ]
+        # 小方块可以活动的范围（白底区域）：
+        # 左边界、右边界、上边界、下边界（单位：像素）
+        # 下边界 = 战斗场景下墙的内侧，所以方块永远只在战斗场景里活动。
+        活动范围 = pygame.Rect(
+            墙壁厚度, 墙壁厚度,
+            battle_width - 墙壁厚度 * 2,
+            battle_height - 墙壁厚度 * 2,
+        )
+
+        # ---------- 第五步：准备"开始游戏"文字 ----------
+        # 文字用 ptext 来画：不用自己建字体、不用自己渲染图片，
+        # ptext 会自动缓存同一种文字，鼠标指上去换颜色时也只重新画一次。
+        # 字体在 config.py 的 FONT_NAME 里调（默认微软雅黑）。
+        # 注意：画面先画在 superscale 倍大的画布上再缩小，
+        # 所以字号要自己先 × superscale（和以前一样），
+        # 缩小后看起来才正好是 START_TEXT_FONT_SIZE 那么大。
+        开始字号 = config.START_TEXT_FONT_SIZE * superscale
+        # 先量出"开始游戏"四个字有多大（画布像素），用来算：
+        #   1. 窗口正中间的绘制位置；
+        #   2. 鼠标"判定区"的大小。
+        # 小坑：ptext.layout 要求 align/owidth/shadow 显式传，
+        # 而且必须和真正画文字时用一模一样的参数，量出来才准确。
+        开始文字测量 = ptext.layout(
+            config.START_TEXT, pos=(0, 0), align=0, owidth=None, shadow=None,
+            fontsize=开始字号, bold=True)
+        开始文字宽 = max(r.right for _, r, _ in 开始文字测量)   # 四个字的宽度（画布像素）
+        开始文字高 = max(r.bottom for _, r, _ in 开始文字测量)   # 四个字的高度（画布像素）
+        # 文字左上角放在"战斗场景"正中间（先用显示尺寸算，再乘 superscale 才是画布坐标）。
+        # 注意：这里要算战斗场景的高（battle_height），而不是整个窗口的高——
+        # 窗口下半部分的面板不放任何单位，所以"开始游戏"文字仍然
+        # 居中在战斗场景里，不会跑到面板去。
+        文字位置 = (
+            (battle_width - 开始文字宽 // superscale) // 2,
+            (battle_height - 开始文字高 // superscale) // 2,
+        )
+        文字绘制位置 = (文字位置[0] * superscale, 文字位置[1] * superscale)
+        # 判定区：一个看不见的矩形，紧紧包住文字，周围再放宽 10 像素，
+        # 这样鼠标在文字边上一点也算"指到文字"了（全部用显示尺寸计算）。
+        判定区 = pygame.Rect(
+            文字位置[0] - 10, 文字位置[1] - 10,
+            开始文字宽 // superscale + 20,
+            开始文字高 // superscale + 20,
+        )
+
+# 参战名单：每个方块写一行 ("显示名字", (坐标), 'id')，设置说明见 help.md 的"参战名单"一节。
+        参战名单 = [
+            ("普通方块左下", (16,534), "block_ice"),
+            ("boss", (734,534), "bazi"),
+        ]
+
+        # ---------- 第七步：根据名单把所有方块都做出来 ----------
+        # 每个方块都装进一个"盒子"（Python 里叫字典），再全部放进 小球列表。
+        # 以后想对某个方块做任何事，只要从列表里把它找出来改它的数据就行。
+        # 注意：方块之间暂时不碰撞，只撞墙（等以后的版本再加）。
+        # 贴图文件夹：游戏文件夹里的 textures 子文件夹（里面按用途再分子文件夹，
+        # 比如 units 放比赛单位方块/方块的贴图；图鉴 texture 里写"子文件夹名/文件名"）。
+        贴图文件夹 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "textures")
+        小球列表 = []
+
+        def 创建球(显示名字, 坐标x, 坐标y, 球id):
+            """
+            按图鉴属性在指定位置新建一个方块，并放进 小球列表。
+            参战名单开局、以及图鉴编辑器里"从图鉴拖一张新方块进战场"，
+            都走这个函数（新方块和名单开局创建的方块完全相同）。
+
+            参数：
+                名称   —— 显示名字（结局显示"xx胜利了！"用；
+                          编辑器生成的新方块直接用图鉴 id 当显示名字）
+                坐标x/坐标y —— 碰撞箱左上角出生位置（会自动修正压进墙里的部分）
+                球id   —— config.py"小球图鉴"里登记的英文 id
+
+            注意：图鉴（球["数据"]）是所有同 id 方块**共用**的字典，不能直接
+            改它（改一个会连累所有同 id 的方块），所以本局会变的属性（速度、
+            攻击等）都放在"每个方块自己一份"的键里（见下面字典的注释）。
+            """
+            # 按 id 从 config.py 的"小球图鉴"里查出这个方块的全部属性
+            数据 = config.小球图鉴[球id]
+            # 算碰撞箱外接正方形的宽和高（贴图大小、撞墙夹回都用它）
+            # 正方形碰撞箱：外接宽高 = 边长；圆形碰撞箱：外接宽高 = 半径 × 2
+            if 数据["hitbox_type"] == "square":
+                hitbox_width = 数据["size"]
+                hitbox_height = 数据["size"]
+            else:
+                hitbox_width = 数据["size"] * 2
+                hitbox_height = 数据["size"] * 2
+
+            # ---- 出生位置修正：把压进"墙壁厚度"里的方块挪到贴墙的位置 ----
+            # 墙壁 = 平台四周的黑色边框（厚度见上面的 墙壁厚度）。
+            # 如果方块出生时撞箱有一部分压在墙里（在墙壁厚度范围内），
+            # 就把它的位置改成"贴住墙壁内侧"的位置，也就是将来撞墙反弹的位置。
+            x = float(坐标x)
+            y = float(坐标y)
+            if x < 活动范围.left:                    # 出生位置太靠左，压在左墙上
+                x = 活动范围.left                    # 挪到贴住左墙内侧
+            elif x + hitbox_width > 活动范围.right:  # 出生位置太靠右，压在右墙上
+                x = 活动范围.right - hitbox_width    # 挪到贴住右墙内侧
+            if y < 活动范围.top:                     # 出生位置太靠上，压在上墙上
+                y = 活动范围.top                     # 挪到贴住上墙内侧
+            elif y + hitbox_height > 活动范围.bottom:# 出生位置太靠下，压在下墙上
+                y = 活动范围.bottom - hitbox_height  # 挪到贴住下墙内侧
+
+            # 组装一个方块：位置、速度、id、图鉴属性、碰撞箱信息、贴图
+            # 贴图会被自动拉伸到"碰撞箱外接正方形 × 超采样倍数"的大小：
+            # 不管图片原先是几乘几像素，加载后都变成和碰撞箱一样大，
+            # 这样方块看起来和它的碰撞箱完全重合，撞墙时机和画面一致。
+            # 多乘的 superscale 是为了配合超采样画布（画布大 superscale 倍，
+            # 贴图也要跟着放大 superscale 倍，画上去才正好罩住碰撞箱）。
+            texture = pygame.transform.scale(
+                pygame.image.load(os.path.join(贴图文件夹, 数据["texture"])),
+                (hitbox_width * superscale, hitbox_height * superscale))
+            # 状态机制需要两张"染色"贴图（都提前做好，战斗时直接换着画，
+            # 不用每帧现染）：
+            #   texture_chilled —— 带着"冰-减速"状态的方块用（轻微变蓝）
+            #   texture_frozen  —— 带着"冰冻"状态的方块用（明显变成冰蓝色）
+            # 混入比例来自 config.STATUS_DEFS 里对应状态的 tint_ratio：
+            # 0.35 = 变蓝一些，0.7 = 冰蓝色。
+            texture_chilled = make_ice_tint(
+                texture, config.STATUS_DEFS["ice_slow"]["tint_ratio"])
+            texture_frozen = make_ice_tint(
+                texture, config.STATUS_DEFS["frozen"]["tint_ratio"])
+
+            # ---- 烈焰升级的贴图变体（只有火焰方块才有） ----
+            # "更换贴图"实现视觉效果：每次烈焰升级后，方块画的贴图换成
+            # 这一张"中心高亮区域更大一圈"的变体，升满 3 次后整个方块都变亮。
+            # 高亮半径 / 亮度在 config.FLAME_UPGRADE 每次升级的
+            # glow_radius / glow_strength 里调；其他方块不需要，列表是空的。
+            # 注意：变体基于"已经拉伸到碰撞箱大小"的基础贴图生成，
+            # 所以和基础贴图一样大、正好罩住碰撞箱，不额外占空间。
+            flame_textures = []
+            if 球id == "block_fire":
+                for flame_up in config.FLAME_UPGRADE:
+                    flame_textures.append(make_flame_glow_texture(
+                        texture,
+                        flame_up.get("glow_radius", 0.0),
+                        flame_up.get("glow_strength", 0.0)))
+
+            # ---- buff栏：提前算好"这个方块 buff栏一个格子的大小"，
+            # 并把状态图鉴里登记了图标的那些状态的图标贴图，提前缩放到
+            # "格子大小 × 超采样倍数"存好（画 buff栏时直接贴，不用每帧现缩）。
+            # 格子大小 = 方块宽度 ÷ 每排格子数（config 里 BUFFBAR_COLUMNS 默认 3，
+            # 所以格子边长 = 方块宽 ÷ 3）。小方块算出来的格子可能太小、
+            # 图标和烧伤等级/层数数字看不清，所以再用 config 的
+            # BUFFBAR_TILE_MIN_SIZE 兜底：算出来比它还小就直接用这个最小值；
+            # 反过来，大方块算出的格子太大、图标会把方块整个盖住，所以再用
+            # config 的 BUFFBAR_TILE_MAX_SIZE 封顶：算出来比它还大就直接用这个
+            # 最大值（想不封顶就把 config 里的最大边长写成 0）。
+            # 没有图标的（icon = None）不加载，画 buff栏时自动跳过、不占格子。
+            buffbar_tile_side = max(hitbox_width / config.BUFFBAR_COLUMNS,
+                                    config.BUFFBAR_TILE_MIN_SIZE)
+            if config.BUFFBAR_TILE_MAX_SIZE > 0:  # 0 = 不设上限（完全跟着方块成比例）
+                buffbar_tile_side = min(buffbar_tile_side,
+                                        config.BUFFBAR_TILE_MAX_SIZE)
+            buff_icons = {}
+            if config.BUFFBAR_ENABLED:
+                for sid, sdef in config.STATUS_DEFS.items():
+                    icon_path = sdef.get("icon")
+                    if not icon_path:
+                        continue
+                    try:
+                        icon_raw = pygame.image.load(os.path.join(贴图文件夹, icon_path))
+                        # 图标默认缩放到"正好填满一个 buff栏格子"那么大；烧伤图标特殊：
+                        # 它（以及压在它上面的等级/层数小数字）想更醒目，用放大比例
+                        # config.BURN_ICON_GRID_RATIO 让它占得比格子更大（默认 1.4 倍）。
+                        icon_px = max(1, int(round(buffbar_tile_side * superscale)))
+                        if sid == "burn":
+                            icon_px = max(1, int(round(
+                                buffbar_tile_side * superscale * config.BURN_ICON_GRID_RATIO)))
+                        buff_icons[sid] = pygame.transform.scale(
+                            icon_raw, (icon_px, icon_px))
+                    except Exception as e:
+                        # 图标文件损坏/缺失只影响显示，不影响游戏本身
+                        print("警告：状态 {} 的 buff栏图标加载失败（{}），"
+                              "该状态不会出现在 buff栏。".format(sid, e))
+            小球列表.append({
+                "display_name": 显示名字,              # 参战名单里写的显示名字（结局显示"xx胜利了！"用）
+                "id": 球id,                              # 图鉴里的英文名字
+                "x": x,                                  # 出生坐标 x（碰撞箱左上角）
+                "y": y,                                  # 出生坐标 y（碰撞箱左上角）
+                "vx": 0.0,                               # 水平速度（像素/秒），开始为 0
+                "vy": 0.0,                               # 垂直速度（像素/秒），开始为 0
+                "数据": 数据,                             # 图鉴里的全部属性
+                "hp": 数据["hp"],                        # 当前生命值（出生时 = 初始生命值）
+                "max_hp": 数据["max_hp"],                # 最大生命值（来自图鉴，先记着备用）
+                "hitbox_type": 数据["hitbox_type"],      # 碰撞箱类型
+                "hitbox_size": 数据["size"],             # 尺寸（边长或半径）
+                "hitbox_width": hitbox_width,            # 外接正方形宽
+                "hitbox_height": hitbox_height,          # 外接正方形高
+                "texture": texture,                      # 普通贴图（放大到碰撞箱 × superscale）
+                "texture_chilled": texture_chilled,      # 带"冰-减速"状态时画的贴图（变蓝一些）
+                "texture_frozen": texture_frozen,        # 带"冰冻"状态时画的贴图（冰蓝色）
+                # 状态列表：这个方块当前带着的所有状态，键 = 状态 id（如 "ice_slow"、
+                # "frozen"），值 = 状态的实例（结构见模块开头的 get_status 说明）。
+                # 状态的施加/查询/移除统一走 has_status / get_status /
+                # set_status / remove_status 四个函数，效果数值写在
+                # config.STATUS_DEFS（状态图鉴）里，时长由施加者写在
+                # config.SPECIAL_ABILITIES 里。
+                "statuses": {},
+                "team": None,               # 所属队伍（"A"/"B"/"C"/"D"；None = 没队伍）。
+                                            # 还没开始游戏时把鼠标放到方块上按 A/B/C/D
+                                            # 键编队，按 Q 键离队（见主循环的事件处理）。
+                "team_ring": None,          # 队伍边框图片：编入队伍时生成（见
+                                            # make_team_ring），离队时清空；
+                                            # 每帧画方块时直接贴上去（见画画面部分）。
+                "buff_icons": buff_icons,   # buff栏图标缓存：键 = 状态 id，值 = 已经
+                                            # 缩放到"格子大小"的图标图片（创建方块时
+                                            # 提前做好，画 buff栏时直接贴，见画画面部分）
+                "buffbar_tile_side": buffbar_tile_side,  # 这个方块 buff栏一个格子的大小
+                                                         # （显示像素，画 buff栏时用它排格子）
+                # ---- 烈焰升级相关（火焰方块 block_fire 专属，见 config.FLAME_UPGRADE） ----
+                # 注意：图鉴（球["数据"]）是所有同 id 方块共用的，不能直接改它
+                #（改一个会连累所有同 id 的方块），所以升级改的是下面这些
+                # "每个方块自己一份"的属性：
+                "speed": 数据["speed"],      # 本局航行速度（速度回归机制瞄的"巡航速度"）：
+                                             # 开局 = 图鉴 speed；烈焰升级第 1 次会 +20
+                "attack": 数据["attack"],    # 本局基础攻击力：开局 = 图鉴 attack；
+                                             # 烈焰升级第 2 次会 +5（碰撞掉血、伤害结算都读它）
+                "flame_upgrade": 0,          # 烈焰升级已经完成的次数（0/1/2/3，
+                                             # 只有火焰方块会变成 1/2/3，见 try_flame_upgrade）
+                "collision_damage_reduce": 0.0,  # 受到的碰撞伤害（基础伤害）减免：
+                                                 # 烈焰升级第 3 次 +5（最多减到 0）
+                "burn_heal_hp": 0.0,             # 烧伤层数每次 -1 时恢复的生命：
+                                                 # 烈焰升级第 3 次给 5（其他方块永远 0）
+                "flame_textures": flame_textures,  # 烈焰升级的贴图变体列表（只有火焰方块
+                                                   # 是 3 张，其他方块是空列表）：
+                                                   # 下标 0/1/2 = 第 1/2/3 次升级后要换上的
+                                                   # 变体贴图（画画面按 flame_upgrade 挑）
+            })
+
+        # 根据参战名单把所有方块都做出来（每个方块装进一个"盒子"（Python 里叫字典））
+        for 显示名字, 坐标, 球id in 参战名单:
+            创建球(显示名字, 坐标[0], 坐标[1], 球id)
+
+        # 方块是否开始运动了（False = 还在等玩家点"开始游戏"）
+        已开始 = False
+
+        # 鼠标拖动状态：还没开始游戏时，可以用鼠标按住方块，把它拖到别的位置。
+        被拖动的球 = None   # 当前正被鼠标按住拖动的方块（None = 没在拖）
+        # 右上角坐标显示：当前显示哪个方块的坐标（None = 不显示）。
+        # 规则：拖过某个方块后，坐标就一直留在右上角（拖动时实时更新，
+        # 松开后停在最后的位置不再变），直到下一次拖动别的方块时更新，
+        # 或者点击"开始游戏"后自动消失。
+        显示坐标的球 = None
+
+        # 阵营按键映射：还没开始游戏时，鼠标放到某个方块上，
+        # 按 A/B/C/D 键把它编入对应队伍，按 Q 键让它离开队伍。
+        # 键 = pygame 的按键编号，值 = 队伍字母（对应 config.py 的
+        # TEAM_COLORS / 结局显示"xx队胜利了！"里的队伍名）。
+        team_key_map = {pygame.K_a: "A", pygame.K_b: "B",
+                        pygame.K_c: "C", pygame.K_d: "D"}
+
+        # ---------- 第八点四步：准备"结局判定"的状态 ----------
+        # 规则：场上只剩"1 个势力"（有阵营时一整个队伍算 1 个势力，
+        # 没队伍的方块 1 个方块算 1 个势力；无阵营时 = 只剩 1 个方块）时，
+        # 进入 VICTORY_DELAY 秒的倒计时（时间在 config.py 里调），
+        # 倒计时结束就在窗口正中间显示"xx胜利了！"或"xx队胜利了！"，
+        # 如果倒计时结束时一个势力都不剩，就显示"平局"；
+        # 然后整个程序停止运行：方块不再动、不再扣血、不再画伤害/回血数字，
+        # 但窗口保持打开（用户还是能点窗口的叉号或按 ESC 关闭）。
+        # victory_side 有三种形态：
+        #   ("team", "A")  = 胜利者是 A 队（队里还有存活的方块就算赢）
+        #   ("ball", 球)   = 胜利者是某个没队伍的方块（它还活着就算赢）
+        #   None           = 没有胜利者（平局）
+        victory_side = None        # 最后的胜利者（见上面三种形态说明）
+        victory_countdown = -1.0   # 结局倒计时剩余秒数（-1 = 还没进入结局；>=0 = 正在倒计时）
+        game_ended = False   # 是否已经显示结局文字（True = 结局结束，游戏冻结，不再判定）
+        # 胜利文字直接用 ptext 画（不用再自己建字体）：
+        # 字体名、字号、是否加粗都在 config.py 的"结局显示设置"里调，
+        # 文字颜色保存在 victory_text_image 里（见结局倒计时那一段）。
+        # 注意：胜利文字是"超采样画布缩小之后、直接按原分辨率贴到屏幕上"的
+        # （见主循环里"5.5 画胜利文字"那一段），所以字号就是显示字号，
+        # 不要 × superscale。
+        # 另外别开加粗：中文字体大多没有真粗体，pygame 会描两遍假加粗，
+        # 笔画边缘发糊，所以默认 False（config.py 里可改）。
+        # victory_text_image 只有两种值：
+        #   None      = 还没显示结局文字
+        #   (文字, 颜色) = 要显示的"xx胜利了！"或"平局"以及它的颜色
+        victory_text_image = None
+
+        # ---------- 第八点六步：准备"暂停按钮"和"比赛计时器"的状态 ----------
+        # 暂停按钮在下方"面板"的左上角、比赛计时器在面板右上角
+        # （面板的坐标范围是 y = battle_height 到 window_size[1]）。
+        # 暂停状态：True = 整场比赛暂时停止（物理、计时器、结局倒计时、
+        # 伤害/回血数字全部冻结，方块全不动），False = 正常运行。
+        # 只有"已点开始游戏、还没打出结局"时点按钮才有用。
+        paused = False
+        # 比赛计时器（秒）：点"开始游戏"那一刻从 0 开始累计实际经过的时间，
+        # 暂停时不走，战斗结束（显示"xx胜利了！"/"平局"）后停在最终数值。
+        battle_timer = 0.0
+        # 暂停按钮的"判定区/绘制区"（窗口显示坐标的矩形，中心在面板左上角附近）。
+        # 位置、大小都从 config.py 的"面板：暂停按钮设置"里读，
+        # 鼠标点按判定和画按钮都用同一个矩形，保证看得见的和点得着的完全一致。
+        pause_button_rect = pygame.Rect(
+            config.PAUSE_BUTTON_MARGIN,
+            battle_height + config.PAUSE_BUTTON_MARGIN,
+            config.PAUSE_BUTTON_WIDTH,
+            config.PAUSE_BUTTON_HEIGHT)
+        # 重置按钮的"判定区/绘制区"（窗口显示坐标的矩形，挂在面板右下角）。
+        # 位置、大小都从 config.py 的"面板：重置按钮设置"里读，
+        # 鼠标点按判定和画按钮都用同一个矩形，保证看得见的和点得着的完全一致。
+        # 任何时候都能点：点了整局回到"刚打开游戏"的样子（见 reset_game）。
+        reset_button_rect = pygame.Rect(
+            window_size[0] - config.RESET_BUTTON_MARGIN - config.RESET_BUTTON_WIDTH,
+            battle_height + panel_height - config.RESET_BUTTON_MARGIN
+            - config.RESET_BUTTON_HEIGHT,
+            config.RESET_BUTTON_WIDTH,
+            config.RESET_BUTTON_HEIGHT)
+
+        # ---------- 第八点六五步：准备"创建方块"界面（图鉴编辑器）的状态 ----------
+        # 还没点"开始游戏"时，面板左下角有一个"创建方块"按钮：点一下 = 进入
+        # 图鉴编辑器——面板的暂停按钮、计时器全部隐藏，左上角出现"返回"按钮，
+        # config.py 图鉴里的每种方块自动排进面板（从"返回"按钮的下面一行开始，
+        # 从左到右、从上到下，方块之间留固定空隙）。在编辑器里：
+        #   · 把战场上的方块拖进面板 → 松开那一刻方块从战场上消失（从参战名单移除）；
+        #   · 把面板里的图鉴方块拖进战场 → 松开那一刻在鼠标落点生成一个同款新方块
+        #     （松手还在面板里 = 不生成，只是拿起来又放下）；
+        #   · 面板里的图鉴方块只是"贴图"：没有碰撞箱、不碰撞、不掉血、不触发技能；
+        #   · 拖动战场方块时它的碰撞箱临时失效（见 拖动小球 的 自由模式），
+        #     可以直接穿墙穿方块拖进面板。
+        # 编辑器只在"还没开始游戏"时可用（开局后按钮变灰）。
+        editor_mode = False       # True = 正在"图鉴编辑器"界面里（False = 普通面板）
+        palette_tiles = []        # 编辑器格子列表（进入编辑器时重新生成，见 build_palette_tiles）
+        drag_template = None      # 正被按住拖动的图鉴方块（格子字典），None = 没在拖
+        # "创建方块"按钮（面板左下角）：矩形 = 窗口显示坐标，
+        # 鼠标点按判定和绘制用同一个矩形，保证看得见的和点得着的完全一致。
+        create_button_rect = pygame.Rect(
+            config.EDITOR_OPEN_BUTTON_MARGIN,
+            battle_height + panel_height - config.EDITOR_OPEN_BUTTON_MARGIN
+            - config.EDITOR_OPEN_BUTTON_HEIGHT,
+            config.EDITOR_OPEN_BUTTON_WIDTH,
+            config.EDITOR_OPEN_BUTTON_HEIGHT)
+        # 编辑器里的"返回"按钮（面板左上角，位置和暂停按钮一样）
+        back_button_rect = pygame.Rect(
+            config.EDITOR_BACK_BUTTON_MARGIN,
+            battle_height + config.EDITOR_BACK_BUTTON_MARGIN,
+            config.EDITOR_BACK_BUTTON_WIDTH,
+            config.EDITOR_BACK_BUTTON_HEIGHT)
+
+        # ---------- 第八步：准备物理参数（弹性碰撞、质量、速度回归） ----------
+        # 撞墙是"完全反弹"：速度方向反一下、速度大小不变（不损失移速）。
+        # 方块碰方块按"动量守恒"的完全弹性公式临时交换速度，
+        # 每个方块的质量在图鉴的 "mass" 字段里配（越大越重、越难被撞开）。
+        # 碰撞造成的"临时速度"会在物理步里快速回归各自动的"巡航速度"
+        #（图鉴 speed），回归快慢在 config.SPEED_RETURN_RATE 里调。
+        # 战斗场景摩擦阻力 = 0：没有速度衰减规则，方块不撞东西就永远保持原速运动。
+
+        # ---------- 第八点五步：准备"固定时间步长"的物理节奏 ----------
+        # 之前是"每帧方块走多少，取决于这一帧实际花了多久"，帧耗时稍有波动，
+        # 慢速方块每帧只走零点几像素，再被画面四舍五入成整像素，就会一顿一顿。
+        # 现在改成：画面每帧照画，物理攒够 1/60 秒才固定走一小步，
+        # 每一步方块走的路程完全一样，慢速爬行就均匀了。
+        FPS = 60              # 帧率目标：和普通 60Hz 显示器一致
+        fixed_dt = 1.0 / FPS  # 物理每步固定的时长：1/60 秒
+        accum_time = 0.0      # 已经攒下、但还没走的物理时间（秒）
+        max_accum = 0.05      # 最多攒 0.05 秒，防止某一刻卡顿后方块猛然跳一大段
+
+        # 碰撞状态字典：记住"每一对方块，上一物理步有没有叠在一起"。
+        # 用处：判断"刚撞上的那一刻"。只有"从没叠着 → 刚叠着"才算一次
+        # 真正的碰撞并扣一次血；之后一直贴着不动就不再重复扣血
+        # （否则两个方块挤在墙边贴住不动时，会每秒狂扣几十次血，
+        #  画面里却没看到任何碰撞反弹）。
+        碰撞状态 = {}
+
+        # 伤害数字列表：记录所有正在屏幕上显示的红色伤害数字。
+        # 每个数字是一个字典，由下面的 生成伤害数字 函数加进来，
+        # 每帧在画画面时统一"变老、删除过期、绘制"（不随物理走，
+        # 只跟着受伤的方块移动）。
+        伤害数字列表 = []
+
+        # 回血数字列表：记录所有正在屏幕上显示的绿色回血数字。
+        # 结构和"伤害数字列表"完全一样（字典键一样），由下面的
+        # 生成回血数字 函数加进来，每帧在画画面时统一
+        # "变老、删除过期、绘制"（不随物理走，只跟着回血的方块移动）。
+        回血数字列表 = []
+
+        # 冰冻方块的技能（施加状态）现在在模块开头的 apply_ice_status 里实现，
+        # 状态的施加/查询/移除统一走 has_status / get_status / set_status /
+        # remove_status 四个模块级函数，效果数值在 config.STATUS_DEFS。
+
+        def 球质量(ball):
+            """
+            取出某个方块"真正的质量"（图鉴里的 "mass" 字段）。
+            质量是一个数值，只影响"方块碰方块"时的弹性碰撞结算：
+                质量大 = 很重，撞到别人时自己速度变化小，别人更容易被弹飞；
+                质量小 = 很轻，被撞后自己的速度变化大、飞得更远。
+            撞墙不涉及质量：墙的质量视为无限大，方块撞墙速度大小完全不变。
+            """
+            return ball["数据"]["mass"]
+
+        def effective_attack(ball):
+            """
+            算出某个方块现在"真正打出去"的攻击力（受状态影响）：
+                - 带着"冰冻"状态：攻击力直接变 0（完全打不出伤害）
+                - 带着"冰-减速"状态：攻击力 = 基础攻击力 × 状态自带的倍率
+                  （倍率在施加状态时算好放进状态的 params["attack_mult"]，
+                  由 config.STATUS_DEFS["ice_slow"] 的 attack_reduce_ratio 决定）
+                - 正常状态：就是基础攻击力（球["attack"]，烈焰升级第 2 次
+                  会把它加上去）
+            只是"临时计算"出来用，不会改动图鉴和自身的任何数字。
+            """
+            if has_status(ball, "frozen"):
+                return 0.0
+            slow = get_status(ball, "ice_slow")
+            if slow:
+                return ball["attack"] * slow["params"].get("attack_mult", 1.0)
+            return ball["attack"]
+
+        def collide_damage(ball, hit_ball, vx0, vy0):
+            """
+            算出某个方块"这次碰撞打出去的实际伤害"（受背面撞击减伤影响）。
+
+            背景（config.py 的"背面撞击减伤"）：
+                每个方块有一个"朝向" = 它运动速度的主轴方向（上/下/左/右之一）；
+                被撞时，如果另一个方块撞在它的"背面"（碰撞位置在它朝向的
+                相反一侧），那它这次打出的碰撞伤害减半（BACK_HIT_DAMAGE_FACTOR）。
+                看起来像"被背后偷袭，来不及反击"。
+
+            参数：
+                ball     —— 打人的方块（决定朝向）
+                hit_ball —— 被打的方块（用来判断"撞球来自哪个方向"）
+                vx0/vy0  —— ball 在这次碰撞前的速度（方向还没被弹性碰撞改掉时
+                             记录下来的，用来判断"碰撞发生时它正朝哪走"）
+            返回：这次碰撞 ball 实际对 hit_ball 造成的伤害值。
+            """
+            # 1. 先算出普通伤害：攻击力 − 对方的"碰撞伤害减免"（烈焰升级减伤），
+            #    至少是 0（不会变成"被撞反而回血"）
+            damage = max(0.0, effective_attack(ball)
+                         - hit_ball["collision_damage_reduce"])
+            # 2. 判断是否"背面撞击"（碰撞方向在 ball 朝向的相反侧）：
+            #    - ball 的朝向 = 它碰撞前速度里较大的那个分量所在的轴
+            #      （|x| ≥ |y| 时是左/右，否则是上/下）。
+            #    - hit_ball 在 ball 的哪一侧 = 它中心相对 ball 中心的方向
+            #      （同样是看 x、y 差哪个轴大）。
+            #    这两个方向正好相反 → 是背面撞击，伤害减半。
+            if abs(vx0) < 0.1 and abs(vy0) < 0.1:
+                return damage  # ball 几乎没在动，没有明确朝向，不减伤
+            # ball 的朝向（主轴）
+            if abs(vx0) >= abs(vy0):
+                ball_dir = "right" if vx0 > 0 else "left"
+            else:
+                ball_dir = "down" if vy0 > 0 else "up"
+            # hit_ball 相对 ball 的方向（用两中心的位置差）
+            dx = (hit_ball["x"] + hit_ball["hitbox_width"] / 2.0
+                  - (ball["x"] + ball["hitbox_width"] / 2.0))
+            dy = (hit_ball["y"] + hit_ball["hitbox_height"] / 2.0
+                  - (ball["y"] + ball["hitbox_height"] / 2.0))
+            if abs(dx) >= abs(dy):
+                hit_dir = "right" if dx > 0 else "left"
+            else:
+                hit_dir = "down" if dy > 0 else "up"
+            # 正好相反 → 背面撞击
+            opposite = {"right": "left", "left": "right", "up": "down", "down": "up"}
+            if hit_dir == opposite[ball_dir]:
+                return damage * config.BACK_HIT_DAMAGE_FACTOR
+            return damage
+
+        # 伤害数字不再自己渲染图片：ptext 自带缓存，同样的文字只渲染一次，
+        # 所以这里只需把"文字内容"和"字号"记下来，画画面时交给 ptext 就行。
+
+        def 生成伤害数字(球, 伤害值):
+            """
+            在某个方块附近生成一个"红色伤害数字"（格式：-伤害值）。
+            它只是画面上的提示文字，不影响任何计算。
+
+            调用方式（自动检测）：
+                step_physics 在每小步开始前记下每个方块的剩余生命，
+                一步走完后再对比：谁的命变少了，就调用本函数给谁显示
+                "少了多少"的数字。所以不管伤害来源是什么（碰撞、冰冻、
+                以后新增的技能），只要掉血就自动显示，不用每一种伤害
+                都单独写一行调用。
+
+            参数：
+                方块    —— 因受伤而掉血的方块（数字会跟着它移动/飘动）
+                伤害值 —— 这一小步里实际失去的生命值（≤ 0 不显示）
+            """
+            # 伤害值 ≤ 0 不显示（比如被冻住的方块打出 0 伤害、或者没掉血）
+            if 伤害值 <= 0:
+                return
+            # 去掉浮点运算可能留下的多余尾巴（比如 0.1+0.2 会算出
+            # 0.30000000000000004），保留两位小数就够了。
+            伤害值 = round(伤害值, 2)
+            # 数字格式：前面一个减号，再接伤害值。
+            # 是整数（比如 20）显示成 -20；是小数（比如 20.3）显示成 -20.3。
+            if abs(伤害值 - round(伤害值)) < 1e-9:
+                文本 = "-" + str(int(round(伤害值)))
+            else:
+                文本 = "-" + str(伤害值)
+            # 字号与"受伤方块的碰撞箱宽度"成正比：大方块受伤数字大，
+            # 方块受伤数字小；再夹在 config.py 的最小/最大字号之间。
+            字号 = 球["hitbox_width"] * config.DAMAGE_FONT_SIZE_FACTOR
+            字号 = max(config.DAMAGE_FONT_SIZE_MIN,
+                       min(config.DAMAGE_FONT_SIZE_MAX, 字号))
+            # 数值缩放：以 config.DAMAGE_FONT_SIZE_BASE（默认 50）为基准——
+            # 伤害值正好等于基准时字号保持原样；伤害值小于基准 → 字号按
+            # "伤害值 ÷ 基准值"的比例缩小（小伤害显示得更小）；大于基准 →
+            # 按同样比例放大（大伤害显示得更大）。算完后再夹一次最小/最大
+            # 字号，保证最终字号永远不会超过最小最大限制。
+            字号 = 字号 * (伤害值 / config.DAMAGE_FONT_SIZE_BASE)
+            字号 = max(config.DAMAGE_FONT_SIZE_MIN,
+                       min(config.DAMAGE_FONT_SIZE_MAX, 字号))
+            # 判断这个方块上现在有没有"还很显眼"的伤害数字：
+            # 只要还有数字的不透明度 >= config.DAMAGE_OFFSET_OPACITY
+            # （也就是还没淡到那个值以下、还看得清），
+            # 新数字就不能原地弹出来，否则会整个盖在旧数字上、看不清。
+            # 这种情况就让新数字"向左 / 向右 / 向下"随机偏移一段距离后再出现。
+            有还显眼的数字 = any(伤害数字当前不透明度(d) >= config.DAMAGE_OFFSET_OPACITY
+                               for d in 伤害数字列表 if d["ball"] is 球)
+            偏移方向x, 偏移方向y = 0.0, 0.0
+            if 有还显眼的数字:
+                # 随机挑一个方向：左（x 为负）、右（x 为正）、下（y 为正）
+                方向 = random.choice([(-1, 0), (1, 0), (0, 1)])
+                # 随机挑一个距离（在 config.py 的最小/最大之间，单位是显示像素）
+                距离 = random.uniform(config.DAMAGE_OFFSET_MIN, config.DAMAGE_OFFSET_MAX)
+                偏移方向x = 方向[0] * 距离
+                偏移方向y = 方向[1] * 距离
+            # 把新数字装进列表：画画面时会统一更新和绘制。
+            # 文字内容 + 字号交给 ptext 去渲染（ptext 自带缓存，同样的字只渲染一次）；
+            # 字号已经包含超采样倍数：画面画在 superscale 倍大的画布上，
+            # 数字必须跟着放大，缩小后大小才正好。
+            伤害数字列表.append({
+                "ball": 球,             # 跟着哪个方块显示（方块动了数字跟着动）
+                "text": 文本,           # 伤害数字的文字内容（"-20"、"-20.3" 这种）
+                "fontsize": 字号 * superscale,  # 字号（画布像素）
+                "elapsed": 0.0,         # 已经显示了多久（秒），用来算飘动高度和不透明度
+                "off_x": 偏移方向x,      # 相对方块中心的左右偏移（显示像素，正 = 偏右）
+                "off_y": 偏移方向y,      # 相对方块中心的上下偏移（显示像素，正 = 偏下）
+            })
+
+        def 伤害数字当前不透明度(d):
+            """
+            根据某个伤害数字"已经显示了多久"，算出它此刻的不透明度（0~255）。
+            规则（数值都在 config.py 里调）：
+                1. 还没到"开始变淡"的时间（DAMAGE_FADE_START）之前：
+                   数字始终保持设置的"初始不透明度"（DAMAGE_OPACITY_INITIAL）。
+                2. 到了开始变淡的时间后：平均每秒钟减少 DAMAGE_FADE_RATE
+                   的不透明度，一直减到 0（完全看不见）。
+                数字"总共显示多久"不是单独设的，而是由上面两个数算出来的：
+                   总时长 = 开始变淡时间 + 初始不透明度 ÷ 每秒减少量。
+            """
+            if d["elapsed"] <= config.DAMAGE_FADE_START:
+                # 还没开始变淡：保持初始不透明度
+                return config.DAMAGE_OPACITY_INITIAL
+            # 已经进入变淡阶段：从初始不透明度里，减去
+            # "淡了多长时间 × 每秒钟减少多少"，可能减成负数，
+            # 负的按 0 算（完全看不见，后面会被删掉）。
+            淡了多久 = d["elapsed"] - config.DAMAGE_FADE_START
+            return config.DAMAGE_OPACITY_INITIAL - 淡了多久 * config.DAMAGE_FADE_RATE
+
+        # 回血数字的函数照抄上面"伤害数字"的一套（逻辑一模一样，只是
+        # 文字是正的加血值、颜色默认绿色、数值从"回血数字设置"里读），
+        # 让回血提示的显示方式和掉血提示保持一致：向上飘、淡出、防重叠。
+
+        def 生成回血数字(球, 回血值):
+            """
+            在某个方块附近生成一个"绿色回血数字"（格式：+回血值）。
+            它只是画面上的提示文字，不影响任何计算。
+
+            调用方式（自动检测）：
+                step_physics 在每小步开始前记下每个方块的剩余生命，
+                一步走完后再对比：谁的命变多了，就调用本函数给谁显示
+                "多了多少"的数字。所以不管回血来源是什么（烈焰升级
+                加生命、烈焰升级第 3 次被烧回血、以后新增的回复），
+                只要生命增加就自动显示，不用每一种回血都单独写一行。
+
+            参数：
+                方块    —— 因回血而生命增加的方块（数字会跟着它移动/飘动）
+                回血值 —— 这一小步里实际增加的生命值（≤ 0 不显示）
+            """
+            # 回血值 ≤ 0 不显示（比如没回血）
+            if 回血值 <= 0:
+                return
+            # 去掉浮点运算可能留下的多余尾巴，保留两位小数
+            回血值 = round(回血值, 2)
+            # 数字格式：前面一个加号，再接回血值。
+            # 是整数（比如 20）显示成 +20；是小数（比如 20.3）显示成 +20.3。
+            if abs(回血值 - round(回血值)) < 1e-9:
+                文本 = "+" + str(int(round(回血值)))
+            else:
+                文本 = "+" + str(回血值)
+            # 字号与"回血方块的碰撞箱宽度"成正比；再夹在 config.py 的
+            # HEAL_FONT_SIZE_MIN / MAX 之间。
+            字号 = 球["hitbox_width"] * config.HEAL_FONT_SIZE_FACTOR
+            字号 = max(config.HEAL_FONT_SIZE_MIN,
+                       min(config.HEAL_FONT_SIZE_MAX, 字号))
+            # 数值缩放：以 config.HEAL_FONT_SIZE_BASE（默认 50）为基准——
+            # 回血值恰好等于基准时字号保持原样；小于基准 → 字号按
+            # "回血值 ÷ 基准值"比例缩小（少回血显示得更小）；大于基准 →
+            # 按同样比例放大（多回血显示得更大）。算完后再夹一次最小/最大
+            # 字号，保证最终字号永远不会超过最小最大限制。
+            字号 = 字号 * (回血值 / config.HEAL_FONT_SIZE_BASE)
+            字号 = max(config.HEAL_FONT_SIZE_MIN,
+                       min(config.HEAL_FONT_SIZE_MAX, 字号))
+            # 判断这个方块上现在有没有"还很显眼"的数字（回血或伤害都要算）：
+            # 只要还有数字不透明度 >= config.HEAL_OFFSET_OPACITY，
+            # 新数字就不能原地弹出来，否则会和旧数字叠在一起看不清；
+            # 这种情况就让新数字"向左 / 向右 / 向下"随机偏移一段距离再出现。
+            有还显眼的数字 = any(伤害数字当前不透明度(d) >= config.HEAL_OFFSET_OPACITY
+                               for d in 伤害数字列表 if d["ball"] is 球) \
+                or any(回血数字当前不透明度(d) >= config.HEAL_OFFSET_OPACITY
+                       for d in 回血数字列表 if d["ball"] is 球)
+            偏移方向x, 偏移方向y = 0.0, 0.0
+            if 有还显眼的数字:
+                # 随机挑一个方向：左、右、下
+                方向 = random.choice([(-1, 0), (1, 0), (0, 1)])
+                # 随机挑一个距离（config 的最小/最大之间，单位是显示像素）
+                距离 = random.uniform(config.HEAL_OFFSET_MIN, config.HEAL_OFFSET_MAX)
+                偏移方向x = 方向[0] * 距离
+                偏移方向y = 方向[1] * 距离
+            # 把新数字装进列表：画画面时会统一更新和绘制（需要的事
+            # 文字内容 + 字号交给 ptext 渲染，字号已经包含超采样倍数）。
+            回血数字列表.append({
+                "ball": 球,             # 跟随哪个方块显示（方块动了数字跟着动）
+                "text": 文本,           # 回血数字的文字内容（"+20"、"+20.3" 这种）
+                "fontsize": 字号 * superscale,  # 字号（画布像素）
+                "elapsed": 0.0,         # 已经显示了多久（秒），用来算飘动高度和不透明度
+                "off_x": 偏移方向x,      # 相对方块中心的左右偏移（显示像素，正 = 偏右）
+                "off_y": 偏移方向y,      # 相对方块中心的上下偏移（显示像素，正 = 偏下）
+            })
+
+        def 回血数字当前不透明度(d):
+            """
+            根据某个回血数字"已经显示了多久"，算出它此刻的不透明度（0~255）。
+            规则和伤害数字一样（数值都在 config.py 的"回血数字设置"里调）：
+                1. 还没到"开始变淡"的时间（HEAL_FADE_START）之前：
+                   数字始终保持设置的"初始不透明度"（HEAL_OPACITY_INITIAL）。
+                2. 到了开始变淡的时间后：平均每秒钟减少 HEAL_FADE_RATE
+                   的不透明度，一直减到 0（完全看不见）。
+            """
+            if d["elapsed"] <= config.HEAL_FADE_START:
+                # 还没开始变淡：保持初始不透明度
+                return config.HEAL_OPACITY_INITIAL
+            # 已经进入变淡阶段：从初始不透明度里减去
+            # "淡了多长时间 × 每秒钟减少多少"，可能减成负数，
+            # 负的按 0 算（完全看不见，后面会被删掉）。
+            淡了多久 = d["elapsed"] - config.HEAL_FADE_START
+            return config.HEAL_OPACITY_INITIAL - 淡了多久 * config.HEAL_FADE_RATE
+
+        def step_physics(dt):
+            """
+            让所有方块按固定步长前进一小步（移动 + 撞墙 + 方块互碰 + 扣血）。
+            它是嵌在 main() 里面定义的函数，能直接使用外面已经准备好的
+            小球列表、活动范围。
+            dt 永远固定等于 1/60 秒，所以每走一步，方块移动的距离都一样。
+            """
+            # 记下这一小步物理开始前，每个方块的剩余生命值。
+            # 用处：一步走完后对比，谁的命变少了，就在谁身上显示伤害数字。
+            # 这是"自动检测"的基础：不关心伤害具体来自哪里，
+            # 只要生命值减少，就按减少量显示。
+            步前生命 = {id(球): 球["hp"] for 球 in 小球列表}
+
+            # ---- 移动所有方块 ----
+            # 对名单里的每一个方块做同样的事：移动、撞墙、停下
+            for 球 in 小球列表:
+                # ---- 状态机制：限时状态的计时（每步先检查，再移动） ----
+                # 每个方块可能带着"冰-减速"或"冰冻"状态（由模块开头的
+                # apply_ice_status 施加）。状态的剩余秒数存在 状态实例 的
+                # "time_left" 里（在 球["statuses"] 中），每步减去 dt，
+                # 减到 0 就自动移除状态、做"状态结束"的处理。
+                # 以后要加新的限时状态，就照这里的两个分支再加一个。
+                frozen = get_status(球, "frozen")
+                if frozen:
+                    # 冰冻状态：扣时间，时间到了就解冻
+                    frozen["time_left"] -= dt
+                    if frozen["time_left"] <= 0:
+                        params = frozen["params"]
+                        # 先把状态移除（解冻后它的一切效果都不再生效）
+                        remove_status(球, "frozen")
+                        # 解冻时的速度处理（新规则）：
+                        # 撞飞获得的速度"归零"；但如果解冻那一刻还在动
+                        # （撞飞速度还没衰减完），就按"之前的方向"（撞飞方向）
+                        # 恢复"被减速前"的速度继续运动；没在动才走随机方向。
+                        # "被减速前"的速度存在状态的参数里（施加冰冻时，
+                        # 从被删掉的"冰-减速"状态里转交过来的）。
+                        orig_speed = params.get("orig_speed", 0.0)
+                        current_speed = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
+                        if current_speed > 0 and orig_speed > 0:
+                            # 解冻时还在动：方向保持现在的方向，速度恢复成
+                            # "被减速前"的大小（撞飞速度被替换成正常速度）
+                            scale_ratio = orig_speed / current_speed
+                            球["vx"] *= scale_ratio
+                            球["vy"] *= scale_ratio
+                        elif current_speed <= 0:
+                            # 解冻时完全没在动：朝随机方向开始运动（原来的方式）
+                            random_angle = random.uniform(0, 2 * math.pi)
+                            球["vx"] = orig_speed * math.cos(random_angle)
+                            球["vy"] = orig_speed * math.sin(random_angle)
+                        # （特殊情况：orig_speed = 0 但解冻前正被撞飞，
+                        #  就保持当前速度继续飞，不额外处理）
+                        # 解冻还要损失一点生命（"解冻代价"）：
+                        # 数量在被冻住那一刻就算好存在状态的参数里
+                        # （= config.STATUS_DEFS["frozen"] 的 thaw_damage_base
+                        #  + 最大生命 × thaw_damage_ratio），这里直接扣掉；
+                        # 扣到 ≤ 0 的方块会在本步结尾被自动清除。
+                        # 另外，本次冻住期间每被"冰冻方块"撞到一次，
+                        # 就再额外多损失 最大生命 × thaw_damage_hit_ratio
+                        # （默认每次 +0.45%，封顶 thaw_damage_hit_ratio_cap = 20%）。
+                        # 结算完就清零计数，下次冻住重新算。
+                        frozen_def = config.STATUS_DEFS["frozen"]
+                        额外比例 = min(
+                            frozen_def["thaw_damage_hit_ratio"]
+                            * params["freeze_hit_count"],
+                            frozen_def["thaw_damage_hit_ratio_cap"])
+                        球["hp"] -= params["thaw_damage"] + 额外比例 * 球["max_hp"]
+                    else:
+                        # 还没解冻：撞飞获得的速度随时间衰减
+                        # （每秒钟减 params["knock_decay_rate"]，减成 0 就停下）
+                        params = frozen["params"]
+                        current_speed = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
+                        if current_speed > 0:
+                            本步衰减 = params["knock_decay_rate"] * dt
+                            if current_speed <= 本步衰减:
+                                球["vx"] = 0.0
+                                球["vy"] = 0.0
+                            else:
+                                缩放比例 = (current_speed - 本步衰减) / current_speed
+                                球["vx"] *= 缩放比例
+                                球["vy"] *= 缩放比例
+                else:
+                    slow = get_status(球, "ice_slow")
+                    if slow:
+                        # 冰-减速状态：扣时间，时间到了就恢复原来的速度大小
+                        slow["time_left"] -= dt
+                        if slow["time_left"] <= 0:
+                            params = slow["params"]
+                            # 先把状态移除（移除后"冰-减速"的效果不再生效）
+                            remove_status(球, "ice_slow")
+                            # 恢复"被减速前"的速度大小（方向保持现在前进的方向）
+                            current_speed = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
+                            orig_speed = params.get("orig_speed", 0.0)
+                            if current_speed > 0 and orig_speed > 0:
+                                scale_ratio = orig_speed / current_speed
+                                球["vx"] *= scale_ratio
+                                球["vy"] *= scale_ratio
+
+                # ---- 状态机制：烧伤（burn）的"周期性掉血" ----
+                # 烧伤不是限时状态（没有"多少秒后结束"），而是"层数烧完才结束"：
+                # 每过 config.STATUS_DEFS["burn"]["tick_interval"] 秒（默认 2 秒）
+                # 烧一次：扣 烧伤等级 × 烧伤系数 的血，同时 层数 -1；
+                # 层数烧到 0 就自动移除烧伤状态。
+                # 掉血的红色数字不用另外写：本步结束时"自动检测伤害"会看到
+                # 这个方块的生命值变少了，自动在旁边弹出"-xx"的伤害数字。
+                burn = get_status(球, "burn")
+                if burn:
+                    burn_def = config.STATUS_DEFS["burn"]
+                    params = burn["params"]
+                    # 下一次烧的倒计时：每走一小步减去 dt 秒
+                    params["tick_timer"] -= dt
+                    if params["tick_timer"] <= 0:
+                        # 到时间了，烧一次：
+                        # 火焰方块（block_fire）身上的烧伤"烧一次"（层数 -1）的间隔
+                        # 比普通方块慢：实际间隔 = config.STATUS_DEFS["burn"] 的
+                        # tick_interval + tick_interval_fire_extra（默认 1.2 + 2.0 =
+                        # 3.2 秒才吞掉一层）；其他方块用普通 tick_interval。
+                        # 速度快慢在 config.py 的状态图鉴里调。
+                        if 球["id"] == "block_fire":
+                            params["tick_timer"] = (burn_def["tick_interval"]
+                                                    + burn_def["tick_interval_fire_extra"])
+                        else:
+                            params["tick_timer"] = burn_def["tick_interval"]  # 重置倒计时（固定间隔）
+                        # 火焰方块（block_fire）免疫烧伤的伤害：它被烧到不掉血，
+                        # 但烧伤等级/层数照常累积、层数照常烧完（状态本身照常运行）。
+                        if 球["id"] != "block_fire":
+                            球["hp"] -= params["level"] * burn_def["coef"]  # 掉血 = 等级 × 烧伤系数
+                        params["stacks"] -= 1                              # 层数 -1
+                        # 烈焰升级第 3 次的效果：烧伤层数每次 -1（被烧一次）就恢复
+                        # burn_heal_hp 点生命（只有升到第 3 级的火焰方块才有这个数字，
+                        # 其他方块是 0 = 不回复）。普通方块被烧时掉血和回血同时发生。
+                        if 球["burn_heal_hp"] > 0:
+                            球["hp"] += 球["burn_heal_hp"]
+                        if params["stacks"] <= 0:
+                            remove_status(球, "burn")   # 层数烧完了：烧伤结束
+
+                # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
+                # 注意：这里没有任何摩擦力，速度不会自己变小
+                球["x"] += 球["vx"] * dt
+                球["y"] += 球["vy"] * dt
+
+                # --- 撞墙判定：全部按碰撞箱来算（主程序的职责） ---
+                # 先根据碰撞箱类型，算出碰撞箱的四个边缘位置
+                if 球["hitbox_type"] == "square":
+                    # 正方形碰撞箱：(x, y) 就是碰撞箱左上角
+                    hitbox_left = 球["x"]
+                    hitbox_top = 球["y"]
+                    hitbox_right = 球["x"] + 球["hitbox_width"]
+                    hitbox_bottom = 球["y"] + 球["hitbox_height"]
+                else:
+                    # 圆形碰撞箱：圆心在 (x, y) 这个外接正方形的正中央
+                    circle_cx = 球["x"] + 球["hitbox_size"]
+                    circle_cy = 球["y"] + 球["hitbox_size"]
+                    # 圆的左、右、上、下四个最远点
+                    hitbox_left = circle_cx - 球["hitbox_size"]
+                    hitbox_right = circle_cx + 球["hitbox_size"]
+                    hitbox_top = circle_cy - 球["hitbox_size"]
+                    hitbox_bottom = circle_cy + 球["hitbox_size"]
+
+# 反弹：完全弹性，速度方向反一下、速度大小完全不变（不损失移速）。
+                # 墙壁的质量视为"无限大"，所以方块撞墙不会掉速度。
+                # touching 记录"这一步有没有贴着墙"：火焰方块只在"刚撞上墙
+                # 那一刻"种火（上一步没贴着 → 这一步贴着了），
+                # 之后一直顺着墙滑动时不会反复种火。
+                touching = False
+                # 记录"撞到的是哪面墙"（左/右/上/下）：撞墙火焰的圆心
+                # 要锁定在"碰撞接触点"（真正碰到墙的那条边），所以得知道
+                # 撞的是哪面墙。可能同时撞到"一面的横墙 + 一面的竖墙"（撞角落）。
+                hit_left = False
+                hit_right = False
+                hit_top = False
+                hit_bottom = False
+                # 碰撞箱左边缘碰到左墙
+                if hitbox_left <= 活动范围.left:
+                    球["x"] = 活动范围.left            # 先夹回墙内，防止卡进墙里
+                    球["vx"] = -球["vx"]  # 完全反弹：方向反一下，速度大小不变
+                    touching = True                    # 撞到墙了（火焰方块要种火）
+                    hit_left = True                  # 记下撞的是左墙
+                # 碰撞箱右边缘碰到右墙
+                elif hitbox_right >= 活动范围.right:
+                    球["x"] = 活动范围.right - 球["hitbox_width"]
+                    球["vx"] = -球["vx"]  # 完全反弹
+                    touching = True
+                    hit_right = True
+                # 碰撞箱上边缘碰到上墙
+                if hitbox_top <= 活动范围.top:
+                    球["y"] = 活动范围.top
+                    球["vy"] = -球["vy"]  # 完全反弹
+                    touching = True
+                    hit_top = True
+                # 碰撞箱下边缘碰到下墙
+                elif hitbox_bottom >= 活动范围.bottom:
+                    球["y"] = 活动范围.bottom - 球["hitbox_height"]
+                    球["vy"] = -球["vy"]  # 完全反弹
+                    touching = True
+                    hit_bottom = True
+                # 火焰方块撞墙（刚撞上这一刻）：在"碰撞接触点"留下一团火。
+                # 圆心始终锁定在碰撞点：撞到哪面墙，圆心就放哪面墙的边线
+                #（不是放到方块中心），不需要为了考虑墙而把圆心挪到场地里——
+                # 所以会有大约一半的火伸进墙里、被墙挡住看不见，这很正常。
+                # 撞墙的火比撞方块的火更大（半径 × 墙壁半径倍数，默认 1.5）、
+                # 烧得更久（默认时间 × 墙壁持续时间倍数，默认 1.5），
+                # 数值都在 config.py 的 SPECIAL_ABILITIES["block_fire"] 里调。
+                if (touching and 球["id"] == "block_fire"
+                        and not wall_touch_state.get(id(球), False)):
+                    # 圆心先默认 = 方块中心，然后按"撞到哪面墙"钉到墙边上
+                    #（撞角落时 xy 面会一起改到顶上，圆心 = 角落点）。
+                    spawn_cx = 球["x"] + 球["hitbox_width"] / 2.0
+                    spawn_cy = 球["y"] + 球["hitbox_height"] / 2.0
+                    if hit_left:
+                        spawn_cx = 活动范围.left
+                    elif hit_right:
+                        spawn_cx = 活动范围.right
+                    if hit_top:
+                        spawn_cy = 活动范围.top
+                    elif hit_bottom:
+                        spawn_cy = 活动范围.bottom
+                    spawn_fire_zone(球, spawn_cx, spawn_cy, True)
+                # 记下这一步的贴墙状态，供下一物理步判断"是不是刚撞上"
+                wall_touch_state[id(球)] = touching
+
+            # --- 方块之间互相碰撞（碰撞箱之间的弹性反弹） ---
+            # 把名单里的方块两两配对检查（i、j 代表两个不同的方块）
+            for i in range(len(小球列表)):
+                for j in range(i + 1, len(小球列表)):
+                    a = 小球列表[i]
+                    b = 小球列表[j]
+                    # 先记住这两个方块这次碰撞前的速度。
+                    # 用途：被冻住的方块被撞时，撞它的方块要"反弹但不损失速度"，
+                    # 所以拿碰撞前的速度反个方向（见下面"被冻住的方块被撞"）。
+                    a_vx0 = a["vx"]
+                    a_vy0 = a["vy"]
+                    b_vx0 = b["vx"]
+                    b_vy0 = b["vy"]
+                    # 这一对方块在"碰撞状态"字典里的专属编号（id 是每个方块的唯一号码）
+                    pair_key = (id(a), id(b))
+                    # colliding_now 记录"这一步两个方块是否叠着"，
+                    # 一开始先假设没叠着，判定后是真的叠着就改成 True。
+                    colliding_now = False
+                    # 双方碰撞箱都是正方形：用"方块对方块"的精确判定。
+                    # 为什么不用"当圆"的判定？
+                    #   把正方形当成圆（半径 = 边长一半）时，圆比正方形"瘦"，
+                    #   两个方块斜着碰的时候，判定要等方块互相插进去很深才触发，
+                    #   画面里就会出现"灰色边框都叠上了才反弹"的问题。
+                    #   所以正方形之间直接按正方形算：
+                    #   看它们在 x、y 方向各叠进去多少，沿叠得浅的方向推开。
+                    if a["hitbox_type"] == "square" and b["hitbox_type"] == "square":
+                        # 先算出两个正方形的四条边（x、y 是碰撞箱左上角）
+                        a_left = a["x"]
+                        a_right = a["x"] + a["hitbox_width"]
+                        a_top = a["y"]
+                        a_bottom = a["y"] + a["hitbox_height"]
+                        b_left = b["x"]
+                        b_right = b["x"] + b["hitbox_width"]
+                        b_top = b["y"]
+                        b_bottom = b["y"] + b["hitbox_height"]
+                        # x 方向叠进去多少：两个正方形的左右边靠得最近的差距
+                        重叠x = min(a_right, b_right) - max(a_left, b_left)
+                        # y 方向叠进去多少
+                        重叠y = min(a_bottom, b_bottom) - max(a_top, b_top)
+                        # 只要有一个方向没叠上，就说明两个正方形没碰到
+                        if 重叠x <= 0 or 重叠y <= 0:
+                            碰撞状态[pair_key] = False  # 记住这一步没叠着
+                            continue
+                        # 两个方向都叠上了，说明真的碰到。
+                        # 哪个方向叠得浅，就沿哪个方向把两个方块各推开一半，
+                        # 再按"动量守恒的完全弹性碰撞（质量逻辑）"结算该方向的速度
+                        # （公式细节见下面）。
+                        if 重叠x < 重叠y:
+                            # x 方向叠得浅：左右弹开
+                            if a_left < b_left:     # a 在 b 的左边
+                                a["x"] -= 重叠x / 2 # a 往左退
+                                b["x"] += 重叠x / 2 # b 往右退
+                            else:                   # a 在 b 的右边
+                                a["x"] += 重叠x / 2 # a 往右退
+                                b["x"] -= 重叠x / 2 # b 往左退
+                            # —— 动量守恒的完全弹性碰撞（质量逻辑，水平方向）——
+                            # 两个方块在 x 方向的速度分量，按质量比例临时交换：
+                            #   a 的新速度 = ((ma - mb) × va + 2 × mb × vb) ÷ (ma + mb)
+                            #   b 的新速度 = ((mb - ma) × vb + 2 × ma × va) ÷ (ma + mb)
+                            # 质量大的方块碰撞后自己速度变化小（重、难推动），
+                            # 质量小的方块变化大——这就是"碰撞时临时获得/失去移速"。
+                            # 注意：这个速度变化是"临时的"，碰撞结束后每个方块
+                            # 的速度会快速回归自己的"巡航速度"（图鉴 speed），
+                            # 见 step_physics 末尾的"速度回归"段落。
+                            ma = 球质量(a)
+                            mb = 球质量(b)
+                            va = a["vx"]
+                            vb = b["vx"]
+                            a["vx"] = ((ma - mb) * va + 2 * mb * vb) / (ma + mb)
+                            b["vx"] = ((mb - ma) * vb + 2 * ma * va) / (ma + mb)
+                        else:
+                            # y 方向叠得浅：上下弹开
+                            if a_top < b_top:       # a 在 b 的上边
+                                a["y"] -= 重叠y / 2 # a 往上退
+                                b["y"] += 重叠y / 2 # b 往下退
+                            else:                   # a 在 b 的下边
+                                a["y"] += 重叠y / 2 # a 往下退
+                                b["y"] -= 重叠y / 2 # b 往上退
+                            # —— 动量守恒的完全弹性碰撞（质量逻辑，垂直方向）——
+                            # 同上，把水平方向的"动量守恒公式"用到 y 方向：
+                            ma = 球质量(a)
+                            mb = 球质量(b)
+                            va = a["vy"]
+                            vb = b["vy"]
+                            a["vy"] = ((ma - mb) * va + 2 * mb * vb) / (ma + mb)
+                            b["vy"] = ((mb - ma) * vb + 2 * ma * va) / (ma + mb)
+                    else:
+                        # 至少有一个方块的碰撞箱是圆形：
+                        # 继续沿用"把方块当圆"的判定（圆形的斜碰用圆判定不会出问题）。
+                        # 圆心 = 碰撞箱外接正方形的正中央，半径 = 外接正方形边长的一半
+                        ax = a["x"] + a["hitbox_width"] / 2
+                        ay = a["y"] + a["hitbox_height"] / 2
+                        bx = b["x"] + b["hitbox_width"] / 2
+                        by = b["y"] + b["hitbox_height"] / 2
+                        a_radius = a["hitbox_width"] / 2
+                        b_radius = b["hitbox_width"] / 2
+                        # 两个中心的距离（勾股定理）
+                        dx = bx - ax
+                        dy = by - ay
+                        dist = (dx * dx + dy * dy) ** 0.5
+                        最小距离 = a_radius + b_radius
+                        if dist >= 最小距离 or dist == 0:
+                            碰撞状态[pair_key] = False  # 记住这一步没叠着
+                            continue    # 没碰到，或两方块位置重合无法判定，跳过
+                        # 碰到了一起：先把两个方块向两边推开，让它们刚好分开，
+                        # 防止两个方块黏在一起钻不出来。
+                        挤开量 = 最小距离 - dist
+                        方向x = dx / dist    # 从 a 的圆心指向 b 的圆心的单位方向
+                        方向y = dy / dist
+                        a["x"] -= 方向x * 挤开量 / 2
+                        a["y"] -= 方向y * 挤开量 / 2
+                        b["x"] += 方向x * 挤开量 / 2
+                        b["y"] += 方向y * 挤开量 / 2
+# —— 动量守恒的完全弹性碰撞（质量逻辑，斜碰）——
+                        # 把每个方块的速度拆成"连线方向"（沿两中心连线）和
+                        # "垂直方向"（垂直于连线）两份：
+                        # "垂直方向"那份速度保持不变（擦肩而过不影响），
+                        # "连线方向"那份按质量比例临时交换速度（公式见下面的注释），
+                        # 质量大的方块变化小、质量小的方块被弹得更远。
+                        # 这个速度变化是"临时的"：碰撞后每个方块的速度会快速
+                        # 回归自己的"巡航速度"（图鉴 speed，见 step_physics 末尾）。
+                        ma = 球质量(a)
+                        mb = 球质量(b)
+                        va_连线 = a["vx"] * 方向x + a["vy"] * 方向y
+                        vb_连线 = b["vx"] * 方向x + b["vy"] * 方向y
+                        va_新连线 = ((ma - mb) * va_连线 + 2 * mb * vb_连线) / (ma + mb)
+                        vb_新连线 = ((mb - ma) * vb_连线 + 2 * ma * va_连线) / (ma + mb)
+                        # 只在"连线方向"上改速度：把新的连线速度替换掉旧的
+                        # （垂直于连线的部分保持不变，不用动）
+                        a["vx"] += (va_新连线 - va_连线) * 方向x
+                        a["vy"] += (va_新连线 - va_连线) * 方向y
+                        b["vx"] += (vb_新连线 - vb_连线) * 方向x
+                        b["vy"] += (vb_新连线 - vb_连线) * 方向y
+                    # 走到这里说明这一步两个方块确实叠着（无论是哪种碰撞箱判定）
+                    colliding_now = True
+                    # ---- 火焰方块新机制（自己烧伤自己） ----
+                    # 火焰方块是"火做的"，撞到别的方块时，也会把自己给点着：
+                    # 每次和别的方块"刚撞上"那一刻（上一步没叠着 → 这一步刚叠着），
+                    # 火焰方块给自己叠加烧伤等级、层数（数值写在 config.py
+                    # SPECIAL_ABILITIES["block_fire"] 的 self_burn_level /
+                    # self_burn_stacks，默认不加等级、层数 +2（也就是每次撞到别人 +2 层，累加）。
+                    # 火焰方块只免烧伤的"掉血"，获得/显示/消耗烧伤等级层数照常
+                    #（见烧伤约定），所以它给自己烧再多都不会掉血，只是状态栏里
+                    # 自己的烧伤图标越来越亮、层数随撞击越叠越多。
+                    # 包含同队伍的方块碰来也给自己烧（对自己点火，不针对对方一队）；
+                    # 撞墙壁不算"和别的方块碰撞"，不触发这个自己烧。
+                    if not 碰撞状态.get(pair_key, False):
+                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
+                        if a["id"] == "block_fire":
+                            apply_burn(a, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                        if b["id"] == "block_fire":
+                            apply_burn(b, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                    # ---- 被冻住的方块被撞的特殊规则 ----
+                    # 只要有一方带着"冰冻"状态（被冻住），这次碰撞就不按普通的弹性碰撞算，
+                    # 改成：
+                    #   1. 撞它的方块（没被冻住的那一方）会反弹（速度方向反一下），
+                    #      但速度大小完全不变（不掉速度，反弹保留比例 = 1）；
+                    #   2. 被冻住的方块朝"被撞的方向"被撞飞：
+                    #      速度 = 对方这次碰撞时的速度 × 状态图鉴里 frozen 的
+                    #      freeze_knock_ratio（默认 0.6）；
+                    #      撞飞的速度会随时间衰减（每半秒减 freeze_knock_decay，
+                    #      见每步的"还没解冻"分支）。
+                    # 双方都冻住这种罕见情况就按普通碰撞弹开，不套这个规则。
+                    if has_status(a, "frozen") and not has_status(b, "frozen"):
+                        b["vx"] = -b_vx0   # 反弹：方向反一下
+                        b["vy"] = -b_vy0   # 速度大小不变（不掉速度）
+                        a["vx"] = b_vx0 * config.STATUS_DEFS["frozen"]["freeze_knock_ratio"]
+                        a["vy"] = b_vy0 * config.STATUS_DEFS["frozen"]["freeze_knock_ratio"]
+                    elif has_status(b, "frozen") and not has_status(a, "frozen"):
+                        a["vx"] = -a_vx0   # 反弹：方向反一下
+                        a["vy"] = -a_vy0   # 速度大小不变（不掉速度）
+                        b["vx"] = a_vx0 * config.STATUS_DEFS["frozen"]["freeze_knock_ratio"]
+                        b["vy"] = a_vy0 * config.STATUS_DEFS["frozen"]["freeze_knock_ratio"]
+                    # 同一队伍的方块（都有队伍、且队伍相同）互相碰撞：
+                    # 只发生位置和速度的变化（上面的弹性碰撞已经处理好了），
+                    # 不掉血、不触发特殊技能。所以"刚撞上的那一刻"的
+                    # 扣血 + 技能结算整段都要跳过。
+                    same_team = (a["team"] is not None and a["team"] == b["team"])
+                    # 同一个队伍的火焰方块互相撞（"刚撞上那一刻"）：双方都
+                    # 不掉血、不触发普通碰撞的掉血/技能结算，但照样互相
+                    # 给对方叠加烧伤等级/层数——火焰方块只免疫烧伤的"伤害"
+                    # （见烧伤周期结算），"获得烧伤"照常，同队的火烧到自家
+                    # 火焰方块也一样烧（同队的普通碰撞豁免不适用于这条）。
+                    if (colliding_now and same_team
+                            and not 碰撞状态.get(pair_key, False)
+                            and a["id"] == "block_fire" and b["id"] == "block_fire"):
+                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
+                        apply_burn(b, fire_skill["collide_burn_level"],
+                                   fire_skill["collide_burn_stacks"])
+                        apply_burn(a, fire_skill["collide_burn_level"],
+                                   fire_skill["collide_burn_stacks"])
+                    if colliding_now and not same_team and not 碰撞状态.get(pair_key, False):
+                        # 双方互相扣血：各自用 collide_damage 算出"这次碰撞实际打出的
+                        # 伤害"（= 攻击力 − 对方的碰撞伤害减免，再考虑背面撞击减伤）。
+                        # 注意：背面撞击按"谁在打、对方在它哪个方向"分别判断——
+                        #   b 打 a 时，传入 b 的碰撞前速度 b_vx0/b_vy0 判断 b 的朝向；
+                        #   a 打 b 时，传入 a 的碰撞前速度 a_vx0/a_vy0 判断 a 的朝向。
+                        # 一次碰撞里可能 b 减半而 a 不减（取决于各自朝向和相对位置）。
+                        a["hp"] -= collide_damage(b, a, b_vx0, b_vy0)  # b 打 a：若 a 在 b 的背面，b 的伤害减半
+                        b["hp"] -= collide_damage(a, b, a_vx0, a_vy0)  # a 打 b：若 b 在 a 的背面，a 的伤害减半
+                        # 被冻住的方块被别的方块撞到，额外扣 freeze_hit_damage
+                        #（这个数值属于"冰冻"状态的效果，在 config.STATUS_DEFS 里调）
+                        if has_status(b, "frozen") and not has_status(a, "frozen"):
+                            b["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                        elif has_status(a, "frozen") and not has_status(b, "frozen"):
+                            a["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                        # 冰块（有特殊技能的方块）撞到"已经被冻住"的方块：冻住时间延长
+                        # freeze_extend 秒（config.py 里调，默认 0.5 秒），
+                        # 同时把"被冻住的方块本次被冰块撞到的次数" +1
+                        # （解冻时要按这个次数叠加额外损失，见解冻分支）。
+                        # 注意：只有"冰冻方块"（block_ice）撞到被冻住的方块时，
+                        # 才会延长它的冰冻时间；其他特殊方块（如火焰方块
+                        # block_fire）撞到被冻住的方块不会延长冰冻，
+                        # 只按普通碰撞处理。
+                        if a["id"] == "block_ice" and has_status(b, "frozen"):
+                            b_frozen = get_status(b, "frozen")
+                            b_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
+                            b_frozen["params"]["freeze_hit_count"] += 1
+                        elif b["id"] == "block_ice" and has_status(a, "frozen"):
+                            a_frozen = get_status(a, "frozen")
+                            a_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
+                            a_frozen["params"]["freeze_hit_count"] += 1
+                        # 碰撞的双方里，任何一方有特殊技能（id 在 config.py 的
+                        # SPECIAL_ABILITIES 里登记过），就朝另一方施加这个技能。
+                        # 每种技能"要不要对有技能的方块生效"由技能自己的逻辑决定：
+                        #   block_ice（冰冻/冰-减速）→ 有技能的方块互相免疫，
+                        #     见 apply_ice_status 开头的"冰块自身免疫"检查；
+                        #   block_fire（烧伤）→ 任何非队友方块都会获得烧伤
+                        #     等级/层数（冰块、其他火焰方块也一样；火焰方块
+                        #     只是免疫烧伤的"伤害"，见烧伤周期结算）。
+                        if a["id"] in config.SPECIAL_ABILITIES:
+                            apply_collision_skill(b, a)  # a 施术，对 b 生效
+                        if b["id"] in config.SPECIAL_ABILITIES:
+                            apply_collision_skill(a, b)  # b 施术，对 a 生效
+                    # 记下这一步的叠着状态，供下一物理步判断用
+                    碰撞状态[pair_key] = colliding_now
+
+            # --- 速度回归：碰撞造成的"临时速度"快速恢复正常 ---
+            # 碰撞刚刚按质量公式临时改变了双方速度（被撞的方块获得移速、
+            # 撞人的方块失去移速）。现在让每个方块把"速度大小"渐渐拉回
+            # 它自己的"巡航速度"（图鉴里的 speed，也就是开局时给它的初速度），
+            # 方向不变——这样"获得/失去的移速"会在极短时间内恢复正常，
+            # 方块不会越撞越快（临时提速很快被拉回），也不会慢慢停下
+            #（速度永远朝自己的 speed 收敛，不为 0）。
+            # 例外：带"冰-减速"/"冰冻"状态的方块速度由状态机制自己控制
+            #（减速、冻住），这里跳过，不干扰状态效果。
+            if 已开始:
+                for 球 in 小球列表:
+                    if has_status(球, "ice_slow") or has_status(球, "frozen"):
+                        continue   # 状态在管速度，不回归
+                    当前速度 = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
+                    if 当前速度 <= 0.001:
+                        continue    # 已经静止（比如开局前），没什么可回归的
+                    巡航速度 = 球["speed"]   # 本局航行速度（开局=图鉴 speed，烈焰升级会提升它）
+                    # 向巡航速度靠近：这一步调整量 = 差距 × 回归强度 × dt
+                    #（回归强度在 config.py 的 SPEED_RETURN_RATE 里调）
+                    调整比例 = min(1.0, config.SPEED_RETURN_RATE * dt)
+                    新速度 = 当前速度 + (巡航速度 - 当前速度) * 调整比例
+                    # 方向不变：vx、vy 按同一个比例缩放，使速度大小变成 新速度
+                    缩放比例 = 新速度 / 当前速度
+                    球["vx"] *= 缩放比例
+                    球["vy"] *= 缩放比例
+
+            # --- 地面火焰区：倒计时熄灭 + 方块每次"走进火焰范围"就获得烧伤 ---
+            # 火焰区是火焰方块（block_fire）撞到别人/墙壁时种下来的一团地面火焰
+            #（id = "fire_zone"，有圆心坐标、触发半径、所属队伍、剩余时间）。
+            # 1. 每物理步减去火焰区的剩余时间，减到 0 就熄灭（从场上消失）。
+            surviving_zones = []
+            for zone in fire_zone_list:
+                zone["time_left"] -= dt
+                if zone["time_left"] > 0:
+                    surviving_zones.append(zone)
+            fire_zone_list[:] = surviving_zones
+            # 2. 判断"每次进入"的方法：每个火焰区记住"哪些方块当前正在范围内"
+            #（存在 inside_ids 里），只有"上一步不在 → 这一步进去了"
+            # 才算一次进入，才触发叠加烧伤；一直在里面待着不重复触发，
+            # 走出范围再走回来会再次触发。
+            # 队友（火焰区记录着种它的火方块的队伍）不触发——只有火焰方块
+            # 例外：任何队伍的火焰区都会给它叠加烧伤（见下面的判断）。
+            for zone in fire_zone_list:
+                current_inside = []      # 这一步正在范围内的方块
+                for ball in 小球列表:
+                    # 中心与火焰圆心之间的距离
+                    ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
+                    ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
+                    dist_x = ball_cx - zone["x"]
+                    dist_y = ball_cy - zone["y"]
+                    # "方块碰到火焰"判定：中心到火焰圆心的距离
+                    # ≤ 火焰半径 + 方块的半径（等于方块的外围撞上火焰边缘）
+                    ball_radius = ball["hitbox_width"] / 2.0
+                    if (dist_x * dist_x + dist_y * dist_y
+                            <= (zone["radius"] + ball_radius) ** 2):
+                        current_inside.append(ball)
+                for ball in current_inside:
+                    # 队友（同队伍）不触发火焰效果——但"火焰方块"除外：
+                    # 火焰方块只免疫烧伤的"伤害"（见烧伤周期结算），获得烧伤
+                    # 等级/层数照常，所以任何队伍留下的火焰（哪怕自己队伍
+                    # 的火焰区）烧到它都会叠加烧伤。
+                    if (ball["id"] != "block_fire"
+                            and zone["team"] is not None and zone["team"] == ball["team"]):
+                        continue
+                    if id(ball) not in zone["inside_ids"]:
+                        # 刚走进来这一刻：叠加一次"走进火焰"的烧伤
+                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
+                        apply_burn(ball, fire_skill["enter_burn_level"],
+                                   fire_skill["enter_burn_stacks"])
+                # 记下"现在在范围内的方块"，供下一物理步判断"有没有刚进来"
+                zone["inside_ids"] = {id(ball) for ball in current_inside}
+
+            # --- 自动检测伤害 / 回血：给掉血、回血的方块显示数字 ---
+            # 拿"这一步开始前"的生命值和"现在"的生命值对比：
+            # 谁变少了，就在谁附近显示一个"-伤害值"的红色数字（原规则）；
+            # 谁变多了，就在谁附近显示一个"+回血值"的绿色数字（新增）。
+            # 这样不管伤害/回血来自碰撞、冰冻、烈焰升级还是以后新增的
+            # 任何效果，只要生命值变化，数字就会自动出现，
+            # 不需要逐处修改代码。
+            # 注意：必须放在"删除没命方块"之前做，否则刚被打死的方块
+            # 已经从列表里删掉，最后的伤害数字就漏显示了。
+            for 球 in 小球列表:
+                原有生命 = 步前生命.get(id(球))
+                if 原有生命 is not None and 球["hp"] < 原有生命:
+                    生成伤害数字(球, 原有生命 - 球["hp"])
+                elif 原有生命 is not None and 球["hp"] > 原有生命:
+                    生成回血数字(球, 球["hp"] - 原有生命)
+
+            # --- 处理被消灭的方块：生命值低于 0 的方块直接消失 ---
+            # 用"原地覆盖"的方式去掉所有 hp ≤ 0 的方块，
+            # 这样函数结束后，外面的 小球列表 也自动变成新名单。
+            小球列表[:] = [球 for 球 in 小球列表 if 球["hp"] > 0]
+            # 顺手清理 碰撞状态 里跟已消失方块有关的记录，
+            # 防止记录越攒越多占内存（键里存的是方块对象的编号）。
+            live_ids = {id(球) for 球 in 小球列表}
+            for key in list(碰撞状态):
+                if key[0] not in live_ids or key[1] not in live_ids:
+                    del 碰撞状态[key]
+            # 顺手清理"贴墙状态"里已消失方块的记录（同上，防止越攒越多）
+            for key in list(wall_touch_state):
+                if key not in live_ids:
+                    del wall_touch_state[key]
+
+        # ---------- 第八点五五步：准备"地面火焰区" ----------
+        # 火焰方块（block_fire）撞到别的方块时，会在"碰撞中心"留下一团
+        # 贴在地上的火焰（火焰区）。火焰区是一个独立对象（id = "fire_zone"）：
+        #   1. 有圆心坐标、触发半径、所属队伍（继承种下它的火方块的队伍）；
+        #   2. 用"调用贴图"的方式画出来（画画面的阶段直接贴图），
+        #      不是"等别的方块到达某个坐标才触发"；
+        #   3. 每个物理步（见 step_physics 里的判定）检查哪个方块走进了范围，
+        #      非队友的方块每次走进来 → 获得"走进火焰"的烧伤（等级、层数
+        #      累加，数值在 config.SPECIAL_ABILITIES["block_fire"] 里）。
+        # 火焰区不留存到对局结束，中途不清除，也不需要额外动画。
+        fire_zone_list = []          # 当前场上所有的火焰区
+        # 火焰区贴图：只加载一次原始贴图，按"要缩放成多大的直径"缓存，
+        # 相同大小的火焰区不会重复加载图片。
+        fire_zone_texture_raw = None
+        fire_zone_texture_cache = {}
+        # 每个方块"上一物理步有没有贴着墙"：用来判断火焰方块是不是"刚撞上墙"
+        #（只有刚撞上的那一刻种火，一直顺着墙滑动不反复种火）
+        wall_touch_state = {}
+
+        def spawn_fire_zone(creator, center_x, center_y, from_wall):
+            """
+            在指定位置种下一团地面火焰（火焰区），并给它倒计时（到时间就熄灭）。
+
+            参数：
+                creator   —— 火焰方块（种火的人，它的队伍会被火焰区记住，
+                             同队伍的方块不会触发火焰效果）
+                center_x  —— 火焰区圆心的显示坐标 x（窗口坐标系）
+                center_y  —— 火焰区圆心的显示坐标 y
+                from_wall —— True = 这是火焰方块"撞到墙壁"时留下的火焰区：
+                             半径 × fire_zone_wall_radius_multiplier（默认 1.5），
+                             持续时间 × fire_zone_wall_duration_multiplier（默认 1.5）；
+                             False = 撞到方块时留下的普通火焰区：
+                             正常半径，持续 fire_zone_duration 秒（默认时间）
+
+            火焰区的大小来自 config.SPECIAL_ABILITIES["block_fire"]：
+                fire_zone_size_ratio = 火焰直径 ÷ 火焰方块宽度（默认 0.7，
+                直径比火方块小，所以是一团"较小的"圆形火）
+            """
+            nonlocal fire_zone_texture_raw   # 允许修改 main() 里的原始贴图变量
+            skill = config.SPECIAL_ABILITIES["block_fire"]
+            # 第一团火需要时再加载原始贴图（懒加载），以后直接用缓存的
+            if fire_zone_texture_raw is None:
+                fire_zone_texture_raw = pygame.image.load(
+                    os.path.join(贴图文件夹, skill["fire_zone_texture"]))
+            # 直径 = 火焰方块宽度 × 比例（默认 0.7）；
+            # 撞墙留下的火：直径再 × 墙壁半径倍数（默认 1.5，火更大）；
+            # 半径用来做"走进范围"的触发判定（中心距离 ≤ 半径 + 方块的半径）
+            diameter = creator["hitbox_width"] * skill["fire_zone_size_ratio"]
+            if from_wall:
+                diameter *= skill["fire_zone_wall_radius_multiplier"]
+            radius = diameter / 2.0
+            # 持续时间：普通火焰 = fire_zone_duration（默认时间）；
+            # 撞墙火焰 = 默认时间 × 墙壁持续时间倍数（默认 1.5，烧得更久）
+            duration = skill["fire_zone_duration"]
+            if from_wall:
+                duration *= skill["fire_zone_wall_duration_multiplier"]
+            # 火焰贴图：按"直径 × 超采样倍数"缩放好后存进缓存，
+            # 相同大小的火焰区直接复用，不用重复缩放
+            if diameter not in fire_zone_texture_cache:
+                px = max(4, int(round(diameter * superscale)))
+                zone_texture = pygame.transform.scale(fire_zone_texture_raw, (px, px))
+                fire_zone_texture_cache[diameter] = zone_texture
+            # 把新火焰区装进列表，画画面、判进入都在这里统一处理
+            #（id 固定写 "fire_zone" = 这一类地面火焰对象的身份标识）
+            fire_zone_list.append({
+                "id": "fire_zone",          # 地面对象的身份 id（所有火焰区共用这个类型名）
+                "x": center_x,              # 圆心的显示坐标 x（窗口坐标系）
+                "y": center_y,              # 圆心的显示坐标 y
+                "radius": radius,           # 触发半径（像素）：走进这个范围会中招
+                "team": creator["team"],    # 队伍（继承火焰方块；队友免伤）
+                "texture": fire_zone_texture_cache[diameter],  # 已缩放好的贴图
+                "time_left": duration,      # 剩余持续时间（秒）：每物理步 -dt，减到 0 熄灭
+                "inside_ids": set(),        # 当前在范围内的方块编号集合（判断"每次进入"）
+            })
+
+        def apply_collision_skill(target, caster):
+            """
+            有特殊技能的方块撞到对方那一刻，按施术者的 id 分工执行各自的技能。
+
+            现在有两种特殊技能方块：
+              block_ice  → 见 apply_ice_status（冰-减速 / 冰冻）。
+                           "有技能的方块"互相免疫：冰块不会被减速/冻住，
+                           其他有技能的方块也不会（检查在 apply_ice_status 里）。
+              block_fire → 火焰方块：让"被撞方"烧伤等级、层数
+                          按 config.SPECIAL_ABILITIES["block_fire"] 里
+                          collide_burn_level / collide_burn_stacks 的值累加，
+                          并在碰撞中心种下一团火焰（普通火焰区，
+                          持续 fire_zone_duration 秒）。
+                          同时火焰方块自己也叠一层烧伤（"自己烧自己"）：
+                          self_burn_level / self_burn_stacks（默认等级 0、层数 2，
+                          在"刚撞上"那一刻触发，见主碰撞段的对应代码）。
+                          烧伤对任何非队友方块都生效（冰块、其他火焰方块
+                          也会获得烧伤等级/层数），只有"伤害"被火焰方块
+                          免疫（见烧伤周期结算）。
+            同一个队伍的火焰方块互相撞时，不走这里（apply_collision_skill）：
+            主碰撞代码会直接给双方互相 apply_burn 叠加烧伤等级/层数，
+            但不掉血、也不种火（见主碰撞段"same_team"的火焰方块分支）。
+            以后想加新的特殊方块：在这里按 id 加一个分支，主碰撞代码不用动。
+            """
+            if caster["id"] == "block_ice":
+                apply_ice_status(target, caster)
+            elif caster["id"] == "block_fire":
+                fire_skill = config.SPECIAL_ABILITIES["block_fire"]
+                # 叠加烧伤：获得 = 等级 +5、层数 +3（apply_burn 内部是累加）
+                apply_burn(target, fire_skill["collide_burn_level"],
+                           fire_skill["collide_burn_stacks"])
+                # 碰撞中心 = 两个方块外接正方形中心的连线中点，在那里种火
+                caster_cx = caster["x"] + caster["hitbox_width"] / 2.0
+                caster_cy = caster["y"] + caster["hitbox_height"] / 2.0
+                target_cx = target["x"] + target["hitbox_width"] / 2.0
+                target_cy = target["y"] + target["hitbox_height"] / 2.0
+                spawn_fire_zone(caster,
+                                (caster_cx + target_cx) / 2.0,
+                                (caster_cy + target_cy) / 2.0,
+                                False)
+
+        # ---------- 第八点六步：准备"鼠标拖动"用的辅助函数 ----------
+        # 还没点"开始游戏"时，可以用鼠标按住方块，把它拖到喜欢的位置。
+        # 拖动时方块不能穿墙、也不能穿进别的碰撞箱：撞上就停在紧贴的位置。
+
+        def 找到被点中的球(位置):
+            """
+            找出鼠标正点着哪个方块。
+            位置 = 鼠标坐标 (x, y)；返回被点中的方块，没点中就返回 None。
+            判定方法：鼠标坐标落在这个方块碰撞箱（外接正方形）里就算点中。
+            """
+            for 球 in 小球列表:
+                # 判断鼠标坐标是否在碰撞箱范围内（left ≤ x ≤ right 且 top ≤ y ≤ bottom）
+                if (球["x"] <= 位置[0] <= 球["x"] + 球["hitbox_width"] and
+                        球["y"] <= 位置[1] <= 球["y"] + 球["hitbox_height"]):
+                    return 球   # 点中了这个方块
+            return None  # 一个都没点中
+
+        def 把拖动的球推出(被拖动球, 其他球):
+            """
+            如果 被拖动方块 撞进了 其他球 的碰撞箱，就把 被拖动方块 推到外面，
+            推到刚好紧贴、一点不重叠为止（只动被拖动的球，其他球原地不动）。
+            没撞上就什么都不做。
+            """
+            # 双方碰撞箱都是正方形：看 x、y 方向各叠进去多少，
+            # 沿叠得浅的方向把被拖动的球推到紧贴的位置（和战斗碰撞一样的道理）。
+            if 被拖动球["hitbox_type"] == "square" and 其他球["hitbox_type"] == "square":
+                a_left = 被拖动球["x"]
+                a_right = 被拖动球["x"] + 被拖动球["hitbox_width"]
+                a_top = 被拖动球["y"]
+                a_bottom = 被拖动球["y"] + 被拖动球["hitbox_height"]
+                b_left = 其他球["x"]
+                b_right = 其他球["x"] + 其他球["hitbox_width"]
+                b_top = 其他球["y"]
+                b_bottom = 其他球["y"] + 其他球["hitbox_height"]
+                重叠x = min(a_right, b_right) - max(a_left, b_left)
+                重叠y = min(a_bottom, b_bottom) - max(a_top, b_top)
+                if 重叠x <= 0 or 重叠y <= 0:
+                    return  # 有一个方向没叠上 = 没碰到，不用推
+                if 重叠x < 重叠y:
+                    # x 方向叠得浅：左右推开（被拖动的球在哪边，就推到另一边紧贴）
+                    if a_left < b_left:
+                        被拖动球["x"] = b_left - 被拖动球["hitbox_width"]
+                    else:
+                        被拖动球["x"] = b_right
+                else:
+                    # y 方向叠得浅：上下推开（同上）
+                    if a_top < b_top:
+                        被拖动球["y"] = b_top - 被拖动球["hitbox_height"]
+                    else:
+                        被拖动球["y"] = b_bottom
+            else:
+                # 至少有一方是圆形碰撞箱：按"圆心连线方向"推开，
+                # 让两个方块刚好相切（像两个圆挨在一起，不重叠）。
+                ax = 被拖动球["x"] + 被拖动球["hitbox_width"] / 2
+                ay = 被拖动球["y"] + 被拖动球["hitbox_height"] / 2
+                bx = 其他球["x"] + 其他球["hitbox_width"] / 2
+                by = 其他球["y"] + 其他球["hitbox_height"] / 2
+                a_radius = 被拖动球["hitbox_width"] / 2
+                b_radius = 其他球["hitbox_width"] / 2
+                dx = ax - bx
+                dy = ay - by
+                dist = (dx * dx + dy * dy) ** 0.5
+                最小距离 = a_radius + b_radius
+                if dist >= 最小距离 or dist == 0:
+                    return  # 没碰到（或两个圆心完全重合，无法判断方向），不用推
+                推出去 = 最小距离 - dist
+                方向x = dx / dist  # 从其他球圆心指向被拖动方块圆心的方向
+                方向y = dy / dist
+                被拖动球["x"] += 方向x * 推出去
+                被拖动球["y"] += 方向y * 推出去
+
+        def 夹回墙内(球):
+            """
+            把方块夹回白色平台范围内：四周黑色边框就是墙，
+            方块不能压进墙里，碰到墙就停在紧贴墙内侧的位置。
+            """
+            if 球["x"] < 活动范围.left:  # 太靠左：贴住左墙内侧
+                球["x"] = 活动范围.left
+            elif 球["x"] + 球["hitbox_width"] > 活动范围.right:  # 太靠右：贴住右墙内侧
+                球["x"] = 活动范围.right - 球["hitbox_width"]
+            if 球["y"] < 活动范围.top:  # 太靠上：贴住上墙内侧
+                球["y"] = 活动范围.top
+            elif 球["y"] + 球["hitbox_height"] > 活动范围.bottom:  # 太靠下：贴住下墙内侧
+                球["y"] = 活动范围.bottom - 球["hitbox_height"]
+
+        def 拖动小球(球, dt, 自由模式=False):
+            """
+            让被按住的方块朝鼠标方向移动（中心慢慢移向鼠标）。
+            途中撞到墙壁或别的碰撞箱时不会穿模：
+            被顶住后，方块会顺着阻挡物的边缘一小段一小段地朝侧边滑过去。
+            dt = 这一帧真实经过了多久（秒），用来保证移动速度恒定。
+
+            自由模式 = True（图鉴编辑器里拖动战场方块时用）：方块暂时
+            "没有碰撞箱"——不受墙壁阻挡、也不顶开别的方块，直接跟着鼠标走，
+            可以一路穿过战场拖进面板（这就是"长按选中方块时删除碰撞箱"）。
+            """
+            # 读取鼠标现在的坐标
+            鼠标x, 鼠标y = pygame.mouse.get_pos()
+            # 算"方块中心 → 鼠标"的方向和距离（方块中心 = 碰撞箱外接正方形的中心）
+            中心x = 球["x"] + 球["hitbox_width"] / 2
+            中心y = 球["y"] + 球["hitbox_height"] / 2
+            dx = 鼠标x - 中心x
+            dy = 鼠标y - 中心y
+            距离 = (dx * dx + dy * dy) ** 0.5
+            if 距离 < 0.5:
+                return  # 中心已经贴住鼠标了，不用再动
+
+            # 这一帧总共走多远（速度 × 时间），如果鼠标很近就只走到鼠标那里
+            总步长 = min(config.DRAG_SPEED * dt, 距离)
+
+            # 自由模式：不做任何碰撞判定、不受墙壁限制，直接朝鼠标移动
+            if 自由模式:
+                球["x"] += dx / 距离 * 总步长
+                球["y"] += dy / 距离 * 总步长
+                return
+
+            # 把这一步拆成几个小碎步走：每走一小步就做一次"推开 + 夹回"。
+            # 这样撞上东西时，方块会被一点点顶回来，同时把没被顶住的方向
+            # 保留下来，看起来就是"沿着阻挡物的边缘缓缓滑过去"。
+            微步数 = 4
+            for _ in range(微步数):
+                # 朝鼠标方向走一小步（方向 × 每小步的距离）
+                球["x"] += dx / 距离 * 总步长 / 微步数
+                球["y"] += dy / 距离 * 总步长 / 微步数
+                # 撞上别的碰撞箱：推出去（不能穿模）。
+                # 交替做两轮"推方块 + 夹墙"，防止推开别的方块时反而被挤出墙外。
+                for _ in range(2):
+                    for 其他球 in 小球列表:
+                        if 其他球 is not 球:
+                            把拖动的球推出(球, 其他球)
+                    夹回墙内(球)
+
+        # ---------- 第八点七步：准备"图鉴编辑器"用的辅助函数 ----------
+
+        def build_palette_tiles():
+            """
+            进入图鉴编辑器时调用：把 config.py 小球图鉴里的每一种方块
+            自动排进面板里（从"返回"按钮的下面那一行开始，从左到右、从上到下，
+            方块之间留固定空隙 config.EDITOR_TILE_GAP）。
+
+            每个方块占一个"槽位"：槽位的大小统一 = config.EDITOR_TILE_MAX_SIZE
+            （左上角按网格对齐，所以列与列整整齐齐）；方块贴图显示在槽位里，
+            大小 = 自己的真实大小（边长超过最大边长的缩到最大边长），
+            不超过槽位的按原大小放、在槽位里居中。
+
+            返回的列表里每项是一个字典：
+                "id"      —— 图鉴里的英文 id（也是新方块的名字）
+                "数据"    —— 图鉴里的全部属性（生成新方块时直接用）
+                "texture" —— 已缩放到方块本身大小的贴图（画布像素）
+                "draw_x" / "draw_y" —— 贴图画在槽位里的偏移（居中用，画布像素）
+                "tile_px" —— 方块贴图的显示边长（窗口像素）
+                "slot_px" —— 槽位边长（窗口像素）
+                "rect"    —— 槽位的窗口坐标矩形（鼠标点按判定用）
+
+            面板里的图鉴方块只是"贴图"：不是真正的方块，没有碰撞箱，
+            不碰撞、不掉血、不触发技能。
+            """
+            tiles = []
+            gap = config.EDITOR_TILE_GAP
+            grid_left = config.EDITOR_GRID_LEFT_MARGIN
+            slot_px = config.EDITOR_TILE_MAX_SIZE   # 槽位统一边长 = 最大边长
+            # 第一行从"返回"按钮的下面开始（按钮底部 + 一个固定空隙）
+            grid_top = (battle_height + config.EDITOR_BACK_BUTTON_MARGIN
+                        + config.EDITOR_BACK_BUTTON_HEIGHT + gap)
+            cell = slot_px + gap        # 一个槽位占的总宽度 = 槽位 + 固定空隙
+            col = 0
+            row = 0
+            for bid, data in config.小球图鉴.items():
+                # 碰撞箱外接正方形的边长（贴图真实大小）
+                if data["hitbox_type"] == "square":
+                    tile_px = data["size"]
+                else:
+                    tile_px = data["size"] * 2
+                # 大块（比如靶子 250）缩到"槽位边长"以内，否则放不进格子
+                tile_px = int(min(tile_px, slot_px))
+                # 贴图缩放到方块本身大小（× superscale 是画布像素）
+                texture = pygame.transform.smoothscale(
+                    pygame.image.load(os.path.join(贴图文件夹, data["texture"])),
+                    (tile_px * superscale, tile_px * superscale))
+                # 槽位：统一的网格位置（列起点固定，整整齐齐）
+                slot_rect = pygame.Rect(
+                    grid_left + col * cell, grid_top + row * cell,
+                    slot_px, slot_px)
+                # 方块贴图在槽位里居中：画布偏移量
+                draw_x = slot_rect.x * superscale + (slot_px * superscale
+                                                     - texture.get_width()) // 2
+                draw_y = slot_rect.y * superscale + (slot_px * superscale
+                                                     - texture.get_height()) // 2
+                tiles.append({
+                    "id": bid, "数据": data,
+                    "texture": texture, "tile_px": tile_px, "slot_px": slot_px,
+                    "draw_x": draw_x, "draw_y": draw_y, "rect": slot_rect,
+                })
+                # 这一行排不下就换到下一行（最右边留一点空隙）
+                if grid_left + (col + 1) * cell + gap > battle_width:
+                    col = 0
+                    row += 1
+                else:
+                    col += 1
+            return tiles
+
+        def find_palette_tile(pos):
+            """
+            找出鼠标正点着哪个图鉴格子（编辑器里用）。
+            位置 = 鼠标坐标 (x, y)；返回格子的字典，没点中就返回 None。
+            """
+            for tile in palette_tiles:
+                if tile["rect"].collidepoint(pos):
+                    return tile
+            return None
+
+        def spawn_from_template(template, mouse_x, mouse_y):
+            """
+            把图鉴里拖出来的方块，在鼠标落点生成一个同属性的全新方块。
+            新方块按"中心对准鼠标"摆放（位置会自动夹回墙内）。
+            """
+            数据 = template["数据"]
+            if 数据["hitbox_type"] == "square":
+                hitbox_side = 数据["size"]
+            else:
+                hitbox_side = 数据["size"] * 2
+            创建球(template["id"], mouse_x - hitbox_side / 2.0,
+                   mouse_y - hitbox_side / 2.0, template["id"])
+
+        def retire_ball(ball):
+            """
+            把战场上的某个方块收走（图鉴编辑器里拖进面板那一刻调用）：
+            从所有列表里删掉它（参战名单、碰撞状态、贴墙状态、伤害/回血数字）。
+            """
+            nonlocal 显示坐标的球
+            if 显示坐标的球 is ball:
+                显示坐标的球 = None
+            小球列表[:] = [b for b in 小球列表 if b is not ball]
+            for key in list(碰撞状态):
+                if id(ball) in key:
+                    del 碰撞状态[key]
+            wall_touch_state.pop(id(ball), None)
+            伤害数字列表[:] = [d for d in 伤害数字列表 if d["ball"] is not ball]
+            回血数字列表[:] = [d for d in 回血数字列表 if d["ball"] is not ball]
+
+        def handle_drag_release(鼠标位置=None):
+            """
+            松开鼠标左键时统一处理"拖动结束"（鼠标松开事件和保险检查都调它）：
+            · 没在编辑器里 / 没拖任何东西 → 只是结束普通摆放拖动；
+            · 编辑器里拖着"图鉴方块"松手：
+                松手在战场里 → 在鼠标落点生成一个同属性的新方块；
+                松手还在面板里 → 不生成（拿起来又放下，什么也不发生）；
+            · 编辑器里拖着"战场方块"松手：
+                松手在面板里 → 这个方块从战场上消失（被"回收"掉）；
+                松手在战场里 → 停在松手位置（重新摆放）。
+            鼠标位置：松开那一刻的坐标；不传就用 pygame 当前的鼠标位置
+            （保险检查调用时没有事件可用，就用当前位置）。
+            """
+            nonlocal 被拖动的球, drag_template
+            鼠标x, 鼠标y = (鼠标位置 if 鼠标位置 is not None
+                         else pygame.mouse.get_pos())
+            if editor_mode and drag_template is not None:
+                if 鼠标y < battle_height:   # 落点在战斗场景里 → 生成新方块
+                    spawn_from_template(drag_template, 鼠标x, 鼠标y)
+                drag_template = None        # 不管生成没生成，拖动都结束
+            elif 被拖动的球 is not None and editor_mode:
+                if 鼠标y >= battle_height:
+                    retire_ball(被拖动的球)  # 拖进面板 = 从场上回收
+                被拖动的球 = None
+            else:
+                被拖动的球 = None           # 普通拖动：松手就停
+
+        def reset_game():
+            """
+            点面板"重置"按钮时执行：整局回到"刚打开游戏"的状态，窗口不关闭。
+            具体做这些事：
+                1. 按参战名单重新创建全部方块（回到初始位置、初始属性，
+                   谁的队伍、状态、升级全部作废——新的方块字典是全新的一份）；
+                2. 战场遗留物全部清空：地面火焰区、伤害/回血数字、
+                   碰撞记录、贴墙记录、物理攒下的时间；
+                3. 所有"局"状态复位：未开始、未暂停、计时器归零、
+                   没有结局倒计时、没有胜利/平局文字；
+                4. 退出图鉴编辑器、结束一切拖动（拖到一半的方块也放下）。
+            """
+            # 修改这些 main() 里的状态变量，必须用 nonlocal 声明
+            #（它们都是 main() 的局部变量，嵌套函数里直接赋值默认是"新建一个"）。
+            nonlocal 已开始, paused, battle_timer, victory_side, victory_countdown, \
+                game_ended, victory_text_image, editor_mode, drag_template, \
+                被拖动的球, 显示坐标的球, accum_time
+            # ---- 1. 双击参战名单，重新创建所有方块 ----
+            # 用 小球列表[:] = ... 原地覆盖：调用方手里的同一个列表对象
+            # 直接换成新内容（和 创建球/retire_ball 的写法一致）。
+            小球列表[:] = []
+            for 显示名字, 坐标, 球id in 参战名单:
+                创建球(显示名字, 坐标[0], 坐标[1], 球id)
+            # ---- 2. 战场遗留物全部清空 ----
+            碰撞状态.clear()          # 旧的碰撞记录全作废（方块都是新的了）
+            wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
+            fire_zone_list[:] = []    # 地面火焰区全部熄灭
+            伤害数字列表[:] = []      # 红色伤害数字全部消失
+            回血数字列表[:] = []      # 绿色回血数字全部消失
+            accum_time = 0.0          # 物理攒下的时间清零（防止重置后猛跑一步）
+            # ---- 3. 状态全部复位 ----
+            已开始 = False            # 回到"还没点开始游戏"的等待状态
+            paused = False           # 不再暂停
+            battle_timer = 0.0       # 计时器归零（显示 00:00.00）
+            victory_side = None      # 没有结局判定
+            victory_countdown = -1.0 # 没有结局倒计时
+            game_ended = False       # 游戏没结束，结局判定重新生效
+            victory_text_image = None  # 胜利/平局文字消失（画面恢复运行）
+            # ---- 4. 退出编辑器、结束一切拖动 ----
+            editor_mode = False      # 关掉图鉴编辑器（回到普通面板）
+            palette_tiles[:] = []    # 图鉴格子清掉
+            drag_template = None     # 没在拖图鉴方块了
+            被拖动的球 = None         # 战场上的方块也不拖了
+            显示坐标的球 = None       # 右上角的坐标显示消失
+
+        def start_battle():
+            """
+            点"开始游戏"那一刻做的事（普通界面和图鉴编辑器里都一样）：
+            所有方块获得随机方向、开始运动，编辑器界面自动关闭。
+            """
+            nonlocal 已开始, 显示坐标的球, editor_mode
+            已开始 = True
+            editor_mode = False              # 开始战斗后编辑器自动关掉
+            显示坐标的球 = None              # 右上角的坐标显示消失
+            # battle_timer 从这一步起开始累积：计时器开始走
+            #（battle_timer = 0.0 早就准备好了，见上面的定义）
+            # ---- 随机初始方向（主程序的职责） ----
+            # 每个方块各自获得一个随机方向、同样大小的初速度
+            # 速度大小来自图鉴里的 "speed"；随机角度：0 到 2π（一整圈），弧度制
+            for 球 in 小球列表:
+                随机角度 = random.uniform(0, 2 * math.pi)
+                球["vx"] = 球["speed"] * math.cos(随机角度)
+                球["vy"] = 球["speed"] * math.sin(随机角度)
+
+        # ---------- 第九步：进入主循环（游戏一直在这里转圈） ----------
+        # 主循环里做的事：
+        #   1. 处理鼠标和关闭窗口事件
+        #   2. 让所有方块按固定步长移动、撞墙反弹
+#   3. 画画面
+        running = True      # running 为 True 表示游戏还在运行
+        while running:
+            # 记录这一帧实际花了多少毫秒（clock.tick 顺便把画面锁在 FPS 帧率）。
+            # 注意：物理不再直接用它，而是拿它去"攒时间"，攒够一步才走一步。
+            frame_ms = clock.tick(FPS)
+            # 把本帧耗时（秒）攒进 累积时间，最多攒 0.05 秒，
+            # 防止电脑卡顿一下之后，物理一口气补太多步、方块瞬间猛跳。
+            frame_dt = min(frame_ms / 1000.0, max_accum)
+            # 暂停时这一帧的时间不攒、也不走，整个游戏彻底冻结；
+            # 恢复后从暂停的那一刻接着走，不会出现"暂停期间补跑"。
+            if not paused:
+                accum_time += frame_dt
+
+            # 比赛计时器：从点"开始游戏"起累计真正运行的时间（秒）。
+            # 暂停时不走；战斗结束（胜利/平局的文字已经出现）后也不再累计，停在最终值。
+            if 已开始 and not paused and victory_text_image is None:
+                battle_timer += frame_dt
+
+            # --- 处理事件：鼠标点击、关闭窗口 ---
+            # 先假设鼠标不在判定区里（每帧重新判断）
+            鼠标在判定区 = False
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:   # 用户点了窗口的叉号
+                    running = False             # 退出主循环
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    running = False             # 按 ESC 键也能退出
+                elif event.type == pygame.KEYDOWN:
+                    # 还没开始游戏时：鼠标放到某个方块上，
+                    #   按 A/B/C/D 键 → 把它编入 A/B/C/D 队（贴图边缘出现
+                    #                    一圈半透明的队伍颜色边框）；
+                    #   按 Q 键     → 让它离开队伍（边框消失）。
+                    # 开始游戏后按键无效（队伍在开局前定好，开打后不能再改）。
+                    if not 已开始:
+                        hover_ball = 找到被点中的球(pygame.mouse.get_pos())
+                        if hover_ball is not None:
+                            if event.key in team_key_map:
+                                hover_ball["team"] = team_key_map[event.key]
+                                hover_ball["team_ring"] = make_team_ring(
+                                    hover_ball, superscale)
+                            elif event.key == pygame.K_q:
+                                hover_ball["team"] = None
+                                hover_ball["team_ring"] = None
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    # ---- 处理"重置按钮" ----
+                    # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
+                    # 点一下 = 整局回到"刚打开游戏"的样子，窗口不关闭。
+                    # 图鉴编辑器打开时不显示这个按钮，点了也不算（editor_mode 时跳过）。
+                    if (not editor_mode
+                            and reset_button_rect.collidepoint(event.pos)):
+                        reset_game()
+                    # ---- 处理"暂停按钮" ----
+                    # 只有"比赛进行中"（已点开始、还没打出结局文字）点它才有效：
+                    # 点击一下 = 暂停（战场、计时器、结局倒计时、伤害数字全部冻结），
+                    # 再点一下 = 恢复正常。没开局 / 已经打完时点了没反应。
+                    elif (已开始 and victory_text_image is None
+                            and pause_button_rect.collidepoint(event.pos)):
+                        paused = not paused
+                    elif not 已开始:
+                        # ---- 还没开始游戏时的鼠标点击 ----
+                        if editor_mode:
+                            # ---- 图鉴编辑器界面里 ----
+                            # 1. 点"返回" → 关掉编辑器，面板恢复原样（暂停、计时器等）；
+                            # 2. 点图鉴格子里的方块 → 按住拖进战场（松手时在落点生成新方块）；
+                            # 3. 点战场里的方块 → 按住拖走（可拖进面板回收，也可松手挪位置）；
+                            # 4. 点"开始游戏" → 直接开战（编辑器自动关闭）。
+                            if back_button_rect.collidepoint(event.pos):
+                                editor_mode = False
+                                drag_template = None
+                                palette_tiles[:] = []
+                            elif drag_template is None and 被拖动的球 is None:
+                                tile = find_palette_tile(event.pos)
+                                if tile is not None:
+                                    drag_template = tile       # 开始拖图鉴方块
+                                else:
+                                    点中的球 = 找到被点中的球(event.pos)
+                                    if 点中的球 is not None:
+                                        # 长按选中那一刻起，方块"碰撞箱临时失效"：
+                                        # 拖动时会跳过碰撞/墙壁判定（见 拖动小球 的 自由模式）
+                                        被拖动的球 = 点中的球
+                                        显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
+                                    elif 判定区.collidepoint(event.pos):
+                                        # 编辑器里点"开始游戏"：直接开战（编辑器自动关掉）
+                                        start_battle()
+                        else:
+                            # ---- 普通界面 ----
+                            # 先看是否点中了面板左下角的"创建方块"按钮
+                            #（只有还没开始游戏时可用）→ 进入图鉴编辑器
+                            if create_button_rect.collidepoint(event.pos):
+                                editor_mode = True
+                                palette_tiles[:] = build_palette_tiles()
+                            else:
+                                # 再看鼠标是否点中了某个方块。
+                                # 点中了 → 按住它拖动（方块会朝鼠标的方向缓缓移动过去）。
+                                点中的球 = 找到被点中的球(event.pos)
+                                if 点中的球 is not None:
+                                    被拖动的球 = 点中的球
+                                    显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
+                                elif 判定区.collidepoint(event.pos):
+                                    # 没有点中任何方块、并且鼠标点在"开始游戏"判定区里，
+                                    # 就开始游戏：文字消失，所有方块获得随机方向开始运动。
+                                    start_battle()
+                elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                    # 松开鼠标左键：结束拖动。编辑器里会根据松手的位置
+                    # 决定"生成新方块 / 回收方块 / 只是停下来"（见 handle_drag_release）。
+                    # 用事件自带的坐标（而不是 pygame.mouse.get_pos()）：
+                    # 真实鼠标操作两者一样，但这样逻辑也不依赖全局鼠标状态，
+                    # 测试时直接给事件坐标就能精确模拟"在哪松手"。
+                    handle_drag_release(event.pos)
+
+            # 保险：万一鼠标松开事件没收到（比如在窗口外面松开的），
+            # 只要左键实际已经松开，就自动结束拖动（编辑器里照样按松手位置
+            # 决定"生成/回收/停在原地"，见 handle_drag_release），
+            # 防止方块一直粘着鼠标。
+            if ((被拖动的球 is not None or drag_template is not None)
+                    and not pygame.mouse.get_pressed()[0]):
+                handle_drag_release()
+
+            # --- 拖动：被按住的方块朝鼠标方向移动 ---
+            # 没开始游戏时，按住方块拖动：方块会朝鼠标的方向缓缓移动过去。
+            # 普通界面：路上撞到墙壁或别的碰撞箱不会穿模，而是顶着边缘朝侧边滑过去；
+            # 图鉴编辑器里：自由模式（长按选中时碰撞箱临时失效）——不受墙和方块
+            # 阻挡，可以直接拖进面板（拖进面板松手 = 从战场回收）。
+            # dt 用这一帧的真实耗时（秒），这样移动速度不会因帧率而忽快忽慢。
+            if 被拖动的球 is not None and not 已开始:
+                拖动小球(被拖动的球, min(frame_ms / 1000.0, max_accum),
+                         自由模式=editor_mode)
+
+            # --- 判断鼠标是否在判定区里（决定文字要不要变暗） ---
+            # pygame.mouse.get_pos() 返回鼠标现在的位置 (x, y)
+            if not 已开始:
+                鼠标在判定区 = 判定区.collidepoint(pygame.mouse.get_pos())
+
+            # --- 判断鼠标是否指在"暂停按钮"上（决定按钮悬停变色） ---
+            # 只有"比赛进行中"时按钮才有悬停效果；点开始前/打完后按钮是灰的，不需要。
+            pause_hover = (已开始 and victory_text_image is None
+                           and pause_button_rect.collidepoint(pygame.mouse.get_pos()))
+
+            # --- 物理：按固定步长让所有方块前进 ---
+            # 攒够 1/60 秒就走一小步；如果上一帧卡顿攒得多了，这里会连走几步，
+            # 每一步方块走的路程严格相同，所以速度恒定时方块匀速前进、不会忽快忽慢，
+            # 慢速爬行时画面看起来就是均匀的移动，不再一顿一顿。
+            while accum_time >= fixed_dt:
+                # 暂停时：既不调用 step_physics（方块全冻住），也把攒下的物理时间
+                # 丢掉（防止恢复时"把暂停期间的时间一次补跑"，反而跳大段皮）。
+                if 已开始 and victory_text_image is None and not paused:
+                    step_physics(fixed_dt)   # 走一小步：移动 + 撞墙 + 互碰 + 扣血
+                accum_time -= fixed_dt
+
+            # --- 结局判定：场上只剩"1 个势力"时，进入"结局倒计时" ---
+            # 势力怎么算（新规则，有阵营时）：
+            #   每个还有成员存活的队伍 = 1 个势力；
+            #   每个没队伍的方块 = 1 个势力。
+            # 所以"最后只剩 A 队 3 个方块"= 1 个势力 → 倒计时结束显示"A队胜利了！"；
+            # "最后只剩 1 个没队伍的方块"= 1 个势力 → 显示"xx胜利了！"；
+            # "一个势力都不剩"（同归于尽）→ 显示"平局"。
+            # 无任何队伍时这套算法和原来一样：1 个方块 = 1 个势力。
+            # 每次有方块死亡后都会检查一次（victory_countdown == -1
+            # 表示还没进入过结局，只触发一次）。
+            if 已开始 and not game_ended and victory_countdown == -1:
+                # 现在还有成员存活的队伍集合（例：{"A", "C"} = A队、C队都还活着）
+                alive_teams = {球["team"] for 球 in 小球列表 if 球["team"] is not None}
+                # 现在还没队伍的方块数量（每个算 1 个势力）
+                lone_ball_count = sum(1 for 球 in 小球列表 if 球["team"] is None)
+                # 场上总的势力数 = 存活队伍数 + 散方块数
+                side_count = len(alive_teams) + lone_ball_count
+                if side_count == 1:
+                    # 只剩 1 个势力：要么是某个队伍，要么是 1 个散方块。
+                    # （队伍和散方块不会同时存在——那至少是 2 个势力。）
+                    if len(alive_teams) == 1:
+                        # 最后活着的势力是一个队伍 → 记下队伍字母
+                        # （倒计时结束时它还有存活的方块，就显示"xx队胜利了！"）
+                        victory_side = ("team", alive_teams.pop())
+                    else:
+                        # 最后活着的势力是唯一一个没队伍的方块 → 记下它
+                        victory_side = ("ball", 小球列表[0])
+                    victory_countdown = config.VICTORY_DELAY  # 开始倒计时（秒数在 config.py 里调）
+                elif side_count == 0:
+                    victory_side = None                     # 一个势力都不剩 = 平局
+                    victory_countdown = config.VICTORY_DELAY
+
+            # 倒计时：每帧扣掉真实经过的时间，扣完就显示"xx胜利了！"或"平局"并冻结游戏。
+            # 倒计时期间游戏照常运行：剩下来的那个方块（如果有）还能继续在场上乱跑。
+            # 暂停时倒计时不走（整个游戏冻结，结局判定也一起暂停）。
+            if victory_countdown >= 0:
+                if not paused:
+                    victory_countdown -= frame_dt
+                if victory_countdown <= 0:
+                    victory_countdown = -1.0   # 倒计时结束，改成 -1 从此不再进入这个分支
+                    game_ended = True          # 结局结束：游戏冻结，不再判定
+                    # 倒计时结束那一刻判定输赢：
+                    #   胜利者是队伍 → 队里还有存活的方块 → "xx队胜利了！"；
+                    #   胜利者是散方块 → 它还活着 → "xx胜利了！"；
+                    #   否则（倒计时中途最后的人也没了 / 一开始就没人）→ "平局"。
+                    winner_name = None
+                    if victory_side is not None:
+                        if victory_side[0] == "team":
+                            # 队伍胜利：只要还有任何一个队友活着就算赢（不管剩几个）
+                            if any(球["team"] == victory_side[1] for 球 in 小球列表):
+                                winner_name = "{}队".format(victory_side[1])
+                        else:
+                            # 散方块胜利：它自己还活着才算赢
+                            if victory_side[1] in 小球列表:
+                                winner_name = victory_side[1]["display_name"]
+                    if winner_name is not None:
+                        # 胜利文字（"xx胜利了！"，颜色在 config.py 里调）：
+                        # 只记住文字内容和颜色，画画面时交给 ptext 画。
+                        victory_text_image = (
+                            "{}胜利了！".format(winner_name), config.VICTORY_TEXT_COLOR)
+                    else:
+                        # 平局文字（颜色在 config.py 里调）
+                        victory_text_image = ("平局", config.DRAW_TEXT_COLOR)
+
+            # --- 画画面（先画在"超采样画布"上，再缩小到窗口显示） ---
+            # 方块慢速移动时一帧只走零点几个像素，直接画在窗口上会被
+            # 四舍五入成一格一格地跳；先画在 superscale 倍大的画布上
+            # （方块位置保持小数精度），再平滑缩小回窗口，缩小过程会
+            # 自动把"半个像素"混出过渡，慢速移动看起来就是连续平滑的。
+            # 1. 先把整个画布涂成白色：上面是白色战斗平台（地面，画在最下面一层）。
+            internal_screen.fill((255, 255, 255))
+            # 1.5 再把下方的"面板"涂成它的基地底色（淡灰色，颜色在 config.py
+            #     的 PANEL_BG_COLOR 里调）：面板不放任何单位，只显示底色，
+#            血条、buff栏、伤害/回血数字可以穿过下墙、盖在这层颜色上面。
+            pygame.draw.rect(internal_screen, config.PANEL_BG_COLOR,
+                             (0, battle_height * superscale,
+                              battle_width * superscale, panel_height * superscale))
+            # ---- 战斗内容裁切：地面上的所有东西（火焰区、方块、墙壁）
+            # 只允许出现在"战斗场景"那一片区域里 ----
+            # 把画布裁切到战斗场景（宽 battle_width、高 battle_height），
+            # 这样方块、火焰区、墙壁这些战斗效果怎么画都出不了战斗场景，
+            # 不会越过下墙漏到面板里（比如火焰区贴图、方块贴图伸进墙里
+            # 的部分都不会显示在面板）。
+            # 血条、buff栏、伤害/回血数字不在裁切范围里画（见后面），它们例外地
+            # 可以穿过下墙、显示在面板里，符合"只有这三样能穿墙"的要求。
+            internal_screen.set_clip(pygame.Rect(
+                0, 0, battle_width * superscale, battle_height * superscale))
+            # 2. 画"特殊地面召唤物"（地面火焰区，火焰方块留下的一团火）：
+            #    画在方块的下面一层，看起来就像贴在地上的火焰。
+            #    火焰贴图在生成火焰区时已经缩放到"直径 × 超采样倍数"，
+            #    这里把它的中心对准火焰区的圆心直接贴上去。
+            #    火焰区一直留在场上直到对局结束，每帧照常画。
+            for zone in fire_zone_list:
+                zone_surf = zone["texture"]
+                zone_left = zone["x"] * superscale - zone_surf.get_width() / 2
+                zone_top = zone["y"] * superscale - zone_surf.get_height() / 2
+                internal_screen.blit(zone_surf, (zone_left, zone_top))
+            # 3. 画所有方块：把贴图盖在碰撞箱上（坐标 × superscale；
+
+            for 球 in 小球列表:
+                # 状态机制影响贴图（看这个方块带着哪个状态）：
+                #   带着"冰冻"状态 → 画"冰蓝色"的贴图（被冻住的样子）
+                #   带着"冰-减速"状态 → 画"变蓝一些"的贴图
+                #   正常 → 画普通贴图
+                # 烈焰升级的贴图效果（火焰方块专属）：升过级就"更换贴图"——
+                # 画升级变体贴图（中心高亮区域随升级次数向外扩大，
+                # 升满 3 次整个方块都变亮）。火焰方块不会被冻住/减速
+                #（有技能的方块互相免疫冰雪状态），所以这个判断放最前面，
+                # 和状态染色贴图不会打架。
+                if 球["id"] == "block_fire" and 球["flame_upgrade"] > 0:
+                    texture_to_draw = 球["flame_textures"][球["flame_upgrade"] - 1]
+                elif has_status(球, "frozen"):
+                    texture_to_draw = 球["texture_frozen"]
+                elif has_status(球, "ice_slow"):
+                    texture_to_draw = 球["texture_chilled"]
+                else:
+                    texture_to_draw = 球["texture"]
+                internal_screen.blit(texture_to_draw,
+                                     (球["x"] * superscale, 球["y"] * superscale))
+                # 队伍边框：编入队伍的方块，贴图边缘有一圈半透明的队伍颜色边框
+                # （A=红 B=蓝 C=绿 D=黄）。开局前方便看清编队结果，
+                # 开局后也一直显示，方便看清谁是哪一队的。
+                # 边框图片在编队那一刻生成好存在 球["team_ring"] 里，
+                # 这里每帧直接贴上去（颜色/粗细/透明度在 config.py 里调）。
+                if 球["team_ring"] is not None:
+                    internal_screen.blit(球["team_ring"],
+                                         (球["x"] * superscale, 球["y"] * superscale))
+                # buff栏不在这里画：整体移到"墙壁的上面一层"单独画
+                # （见后面"画 buff栏"的部分，保证 buff 图标永远在墙壁之上）。
+                # 带着"冰冻"状态的方块：在方块上画两个小数字（只在被冻住时显示）：
+                #   左上角 = 冰冻状态剩余时间，精确到 0.01 秒（每帧更新，跟着倒计时走）；
+                #   右上角 = 本次冻住期间被"冰冻方块"撞到的次数（每次被冰块撞 +1）。
+                # 文字画在碰撞箱外接正方形的左上角/右上角，方块移动时跟着走。
+                frozen_ball = get_status(球, "frozen")
+                if frozen_ball:
+                    # 左上角：剩余时间（保留两位小数 = 精确到 0.01 秒）。
+                    # 用 ptext 画：字号 = 显示字号 × 超采样倍数（config 里调），
+                    # 白色粗体；pos = 方块左上角（画布坐标）。
+                    # 字号再 × 0.75：比右上角"被撞次数"数字小一号，
+                    # 避免数字太长把方块整个盖住。
+                    # 注意：必须传 surf=internal_screen 画在超采样画布上，
+                    # 否则 ptext 会画到屏幕上、被下面的"缩小覆盖"抹掉。
+                    ptext.draw("{:.2f}".format(frozen_ball["time_left"]),
+                               pos=(球["x"] * superscale, 球["y"] * superscale),
+                               surf=internal_screen,
+                               fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
+                               bold=True, color=(255, 255, 255))
+                    # 右上角：被冰块撞到的次数（数字右边缘贴着方块右上角，
+                    # 用 topright 定位：给的是"文字右上角"的坐标）。
+                    # 字号也 × 0.75，和左上角倒计时数字保持一样大小。
+                    ptext.draw(str(frozen_ball["params"]["freeze_hit_count"]),
+                               topright=((球["x"] + 球["hitbox_width"]) * superscale,
+                                         球["y"] * superscale),
+                               surf=internal_screen,
+                               fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
+                               bold=True, color=(255, 220, 120))
+            # 3.2 画四周的黑色粗边框（墙壁）：画在所有方块的上面一层——
+            #     方块被撞到墙边时，贴图伸进墙里的部分会被墙壁盖住，
+            #     看起来就像"被墙挡在场上"。
+            #     注意：墙壁只有"战斗场景"四条边（下墙在战斗场景高度处，
+            #     面板没有墙，是干净的基地（底色 = config.PANEL_BG_COLOR）），
+            #     所以墙的高 = battle_height。
+            #     画布比窗口大 superscale 倍，所以坐标全部 × superscale。
+            pygame.draw.rect(internal_screen, (0, 0, 0),
+                             (0, 0, battle_width * superscale, 墙壁厚度 * superscale))
+            pygame.draw.rect(internal_screen, (0, 0, 0),
+                             (0, (battle_height - 墙壁厚度) * superscale,
+                              battle_width * superscale, 墙壁厚度 * superscale))
+            pygame.draw.rect(internal_screen, (0, 0, 0),
+                             (0, 0, 墙壁厚度 * superscale, battle_height * superscale))
+            pygame.draw.rect(internal_screen, (0, 0, 0),
+                             ((battle_width - 墙壁厚度) * superscale, 0,
+                              墙壁厚度 * superscale, battle_height * superscale))
+            # 3.3 战斗内容裁切结束：恢复画布全幅。从这里往下画的
+            #     buff栏、血条、伤害/回血数字都是"信息层"，不做裁切，
+            #     所以它们可以穿过战斗场景的下墙、显示到下方的面板里。
+            internal_screen.set_clip(None)
+            # 3.35 图鉴编辑器里被拖动的战场方块：在"信息层"再贴一遍它的贴图。
+            #      战斗内容只画在裁切区里，方块一旦被拖出下墙（进入面板）就会被
+            #      裁切掉看不见；这里在裁切区外按它的当前位置把贴图再贴一遍，
+            #      所以拖动途中它能完整显示在墙外、面板上（拖进面板松开 = 回收）。
+            if editor_mode and 被拖动的球 is not None:
+                internal_screen.blit(被拖动的球["texture"], (
+                    被拖动的球["x"] * superscale, 被拖动的球["y"] * superscale))
+            # 3.4 画 buff栏（状态图标栏）：画在墙壁的上面一层。显示优先级
+            #     （从高到低）：血条 > buff栏 > 四周的墙壁 > 方块 >
+            #     特殊地面召唤物 > 地面，所以 buff 图标永远不会被墙壁挡住。
+            #     所有方块统一在这里画：方块带着的状态如果有图标（状态图鉴里
+            #     登记了 icon），就按"从左到右、从上到下"的顺序一格一格排开。
+            #     格子边长 = 方块宽 ÷ 每排格数（config 里 BUFFBAR_COLUMNS 默认 4）。
+            #     排布（config 里 BUFFBAR_ROWS / BUFFBAR_ROWS_IN_BLOCK 调）：
+            #       前 BUFFBAR_ROWS_IN_BLOCK 排（默认 1 排）贴着方块最下边、
+            #         画在方块里面；
+            #       多出来的排（默认 2 排）向下画在方块正下方（方块下边空地）。
+            #     buff栏背景完全透明，只画不透明的图标；
+            #     状态消失（从 球["statuses"] 里移除）后，剩下的图标每帧自动
+            #     从第一格重新排布 → 后面的图标自动往前补位；
+            #     没有图标的状态（icon = None）不会出现、不占格子。
+            for 球 in 小球列表:
+                if config.BUFFBAR_ENABLED and 球["buff_icons"]:
+                    tile_side = 球["buffbar_tile_side"]
+                    columns = config.BUFFBAR_COLUMNS
+                    slot = 0
+                    for sid in 球["statuses"]:
+                        icon_surf = 球["buff_icons"].get(sid)
+                        if icon_surf is None:   # 没登记图标的：不画、不占格子
+                            continue
+                        row = slot // columns
+                        if row >= config.BUFFBAR_ROWS:  # 格位排满就不再往后画
+                            break
+                        col = slot % columns
+                        if row < config.BUFFBAR_ROWS_IN_BLOCK:
+                            # 在方块内的那几排：紧贴方块下边、从下往上排
+                            tile_top = (球["y"] + 球["hitbox_height"]
+                                        - (config.BUFFBAR_ROWS_IN_BLOCK - row) * tile_side)
+                        else:
+                            # 方块下方的那几排：从方块下边开始继续往下排
+                            tile_top = (球["y"] + 球["hitbox_height"]
+                                        + (row - config.BUFFBAR_ROWS_IN_BLOCK) * tile_side)
+                        # 格子中心在方块最底端区域的正中间位置
+                        tile_x = (球["x"] + col * tile_side) * superscale
+                        tile_y = tile_top * superscale
+                        tile_px = tile_side * superscale
+                        icon_px = icon_surf.get_width()
+                        # 图标放在格子正中间（两边各留出半格空隙）
+                        icon_x = tile_x + (tile_px - icon_px) / 2
+                        icon_y = tile_y + (tile_px - icon_px) / 2
+                        internal_screen.blit(icon_surf, (icon_x, icon_y))
+                        # 烧伤图标特殊：等级、层数两个小数字叠在图标上——
+                        # 左下角 = 烧伤等级，右下角 = 烧伤层数（黄橙色、满不透明度；
+                        # "想要的字号" = 图标大小 × config.BURN_NUM_FONT_SIZE_RATIO，
+                        # 图标随方块变大、数字也跟着变大。下面还有一层"自动适配"：
+                        # 数字实际字号会尽量大，直到刚好填满图标（比原来占更多位置），
+                        # 万一两个数字加起来超过图标宽度就按比例缩小字号放下来——
+                        # 所以 config 那个比例随便调大，数字也绝不会互相重叠。
+                        # 小方块上的格子有 config.BUFFBAR_TILE_MIN_SIZE 兜底的最小
+                        # 边长，所以图标（和数字）再小也有个能看清的底限。
+                        if sid == "burn":
+                            burn_st = 球["statuses"].get("burn")
+                            if burn_st:
+                                level_txt = str(burn_st["params"]["level"])
+                                stacks_txt = str(burn_st["params"]["stacks"])
+                                num_px = max(8, int(icon_px * config.BURN_NUM_FONT_SIZE_RATIO))
+                                num_pad = num_px * 0.2           # 数字离图标角的小边距
+                                # "自动适配"：数字想占多大就多大，但两个数字加边距
+                                # 的总宽若超过图标宽度，就按比例缩小字号到放得下。
+                                # 每轮用 ptext.layout 实测两个数字的真实宽度
+                                # （和真正画字用一模一样的参数、连深色描边也算进去，
+                                # 量得才准）。
+                                while True:
+                                    lw = max(r.right for _, r, _ in ptext.layout(
+                                        level_txt, pos=(0, 0), align=0,
+                                        owidth=config.BURN_NUM_OUTLINE_WIDTH,
+                                        ocolor=config.BURN_NUM_OUTLINE_COLOR,
+                                        shadow=None, fontsize=num_px, bold=True))
+                                    sw = max(r.right for _, r, _ in ptext.layout(
+                                        stacks_txt, pos=(0, 0), align=0,
+                                        owidth=config.BURN_NUM_OUTLINE_WIDTH,
+                                        ocolor=config.BURN_NUM_OUTLINE_COLOR,
+                                        shadow=None, fontsize=num_px, bold=True))
+                                    if num_px <= 8 or (lw + sw + 2 * num_pad) <= icon_px:
+                                        break
+                                    num_px = max(8, int(num_px * (icon_px - 2 * num_pad)
+                                                        / (lw + sw)))
+                                    num_pad = num_px * 0.2
+                                # 数字底边对齐图标底边；左下/右下各一个数字
+                                digit_bottom = icon_y + icon_px - num_pad
+                                ptext.draw(level_txt,
+                                           topleft=(icon_x + num_pad, digit_bottom - num_px),
+                                           surf=internal_screen, fontsize=num_px,
+                                           bold=True, color=config.BURN_NUM_COLOR,
+                                           owidth=config.BURN_NUM_OUTLINE_WIDTH,
+                                           ocolor=config.BURN_NUM_OUTLINE_COLOR)
+                                ptext.draw(stacks_txt,
+                                           bottomright=(icon_x + icon_px - num_pad, digit_bottom),
+                                           surf=internal_screen, fontsize=num_px,
+                                           bold=True, color=config.BURN_NUM_COLOR,
+                                           owidth=config.BURN_NUM_OUTLINE_WIDTH,
+                                           ocolor=config.BURN_NUM_OUTLINE_COLOR)
+                        slot += 1
+            # 3.5 画血条（在所有画面元素的上面一层，显示优先级最高）。
+            #     血条只是画面，没有碰撞箱，不影响任何碰撞判定。
+            #     生命发生变化时，每帧都会按最新的生命值重新画，所以血条自动更新。
+            #     血条大小和最大生命无关：宽度 = 方块碰撞箱宽度，
+            #     绿色部分从左往右按"当前生命 ÷ 最大生命"的比例填，
+            #     生命越低右边空白越多，100% 生命时整条填满绿色。
+            for 球 in 小球列表:
+                # 血条的宽、高、空隙（全部换算成 superscale 倍大的画布像素）
+                bar_width = 球["hitbox_width"] * superscale
+                bar_height = config.HP_BAR_HEIGHT * superscale
+                bar_gap = config.HP_BAR_GAP * superscale
+                # 血条默认放在方块正上方、和方块一样宽（左边缘对齐）。
+                bar_x = 球["x"] * superscale
+                bar_y = 球["y"] * superscale - bar_gap - bar_height
+                # 如果方块太靠上、头顶没地方放血条（会被窗口上边切掉），
+                # 就自动改放到方块正下方，保证血条始终能完整显示。
+                if bar_y < 0:
+                    bar_y = 球["y"] * superscale + 球["hitbox_height"] * superscale + bar_gap
+                # 当前生命占最大生命的比例（0.0 到 1.0，用 max/min 夹住防越界）
+                hp_ratio = max(0.0, min(1.0, 球["hp"] / 球["max_hp"]))
+                # 绿色填充部分的宽度：生命越低，右侧空白越多
+                fill_width = int(bar_width * hp_ratio)
+                # 1. 先画绿色填充（生命部分）
+                if fill_width > 0:
+                    pygame.draw.rect(internal_screen, config.HP_BAR_FILL_COLOR,
+                                     (bar_x, bar_y, fill_width, bar_height))
+                # 2. 再画黑色边框（边框会包住绿色填充）。
+                #    粗细换算成画布像素：显示像素 × 超采样倍数，再四舍五入取整，
+                #    至少是 1 个画布像素，否则太细会画不出来。
+                border_width = max(1, int(round(config.HP_BAR_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.HP_BAR_BORDER_COLOR,
+                                 (bar_x, bar_y, bar_width, bar_height), border_width)
+                # 3. 最后在血条正中间画剩余生命数字（每帧重新画，数值总是最新的）。
+                #    如果生命值是小数，就按它实际有的小数位数显示（最多 5 位小数）；
+                #    是整数就显示整数。
+                #    先四舍五入到 5 位小数：清除浮点运算可能留下的
+                #    0.0000000001 这类多余尾巴（比如 0.1+0.2 会算成 0.30000000000000004）。
+                #    ptext 用 center 定位（anchor=0.5）正好把数字精确居中在血条里。
+                hp_rounded = round(球["hp"], 5)
+                if abs(hp_rounded - round(hp_rounded)) < 1e-9:
+                    # 四舍五入后和整数几乎一样 → 按整数显示
+                    hp_text_str = str(int(round(hp_rounded)))
+                else:
+                    # 确实是小数 → 保留实际位数显示（最多 5 位，多余位数已被舍掉）
+                    hp_text_str = str(hp_rounded)
+                ptext.draw(hp_text_str,
+                           center=(bar_x + bar_width / 2, bar_y + bar_height / 2),
+                           surf=internal_screen,
+                           fontsize=config.HP_BAR_FONT_SIZE * superscale,
+                           bold=True, color=config.HP_BAR_TEXT_COLOR)
+            # 3.6 画"伤害数字"（红色数字，在受伤方块附近出现）。
+            #     数字跟着受伤的方块走：方块移动，数字也跟着移动。
+            #     显示规则（数值都在 config.py 里调）：
+            #       前 DAMAGE_FADE_START 秒保持"初始不透明度"，
+            #       之后平均每秒减少 DAMAGE_FADE_RATE 的不透明度，
+            #       减到 0 就彻底看不见并自动删除。
+            #     每帧先让所有数字"变老"一点，超过显示时间的删掉；
+            #     剩下的按各自的"年龄"计算向上飘的高度和不透明度再贴上去。
+            #     程序停止后（胜利文字已经显示）数字不再变老，画面停在最后一刻。
+            if victory_text_image is None and not paused:
+                伤害步长 = frame_dt   # 这一帧真实经过了多久（秒）
+                for d in 伤害数字列表:                          # 每个数字都变老一点
+                    d["elapsed"] += 伤害步长
+                # 删掉已经淡到完全看不见（不透明度 ≤ 0）的数字，防止越攒越多占内存
+                伤害数字列表[:] = [d for d in 伤害数字列表
+                                if 伤害数字当前不透明度(d) > 0]
+            for d in 伤害数字列表:
+                球 = d["ball"]
+                # 数字贴在方块碰撞箱正中央的上方，随方块移动；
+                # 再按"年龄"往上飘：刚出现时在方块中间，越老飘得越高。
+                中心x = (球["x"] + 球["hitbox_width"] / 2) * superscale
+                中心y = (球["y"] + 球["hitbox_height"] / 2) * superscale
+                上飘距离 = d["elapsed"] * config.DAMAGE_RISE_SPEED * superscale
+                # 某个方块上已经有"还很显眼"的数字时，新数字会先随机
+                # 向左/向右/向下偏移开再出现（见生成时的说明），
+                # 这里把偏移量从"显示像素"换算成"画布像素"（× superscale）。
+                偏移x = d["off_x"] * superscale
+                偏移y = d["off_y"] * superscale
+                # 按"年龄"算出现在的不透明度（见 伤害数字当前不透明度 的说明）。
+                # ptext 的 alpha 是 0~1 的小数（会自动量化成 16 档渐变），
+                # 所以把 0~255 的不透明度除以 255 再传给它。
+                不透明度 = 伤害数字当前不透明度(d)
+                # 用 anchor=0.5（文字中心）定位：中心在中心的正上方，
+                # 再往上飘、再叠加上偏移量。
+                ptext.draw(d["text"],
+                           center=(中心x + 偏移x, 中心y - 上飘距离 + 偏移y),
+                           surf=internal_screen,
+                           fontsize=d["fontsize"], bold=True,
+                           color=config.DAMAGE_COLOR,
+                           alpha=max(0.0, min(1.0, 不透明度 / 255.0)))
+            # 3.6b 画"回血数字"（绿色数字，在回血方块附近出现）。
+            #      显示规则和伤害数字一模一样（数值在 config.py 的
+            #      "回血数字显示设置"里调），只是文字是"+加血值"、
+            #      颜色默认绿色（HEAL_COLOR）：
+            #       前 HEAL_FADE_START 秒保持"初始不透明度"，
+            #       之后平均每秒减少 HEAL_FADE_RATE 的不透明度，
+            #       减到 0 就彻底看不见并自动删除。
+            #      每帧先让所有数字"变老"一点，超过显示时间的删掉；
+            #      程序停止后（胜利文字已经显示）数字不再变老。
+            if victory_text_image is None and not paused:
+                回血步长 = frame_dt   # 这一帧真实经过了多久（秒）
+                for d in 回血数字列表:                      # 每个数字都变老一点
+                    d["elapsed"] += 回血步长
+                # 删掉已经淡到完全看不见（不透明度 ≤ 0）的数字
+                回血数字列表[:] = [d for d in 回血数字列表
+                                if 回血数字当前不透明度(d) > 0]
+            for d in 回血数字列表:
+                球 = d["ball"]
+                # 数字贴在方块碰撞箱正中央的上方，随方块移动；
+                # 再按"年龄"往上飘：刚出现时在方块中间，越老飘得越高。
+                中心x = (球["x"] + 球["hitbox_width"] / 2) * superscale
+                中心y = (球["y"] + 球["hitbox_height"] / 2) * superscale
+                上飘距离 = d["elapsed"] * config.HEAL_RISE_SPEED * superscale
+                # 生成时可能随机偏移过（避免和旧数字重叠），这里把偏移量
+                # 从"显示像素"换算成"画布像素"（× superscale）。
+                偏移x = d["off_x"] * superscale
+                偏移y = d["off_y"] * superscale
+                # 按"年龄"算出现在的不透明度（ptext 的 alpha 是 0~1 的小数）
+                不透明度 = 回血数字当前不透明度(d)
+                # 用 anchor=0.5（文字中心）定位：中心在方块正上方
+                ptext.draw(d["text"],
+                           center=(中心x + 偏移x, 中心y - 上飘距离 + 偏移y),
+                           surf=internal_screen,
+                           fontsize=d["fontsize"], bold=True,
+                           color=config.HEAL_COLOR,
+                           alpha=max(0.0, min(1.0, 不透明度 / 255.0)))
+            # 3.7 面板内容（信息层，在裁切区外画，不会被任何战斗效果挡住；
+            #     画布比窗口大 superscale 倍，坐标、尺寸全部 × superscale）。
+            #     普通面板 = 暂停按钮（左上角）+ 比赛计时器（右上角）
+            #               + "创建方块"按钮（左下角）；
+            #     图鉴编辑器打开时这三样全部隐藏，换成"返回"按钮 +
+            #     图鉴方块格子 + 底部操作提示（见下面的 editor_mode 分支）。
+            if not editor_mode:
+                # ---- 暂停按钮 ----
+                # 按钮状态：
+                #   · 没点"开始游戏"或已经打完（胜负文字已出现）→ 灰色不可点，
+                #     显示"暂停"字样但点了没反应；
+                #   · 战斗中且没暂停 → 浅绿显示"暂停"，点击后把整局冻结；
+                #   · 已暂停 → 浅黄显示"继续"，点击后恢复正常。
+                # 颜色、文字、尺寸全部在 config.py 的"面板：暂停按钮设置"里调。
+                button_enabled = 已开始 and victory_text_image is None
+                if not button_enabled:
+                    button_bg = config.PAUSE_BUTTON_DISABLED_COLOR
+                    button_label = config.PAUSE_BUTTON_TEXT
+                elif paused:
+                    button_bg = (config.PAUSE_BUTTON_PAUSED_HOVER_COLOR if pause_hover
+                                 else config.PAUSE_BUTTON_PAUSED_COLOR)
+                    button_label = config.RESUME_BUTTON_TEXT
+                else:
+                    button_bg = (config.PAUSE_BUTTON_HOVER_COLOR if pause_hover
+                                 else config.PAUSE_BUTTON_NORMAL_COLOR)
+                    button_label = config.PAUSE_BUTTON_TEXT
+                button_rect_canvas = (pause_button_rect.x * superscale,
+                                      pause_button_rect.y * superscale,
+                                      pause_button_rect.width * superscale,
+                                      pause_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, button_bg, button_rect_canvas)
+                border_px = max(2, int(round(config.PAUSE_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.PAUSE_BUTTON_BORDER_COLOR,
+                                 button_rect_canvas, border_px)
+                ptext.draw(button_label,
+                           center=(button_rect_canvas[0] + button_rect_canvas[2] / 2,
+                                   button_rect_canvas[1] + button_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.PAUSE_BUTTON_TEXT_COLOR)
+                # ---- 比赛计时器 ----
+                # 显示从"开始游戏"到现在总共过了多久（分:秒），秒精确到 0.01 秒，
+                # 格式 00:00.00。还没开始时就是 00:00.00，暂停时停住，
+                # 战斗结束后停在最终数值上。
+                # 先让 ptext 在"任意位置"画一次、取回文字图片量出大小，
+                # 再给它画一块浅色底、放在面板右上角（写法同上面的坐标显示）。
+                timer_label = format_battle_time(battle_timer)
+                timer_img, _ = ptext.draw(
+                    timer_label, pos=(0, 0), surf=None,
+                    fontsize=config.TIMER_FONT_SIZE * superscale, bold=True,
+                    color=config.TIMER_TEXT_COLOR)
+                timer_gap_px = config.TIMER_BG_PAD * superscale
+                timer_margin_px = config.TIMER_MARGIN * superscale
+                timer_box_w = timer_img.get_width() + 2 * timer_gap_px
+                timer_box_h = timer_img.get_height() + 2 * timer_gap_px
+                timer_box_x = window_size[0] * superscale - timer_margin_px - timer_box_w
+                timer_box_y = battle_height * superscale + timer_margin_px
+                pygame.draw.rect(internal_screen, config.TIMER_BG_COLOR,
+                                 (timer_box_x, timer_box_y, timer_box_w, timer_box_h))
+                internal_screen.blit(timer_img,
+                                     (timer_box_x + timer_gap_px, timer_box_y + timer_gap_px))
+                # ---- 创建方块按钮（面板左下角） ----
+                # 还没点"开始游戏"时可以点：进入图鉴编辑器（见 editor_mode 的说明）。
+                # 开局后按钮变灰、点了没反应（场上已经开打了，不能再改阵容）。
+                create_enabled = not 已开始
+                create_hover = (create_enabled
+                                and create_button_rect.collidepoint(pygame.mouse.get_pos()))
+                if not create_enabled:
+                    create_bg = config.EDITOR_OPEN_BUTTON_DISABLED_COLOR
+                elif create_hover:
+                    create_bg = config.EDITOR_OPEN_BUTTON_HOVER_COLOR
+                else:
+                    create_bg = config.EDITOR_OPEN_BUTTON_COLOR
+                create_rect_canvas = (create_button_rect.x * superscale,
+                                      create_button_rect.y * superscale,
+                                      create_button_rect.width * superscale,
+                                      create_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, create_bg, create_rect_canvas)
+                create_border_px = max(2, int(round(
+                    config.EDITOR_OPEN_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.EDITOR_OPEN_BUTTON_BORDER_COLOR,
+                                 create_rect_canvas, create_border_px)
+                ptext.draw(config.EDITOR_OPEN_BUTTON_TEXT,
+                           center=(create_rect_canvas[0] + create_rect_canvas[2] / 2,
+                                   create_rect_canvas[1] + create_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.EDITOR_OPEN_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.EDITOR_OPEN_BUTTON_TEXT_COLOR)
+                # ---- 重置按钮（面板右下角） ----
+                # 任何时候都能点（没开局 / 战斗中 / 暂停中 / 已经打完）：
+                # 点了整局回到"刚打开游戏"的样子——方块回到初始位置、
+                # 队伍/状态/升级全部清空、地面火焰和数字消失、
+                # 回到"还没开始"的等待状态（详见 reset_game）。
+                # 颜色、文字、尺寸全部在 config.py 的"面板：重置按钮设置"里调。
+                reset_hover = (not editor_mode and
+                               reset_button_rect.collidepoint(pygame.mouse.get_pos()))
+                reset_bg = (config.RESET_BUTTON_HOVER_COLOR if reset_hover
+                            else config.RESET_BUTTON_COLOR)
+                reset_rect_canvas = (reset_button_rect.x * superscale,
+                                     reset_button_rect.y * superscale,
+                                     reset_button_rect.width * superscale,
+                                     reset_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, reset_bg, reset_rect_canvas)
+                reset_border_px = max(2, int(round(
+                    config.RESET_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.RESET_BUTTON_BORDER_COLOR,
+                                 reset_rect_canvas, reset_border_px)
+                ptext.draw(config.RESET_BUTTON_TEXT,
+                           center=(reset_rect_canvas[0] + reset_rect_canvas[2] / 2,
+                                   reset_rect_canvas[1] + reset_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
+            else:
+                # ---- 图鉴编辑器界面 ----
+                # 1. "返回"按钮（面板左上角，和暂停按钮同一个位置）：
+                #    点一下退出编辑器、面板恢复原样。
+                back_hover = back_button_rect.collidepoint(pygame.mouse.get_pos())
+                back_bg = (config.EDITOR_BACK_BUTTON_HOVER_COLOR if back_hover
+                           else config.EDITOR_BACK_BUTTON_COLOR)
+                back_rect_canvas = (back_button_rect.x * superscale,
+                                    back_button_rect.y * superscale,
+                                    back_button_rect.width * superscale,
+                                    back_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, back_bg, back_rect_canvas)
+                back_border_px = max(2, int(round(
+                    config.EDITOR_BACK_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.EDITOR_BACK_BUTTON_BORDER_COLOR,
+                                 back_rect_canvas, back_border_px)
+                ptext.draw(config.EDITOR_BACK_BUTTON_TEXT,
+                           center=(back_rect_canvas[0] + back_rect_canvas[2] / 2,
+                                   back_rect_canvas[1] + back_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.EDITOR_BACK_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.EDITOR_BACK_BUTTON_TEXT_COLOR)
+                # 2. 图鉴方块格子：从"返回"按钮的下面一行开始，从左到右、从上到下
+                #    排开（格子位置在进入编辑器时算好，见 build_palette_tiles）。
+                #    格子背景完全透明（只有 方块贴图 + 底下一行小字 = 图鉴 id），
+                #    槽位只用来对齐位置，画面上看不到格子里。
+                #    这些方块只是"贴图"：没有碰撞箱，不碰撞、不掉血、不触发技能。
+                #    正在被拖动的那个格子（drag_template）不画——画面看起来
+                #    像是"从槽位里拿起来了"，松手后它又回到原槽位。
+                for tile in palette_tiles:
+                    if tile is drag_template:
+                        continue        # 被拿起的格子先不画（跟着鼠标走的预览在下面 3.8）
+                    slot_rect = tile["rect"]
+                    slot_canvas = (slot_rect.x * superscale, slot_rect.y * superscale,
+                                   slot_rect.width * superscale,
+                                   slot_rect.height * superscale)
+                    internal_screen.blit(tile["texture"],
+                                         (tile["draw_x"], tile["draw_y"]))
+                    ptext.draw(tile["id"],
+                               midtop=(slot_canvas[0] + slot_canvas[2] / 2,
+                                       slot_canvas[1] + slot_canvas[3] + 2 * superscale),
+                               surf=internal_screen,
+                               fontsize=config.EDITOR_TILE_NAME_FONT_SIZE * superscale,
+                               bold=True, color=config.EDITOR_TILE_NAME_COLOR)
+                # 3. 底部操作提示一行字
+                ptext.draw(config.EDITOR_HINT_TEXT,
+                           midbottom=(window_size[0] * superscale / 2,
+                                      window_size[1] * superscale - 6 * superscale),
+                           surf=internal_screen,
+                           fontsize=config.EDITOR_HINT_FONT_SIZE * superscale,
+                           bold=True, color=config.EDITOR_HINT_COLOR)
+            # 3.8 图鉴编辑器里正在拖动的图鉴方块：贴图跟到鼠标上当"预览"，
+            #     松手那一刻才真正生成新方块（见 handle_drag_release）。
+            if editor_mode and drag_template is not None:
+                鼠标x, 鼠标y = pygame.mouse.get_pos()
+                tex = drag_template["texture"]
+                internal_screen.blit(tex, (
+                    鼠标x * superscale - tex.get_width() / 2,
+                    鼠标y * superscale - tex.get_height() / 2))
+            # 4. 画"开始游戏"文字（还没点击时才会显示，位置 × superscale）。
+            #    鼠标指到判定区就换"变暗"的颜色（ptext 会自动缓存两个颜色版本）；
+            #    阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
+            if not 已开始:
+                ptext.draw(config.START_TEXT,
+                            pos=文字绘制位置,
+                            surf=internal_screen,
+                            fontsize=开始字号, bold=True,
+                            color=config.START_TEXT_HOVER_COLOR if 鼠标在判定区
+                            else config.START_TEXT_COLOR,
+                            # 阴影只在鼠标指到"开始游戏"上时显示（提示可以点击），
+                            # 平时不显示，界面更干净。
+                            shadow=config.START_TEXT_SHADOW if 鼠标在判定区 else None,
+                            scolor=(0, 0, 0))
+            # 4.5 在平台右上角显示某个方块的坐标（显示坐标的球 = 最近一次拖过的方块）。
+            #     这里显示的坐标 = 碰撞箱左上角 (x, y)，和 config.py 参战名单里
+            #     写的坐标是同一种（0,0）是窗口左上角），方便把摆好的位置抄进配置文件。
+            #     拖动过程中数字每帧实时更新；松开鼠标后坐标留在右上角不再变，
+            #     直到下一次拖动别的方块时更新，或点击"开始游戏"后消失。
+            #     外圈加一块浅灰色小底，避免文字和白色平台或路过的方块混在一起看不清。
+            if 显示坐标的球 is not None:
+                # 先把坐标文字用 ptext 画到"任意位置"（pos=(0,0) 不参与显示），
+                # draw 会返回文字的图片和位置，用来量出文字宽高、画那个灰底。
+                坐标文字图片, _ = ptext.draw(
+                    "坐标：({}, {})".format(round(显示坐标的球["x"]), round(显示坐标的球["y"])),
+                    pos=(0, 0), surf=None,
+                    fontsize=config.COORD_TEXT_FONT_SIZE * superscale,
+                    bold=True, color=(40, 40, 40))
+                # 底比文字大一圈（左右各留 8、上下各留 5 个画布像素的空隙）
+                底宽 = 坐标文字图片.get_width() + 16 * superscale
+                底高 = 坐标文字图片.get_height() + 10 * superscale
+                # 放在右上角：右边、上边都留 12 个画布像素的边距
+                底x = window_size[0] * superscale - 12 * superscale - 底宽
+                底y = 12 * superscale
+                pygame.draw.rect(internal_screen, (225, 225, 225), (底x, 底y, 底宽, 底高))
+                internal_screen.blit(坐标文字图片, (底x + 8 * superscale, 底y + 5 * superscale))
+            # 5. 把超采样画布平滑缩小到窗口大小，显示到屏幕上
+            pygame.transform.smoothscale(internal_screen, window_size, screen)
+            # 5.5 画"xx胜利了！"胜利文字：放在窗口正中间，压在所有画面的最上面。
+            #     这段文字不走上面的"先画大再缩小"，而是用"窗口原始分辨率"渲染、
+            #     缩放完成之后再直接贴到屏幕上。为什么？
+            #     如果先画在 2 倍画布再平滑缩小，文字的每一笔都会被两次缩放
+            #     （放大画、再缩小显示）糊掉笔画，看起来发虚；
+            #     直接按窗口分辨率渲染就只经过一次缩放，笔画清晰锐利。
+            #     所以这里的字号就是 config 里的显示字号，不要 × superscale。
+            #     阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
+            if victory_text_image is not None:
+                # 注意：胜利文字画在"窗口原始分辨率"的 screen 上（不是画布），
+                # 因为它在 smoothscale 缩小完成之后才画，不会被覆盖。
+                ptext.draw(victory_text_image[0],
+                           center=(window_size[0] / 2, window_size[1] / 2),
+                           surf=screen,
+                           sysfontname=config.VICTORY_FONT_NAME,
+                           fontsize=config.VICTORY_FONT_SIZE,
+                           bold=config.VICTORY_FONT_BOLD,
+                           color=victory_text_image[1],
+                           shadow=config.VICTORY_TEXT_SHADOW, scolor=(0, 0, 0))
+            pygame.display.flip()
+
+            # --- 自动测试模式：1 秒后自动退出 ---
+            if IS_SELF_TEST and pygame.time.get_ticks() > 1000:
+                running = False
+
+        # ---------- 第九步：退出 pygame ----------
+        pygame.quit()
+
+        # 自动测试模式下，打印一行"测试通过"，方便确认环境正常
+        if IS_SELF_TEST:
+            print("SELFTEST OK")
+
+    except Exception as e:
+        # 如果运行中出了任何错误，把错误信息用中文提示出来
+        # 注意：这一行会打印出详细错误内容，方便以后排查问题
+        # 先重新显示黑色控制台窗口（之前被藏起来了），否则用户看不到报错
+        if HIDE_CONSOLE and not IS_SELF_TEST:
+            显示或隐藏控制台(True)
+        print("运行出错啦！")
+        print("错误原因：" + str(e))
+        print("如果看不懂，请把上面几行内容截图发给开发者。")
+        input("按回车键退出...")
+
+
+def make_flame_glow_texture(base_surface, radius_ratio, strength):
+    """
+    根据火焰方块的基础贴图，生成一张"烈焰升级后变亮"的贴图变体
+    （实现"更换贴图"效果：升级后画的贴图换成这一张）。
+
+    效果：先采出原始贴图**中心高亮部分的颜色**（取圆心附近的小方块区域
+    的平均色，也就是火焰贴图"最亮的那个核心"的颜色），然后以贴图中心为
+    圆心，把半径 radius_ratio 范围内的像素往这个"中心高亮色"上靠——越靠近
+    圆心混得越足、最外圈一小段平滑过渡。所以每次升级时"中心高亮区域"会
+    向外扩大一圈，扩散出来的颜色和火焰贴图本身的中心高亮一致（不是变成
+    纯白）；半径 ≥ 1 时整个方块（含角落）的颜色都被拉向中心高亮色，全块变亮。
+    返回生成好的新贴图，原来的贴图（base_surface）不会被改动。
+
+    参数：
+        base_surface —— 火焰方块的基础贴图（已经缩放到碰撞箱 × 超采样倍数）
+        radius_ratio —— 高亮区域的半径（以"中心到最远角落的距离"为 1.0）：
+                        1.0 = 正好覆盖整个方块，>1 = 连角落也染到；
+                        0 = 不想有任何贴图效果
+        strength     —— 变亮强度：0 = 完全不变，1 = 高亮区域整个变成
+                        "中心高亮色"；数值越大越亮（半径范围不变，只是
+                        单点往中心高亮色混多少）
+    """
+    if radius_ratio <= 0 or strength <= 0:
+        return base_surface     # 没开这个效果 / 强度为 0：原样返回（不复制，省内存）
+    glow = base_surface.copy()
+    width = glow.get_width()
+    height = glow.get_height()
+    # 圆心坐标（取像素正中间）
+    center_x = (width - 1) / 2.0
+    center_y = (height - 1) / 2.0
+    # ---- 采样"中心高亮色"：取圆心周围约 20% × 20% 见方的小方块区域，
+    # 把这堆像素的颜色取平均值 = 原始火焰贴图中心高亮部分的颜色。
+    # 火焰方块贴图的中心就是最亮的核心，所以这个平均值就是"高亮色"。
+    sample_l = max(0, int(width * 0.4))
+    sample_r = min(width, int(width * 0.6 + 1))
+    sample_t = max(0, int(height * 0.4))
+    sample_b = min(height, int(height * 0.6 + 1))
+    r_sum = g_sum = b_sum = count = 0
+    for sy in range(sample_t, sample_b):
+        for sx in range(sample_l, sample_r):
+            sr, sg, sb, _ = glow.get_at((sx, sy))
+            r_sum += sr
+            g_sum += sg
+            b_sum += sb
+            count += 1
+    if count > 0:
+        highlight = (r_sum // count, g_sum // count, b_sum // count)
+    else:
+        highlight = (255, 255, 255)   # 万一贴图小到采样区是空的，就退化成白色
+    # 归一化用"最大距离"：中心到最远角落的距离（让 radius_ratio=1.0 时正好到角落）
+    max_dist = ((width / 2.0) ** 2 + (height / 2.0) ** 2) ** 0.5
+    # 最外圈 25% 的半径做平滑过渡（否则高亮圆会和原贴图之间有一条生硬的分界线）
+    falloff_width = radius_ratio * 0.25
+    # 让 pygame 能用"像素下标"逐像素读写颜色（速度远快于 get_at/set_at）
+    px = pygame.PixelArray(glow)
+    for y in range(height):
+        for x in range(width):
+            dx = x - center_x
+            dy = y - center_y
+            dist = (dx * dx + dy * dy) ** 0.5 / max_dist
+            if dist > radius_ratio:
+                continue                    # 在高亮半径之外：保持原样
+            # 越靠高亮圆的外圈越淡：只在最外圈 25% 的范围里做从 1 → 0 的过渡
+            if dist > radius_ratio - falloff_width:
+                edge = (radius_ratio - dist) / falloff_width
+            else:
+                edge = 1.0
+            blend = strength * edge          # 这个像素要往"中心高亮色"混多少（0~1）
+            r, g, b, a = glow.unmap_rgb(px[x, y])
+            # 往中心高亮色拉：新值 = 原值 + (高亮色 − 原值) × blend，alpha 保持不变。
+            # 这样高亮区域的颜色和原始贴图中心的高亮一致，而不是发白。
+            r = r + (highlight[0] - r) * blend
+            g = g + (highlight[1] - g) * blend
+            b = b + (highlight[2] - b) * blend
+            px[x, y] = glow.map_rgb((int(r), int(g), int(b), a))
+    del px   # 释放像素锁（不释放的话之后画这个贴图会报错）
+    return glow
+
+
+def make_ice_tint(surface, ratio):
+    """
+    把一张贴图整体往"冰蓝色"里混，返回混好的新贴图（原贴图不动）。
+    冰冻方块技能用：被减速的方块贴图"变蓝一些"（ratio 小），
+    被冻住的方块贴图变成"被冻住的样子"（ratio 大，接近冰蓝色）。
+
+    参数：
+        surface —— 原来的贴图（pygame 的图片对象）
+        ratio   —— 混入冰蓝色的比例，0~1：
+                   0   = 完全不变
+                   0.35 = 轻微变蓝（给"被减速"的方块用）
+                   0.7  = 明显变成冰蓝色（给"被冻住"的方块用）
+                   1   = 整张贴图全部变成冰蓝色
+
+    原理（两步，每步都不影响透明度）：
+        1. 先把整张贴图变暗（乘以 1-ratio）：
+           BLEND_RGB_MULT 是"颜色相乘"，乘 255×(1-ratio) 就是把每个
+           颜色通道按比例压暗。
+        2. 再把冰蓝色按比例叠上去（加回 ratio 份的冰蓝）：
+           BLEND_RGB_ADD 是"颜色相加"，把冰蓝的每个通道乘 ratio 后加进去。
+        两步合起来 = 原来的颜色 × (1-ratio) + 冰蓝 × ratio，
+        也就是"往冰蓝色里混入 ratio 比例"，越混越蓝。
+    """
+    # 冰蓝色的三个通道值（R, G, B），偏蓝偏亮，看着就像冰块
+    ice_color = (150, 210, 255)
+    # copy() 复制一份，原来的贴图保留不动（之后还能恢复原色）
+    tinted = surface.copy()
+    # 第一步：整体压暗（颜色相乘，通道值 × (1 - ratio)）
+    keep = int((1.0 - ratio) * 255)
+    tinted.fill((keep, keep, keep), special_flags=pygame.BLEND_RGB_MULT)
+    # 第二步：把冰蓝色按比例加进去（每个通道 + 冰蓝 × ratio）
+    tinted.fill(
+        (int(ice_color[0] * ratio), int(ice_color[1] * ratio), int(ice_color[2] * ratio)),
+        special_flags=pygame.BLEND_RGB_ADD)
+    return tinted
+
+
+def make_team_ring(ball, superscale):
+    """
+    生成某个方块的"队伍边框"图片：一张透明底的图片，只在碰撞箱边缘
+    画一圈半透明的队伍颜色边框。方块编入队伍的那一刻调用一次，
+    之后每帧直接贴到方块上（见画画面部分）。
+    效果：编入 A 队的方块贴图边缘出现一圈半透明的红色边框，依此类推。
+
+    参数：
+        ball       —— 方块字典（要用它的 team / hitbox_width / hitbox_height）
+        superscale —— 超采样倍数（画面先画大 superscale 倍再缩小，
+                      边框也要跟着放大 superscale 倍，贴上去才正好）
+    颜色、粗细、不透明度都在 config.py 的"阵营（队伍）设置"里调：
+        TEAM_COLORS         每个队伍的边框颜色（A=红 B=蓝 C=绿 D=黄）
+        TEAM_RING_THICKNESS 边框粗细（显示像素）
+        TEAM_RING_OPACITY   边框不透明度（0~255）
+    """
+    # 边框图片和贴图一样大（碰撞箱外接正方形 × 超采样倍数）
+    width = int(ball["hitbox_width"] * superscale)
+    height = int(ball["hitbox_height"] * superscale)
+    # 边框粗细换算成画布像素（显示像素 × 超采样倍数，至少 2 个画布像素，
+    # 否则太细会画不出来）
+    thickness = max(2, int(round(config.TEAM_RING_THICKNESS * superscale)))
+    # 从 config.py 查这个队伍的颜色（R, G, B）
+    color = config.TEAM_COLORS[ball["team"]]
+    # 新建一张"带透明度"的图片（SRCALPHA = 每个像素都能有透明通道），
+    # 全透明底，等下只画一圈边框上去
+    ring = pygame.Surface((width, height), pygame.SRCALPHA)
+    # 在图片边缘画一圈边框：颜色 = 队伍颜色 + 不透明度（config.py 里调）。
+    # pygame 的边框会沿着图片边缘往里画，正好一圈"套"在贴图边缘上，
+    # 因为是半透明的，下面的贴图还能透出来。
+    pygame.draw.rect(
+        ring, (color[0], color[1], color[2], config.TEAM_RING_OPACITY),
+        (0, 0, width, height), thickness)
+    return ring
+
+
+def 图标方块():
+    """
+    加载 icon.jpg 作为窗口标题栏的图标。
+    返回一个 pygame 的 Surface（图片）对象。
+    """
+    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.jpg")
+    if os.path.exists(icon_path):
+        icon = pygame.image.load(icon_path)
+        # 缩放到32x32（Windows标准图标尺寸）
+        icon = pygame.transform.smoothscale(icon, (32, 32))
+        return icon
+    else:
+        # 如果找不到图标文件，返回白色方块作为备用
+        surface = pygame.Surface((32, 32))
+        surface.fill((255, 255, 255))
+        return surface
+
+
+# 程序入口：这一行保证"双击运行时"从 main 函数开始
+if __name__ == "__main__":
+    main()
