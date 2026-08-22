@@ -582,20 +582,60 @@ def main():
         #              只有血条、buff栏、伤害/回血数字可以穿过战斗场景的下墙、
         #              显示到这片区域里（见画画面部分：
         #              战斗内容画在"裁切区"里，血条/buff栏/伤害/回血数字在裁切外画）。
-        battle_width = 800     # 战斗场景宽（像素）
-        battle_height = 600    # 战斗场景高（像素）
+        battle_width = 800     # 战斗场景宽（像素，逻辑尺寸）
+        battle_height = 600    # 战斗场景高（像素，逻辑尺寸）
         panel_height = battle_height // 2   # 面板高 = 战斗场景高 ÷ 2 = 300
-        window_size = (battle_width, battle_height + panel_height)  # 整个窗口 = 800 × 900
+        window_size = (battle_width, battle_height + panel_height)  # 逻辑窗口 = 800 × 900
+
+        # ---- 窗口自动适配屏幕大小（防止标题栏被挤出屏幕） ----
+        # 游戏里所有位置、按钮、方块都按上面的"逻辑尺寸"（800 × 900）计算，
+        # 但实际创建的窗口会根据当前屏幕分辨率整体缩小（屏幕放得下就原样）。
+        # 为什么缩：屏幕不够高时（比如 1366×768 的笔记本），900 高的窗口
+        # 会把标题栏（最小化/关闭按钮）顶出屏幕上方，看不到也没法点。
+        # 缩小后画面整体等比例变小，所有内容（方块、按钮、文字）一起缩小，
+        # 布局和比例完全不变，只是看起来小一点。
+        # 先问系统"屏幕有多大"（pygame.display.Info() 必须在 init 之后调用）。
+        桌面信息 = pygame.display.Info()
+        if 桌面信息.current_w > 0 and 桌面信息.current_h > 0:
+            # 上下左右留出边距（像素）：上面要露出标题栏（约 32 像素高）、
+            # 下面要躲开任务栏（约 48 像素高），再各留一点余量，
+            # 保证窗口整体完全露在屏幕范围内。
+            屏幕水平边距 = 80
+            屏幕垂直边距 = 130
+            # 两个方向各算一个"窗口要缩到多大才放得下"的比例，取更小的那个，
+            # 再和 1.0 取最小 = 屏幕够大时完全不缩（保持 800 × 900）。
+            窗口缩放比 = min(1.0,
+                            (桌面信息.current_w - 屏幕水平边距) / window_size[0],
+                            (桌面信息.current_h - 屏幕垂直边距) / window_size[1])
+        else:
+            窗口缩放比 = 1.0   # 极少数环境查不到屏幕尺寸：不缩放，按逻辑尺寸建窗
+        # 实际窗口尺寸 = 逻辑尺寸 × 缩放比（四舍五入成整数像素，至少 1 像素）
+        实际窗口宽 = max(1, int(round(window_size[0] * 窗口缩放比)))
+        实际窗口高 = max(1, int(round(window_size[1] * 窗口缩放比)))
+        窗口尺寸 = (实际窗口宽, 实际窗口高)
+        # 鼠标换算比例：鼠标事件给的是"实际窗口像素"坐标，要乘回这个比例
+        # 才是游戏逻辑坐标。x、y 分开算（用各自的实际像素），
+        # 避免四舍五入造成细微偏差。只在窗口缩小（缩放比 < 1）时才有意义。
+        鼠标比例x = window_size[0] / 实际窗口宽
+        鼠标比例y = window_size[1] / 实际窗口高
+
+        def 逻辑鼠标位置():
+            """把鼠标的"实际窗口坐标"换算成"游戏逻辑坐标"（窗口缩小显示时用）。"""
+            x, y = pygame.mouse.get_pos()
+            return (x * 鼠标比例x, y * 鼠标比例y)
+
         # set_mode 就是"创建一个窗口"，以后所有画面都画在这个窗口里。
+        # 创建"缩小后的实际窗口"，每帧把画面平滑缩小到这个窗口里显示
+        # （见主循环最后 smoothscale 那一步）。
         # 加上"垂直同步"（vsync=1）：画面刷新会跟显示器刷新对齐
         # （普通 60Hz 屏就是每秒 60 次），帧间隔完全均匀，
         # 慢速方块缓慢爬行时画面也不再一顿一顿。
         # 用 try 包一层：万一这台电脑的显卡驱动不支持垂直同步，
         # 会自动退回普通的窗口模式，游戏照常能玩，不会报错。
         try:
-            screen = pygame.display.set_mode(window_size, pygame.SCALED, vsync=1)
+            screen = pygame.display.set_mode(窗口尺寸, vsync=1)
         except pygame.error:
-            screen = pygame.display.set_mode(window_size)
+            screen = pygame.display.set_mode(窗口尺寸)
         # 设置窗口标题（显示在窗口最上面的标题栏）
         pygame.display.set_caption("方块战斗")
         # 设置窗口标题栏的图标（一个白色小方块，和场景风格一致）
@@ -2223,8 +2263,8 @@ def main():
             "没有碰撞箱"——不受墙壁阻挡、也不顶开别的方块，直接跟着鼠标走，
             可以一路穿过战场拖进面板（这就是"长按选中方块时删除碰撞箱"）。
             """
-            # 读取鼠标现在的坐标
-            鼠标x, 鼠标y = pygame.mouse.get_pos()
+            # 读取鼠标现在的坐标（窗口缩小显示，先换算回逻辑坐标）
+            鼠标x, 鼠标y = 逻辑鼠标位置()
             # 算"方块中心 → 鼠标"的方向和距离（方块中心 = 碰撞箱外接正方形的中心）
             中心x = 球["x"] + 球["hitbox_width"] / 2
             中心y = 球["y"] + 球["hitbox_height"] / 2
@@ -2383,7 +2423,7 @@ def main():
             """
             nonlocal 被拖动的球, drag_template
             鼠标x, 鼠标y = (鼠标位置 if 鼠标位置 is not None
-                         else pygame.mouse.get_pos())
+                         else 逻辑鼠标位置())
             if editor_mode and drag_template is not None:
                 if 鼠标y < battle_height:   # 落点在战斗场景里 → 生成新方块
                     spawn_from_template(drag_template, 鼠标x, 鼠标y)
@@ -2491,6 +2531,13 @@ def main():
             # 先假设鼠标不在判定区里（每帧重新判断）
             鼠标在判定区 = False
             for event in pygame.event.get():
+                # 窗口是缩小显示的：鼠标事件里的坐标是"实际窗口像素"，
+                # 先在这里统一乘回逻辑坐标，后面所有"点在哪个按钮/方块上"
+                # 的判断才能和游戏逻辑用同一套坐标（逻辑坐标）。
+                if event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN,
+                                  pygame.MOUSEBUTTONUP):
+                    event.pos = (event.pos[0] * 鼠标比例x,
+                                 event.pos[1] * 鼠标比例y)
                 if event.type == pygame.QUIT:   # 用户点了窗口的叉号
                     running = False             # 退出主循环
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -2502,7 +2549,7 @@ def main():
                     #   按 Q 键     → 让它离开队伍（边框消失）。
                     # 开始游戏后按键无效（队伍在开局前定好，开打后不能再改）。
                     if not 已开始:
-                        hover_ball = 找到被点中的球(pygame.mouse.get_pos())
+                        hover_ball = 找到被点中的球(逻辑鼠标位置())
                         if hover_ball is not None:
                             if event.key in team_key_map:
                                 hover_ball["team"] = team_key_map[event.key]
@@ -2599,12 +2646,12 @@ def main():
             # --- 判断鼠标是否在判定区里（决定文字要不要变暗） ---
             # pygame.mouse.get_pos() 返回鼠标现在的位置 (x, y)
             if not 已开始:
-                鼠标在判定区 = 判定区.collidepoint(pygame.mouse.get_pos())
+                鼠标在判定区 = 判定区.collidepoint(逻辑鼠标位置())
 
             # --- 判断鼠标是否指在"暂停按钮"上（决定按钮悬停变色） ---
             # 只有"比赛进行中"时按钮才有悬停效果；点开始前/打完后按钮是灰的，不需要。
             pause_hover = (已开始 and victory_text_image is None
-                           and pause_button_rect.collidepoint(pygame.mouse.get_pos()))
+                           and pause_button_rect.collidepoint(逻辑鼠标位置()))
 
             # --- 物理：按固定步长让所有方块前进 ---
             # 攒够 1/60 秒就走一小步；如果上一帧卡顿攒得多了，这里会连走几步，
@@ -3116,7 +3163,7 @@ def main():
                 # 开局后按钮变灰、点了没反应（场上已经开打了，不能再改阵容）。
                 create_enabled = not 已开始
                 create_hover = (create_enabled
-                                and create_button_rect.collidepoint(pygame.mouse.get_pos()))
+                                and create_button_rect.collidepoint(逻辑鼠标位置()))
                 if not create_enabled:
                     create_bg = config.EDITOR_OPEN_BUTTON_DISABLED_COLOR
                 elif create_hover:
@@ -3145,7 +3192,7 @@ def main():
                 # 回到"还没开始"的等待状态（详见 reset_game）。
                 # 颜色、文字、尺寸全部在 config.py 的"面板：重置按钮设置"里调。
                 reset_hover = (not editor_mode and
-                               reset_button_rect.collidepoint(pygame.mouse.get_pos()))
+                               reset_button_rect.collidepoint(逻辑鼠标位置()))
                 reset_bg = (config.RESET_BUTTON_HOVER_COLOR if reset_hover
                             else config.RESET_BUTTON_COLOR)
                 reset_rect_canvas = (reset_button_rect.x * superscale,
@@ -3167,7 +3214,7 @@ def main():
                 # ---- 图鉴编辑器界面 ----
                 # 1. "返回"按钮（面板左上角，和暂停按钮同一个位置）：
                 #    点一下退出编辑器、面板恢复原样。
-                back_hover = back_button_rect.collidepoint(pygame.mouse.get_pos())
+                back_hover = back_button_rect.collidepoint(逻辑鼠标位置())
                 back_bg = (config.EDITOR_BACK_BUTTON_HOVER_COLOR if back_hover
                            else config.EDITOR_BACK_BUTTON_COLOR)
                 back_rect_canvas = (back_button_rect.x * superscale,
@@ -3217,7 +3264,7 @@ def main():
             # 3.8 图鉴编辑器里正在拖动的图鉴方块：贴图跟到鼠标上当"预览"，
             #     松手那一刻才真正生成新方块（见 handle_drag_release）。
             if editor_mode and drag_template is not None:
-                鼠标x, 鼠标y = pygame.mouse.get_pos()
+                鼠标x, 鼠标y = 逻辑鼠标位置()
                 tex = drag_template["texture"]
                 internal_screen.blit(tex, (
                     鼠标x * superscale - tex.get_width() / 2,
@@ -3258,8 +3305,8 @@ def main():
                 底y = 12 * superscale
                 pygame.draw.rect(internal_screen, (225, 225, 225), (底x, 底y, 底宽, 底高))
                 internal_screen.blit(坐标文字图片, (底x + 8 * superscale, 底y + 5 * superscale))
-            # 5. 把超采样画布平滑缩小到窗口大小，显示到屏幕上
-            pygame.transform.smoothscale(internal_screen, window_size, screen)
+            # 5. 把超采样画布平滑缩小到"实际窗口"大小，显示到屏幕上
+            pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)
             # 5.5 画"xx胜利了！"胜利文字：放在窗口正中间，压在所有画面的最上面。
             #     这段文字不走上面的"先画大再缩小"，而是用"窗口原始分辨率"渲染、
             #     缩放完成之后再直接贴到屏幕上。为什么？
@@ -3272,7 +3319,7 @@ def main():
                 # 注意：胜利文字画在"窗口原始分辨率"的 screen 上（不是画布），
                 # 因为它在 smoothscale 缩小完成之后才画，不会被覆盖。
                 ptext.draw(victory_text_image[0],
-                           center=(window_size[0] / 2, window_size[1] / 2),
+                           center=(窗口尺寸[0] / 2, 窗口尺寸[1] / 2),
                            surf=screen,
                            sysfontname=config.VICTORY_FONT_NAME,
                            fontsize=config.VICTORY_FONT_SIZE,
