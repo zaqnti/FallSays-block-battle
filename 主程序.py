@@ -197,6 +197,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config       # config 模块：所有能调的数值都在这个文件里
 import ptext        # ptext 模块：画文字的库（自动缓存、对齐、阴影，替代手写字体渲染）
+
+# ---------- 系统字体兼容修复 ----------
+# 某些 Windows 机器上，pygame 枚举系统字体时会遇到损坏/非字符串的注册表项，
+# 导致启动时报错："expected str, bytes or os.PathLike object, not int"。
+# 这里把 pygame.font.SysFont 包一层：如果系统字体枚举失败，就退回用字体文件
+# 或 pygame 默认字体，保证游戏能正常启动。
+_original_sysfont = pygame.font.SysFont
+_fallback_font_paths = [
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\msyh.ttf",
+    r"C:\Windows\Fonts\simhei.ttf",
+    r"C:\Windows\Fonts\simsun.ttc",
+]
+def _safe_sysfont(name, size, bold=False, italic=False):
+    try:
+        return _original_sysfont(name, size, bold, italic)
+    except Exception:
+        for font_path in _fallback_font_paths:
+            if os.path.exists(font_path):
+                return pygame.font.Font(font_path, size)
+        return pygame.font.Font(None, size)
+pygame.font.SysFont = _safe_sysfont
+
 # 告诉 ptext 默认用什么字体（config.py 的 FONT_NAME 里调，默认微软雅黑）。
 # 这样下面所有 ptext.draw 都不用每次重复写字体名。
 ptext.DEFAULT_SYSFONT_NAME = config.FONT_NAME
