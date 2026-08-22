@@ -652,9 +652,24 @@ def main():
 
 # 参战名单：每个方块写一行 ("显示名字", (坐标), 'id')，设置说明见 help.md 的"参战名单"一节。
         参战名单 = [
-            ("普通方块左下", (16,534), "block_ice"),
-            ("boss", (734,534), "bazi"),
+            ("普通方块A1", (100, 400), "block_1"),
+            ("普通方块A2", (250, 400), "block_1"),
+            ("普通方块B1", (550, 400), "block_1"),
+            ("普通方块B2", (700, 400), "block_1"),
         ]
+        # 绳子初始阵容：每条绳子连接两个方块（用参战名单里的显示名字），
+        # 以后想改初始连接，直接在这里增删即可，和 ROPE_DEFS 的“格子”一样方便。
+        rope_setup = [
+            ("default_rope_0", "普通方块A1", "普通方块A2"),
+            ("default_rope_1", "普通方块B1", "普通方块B2"),
+        ]
+        # 初始队伍：A 组两个方块同队，B 组两个方块同队。
+        initial_team_map = {
+            "普通方块A1": "A",
+            "普通方块A2": "A",
+            "普通方块B1": "B",
+            "普通方块B2": "B",
+        }
 
         # ---------- 第七步：根据名单把所有方块都做出来 ----------
         # 每个方块都装进一个"盒子"（Python 里叫字典），再全部放进 小球列表。
@@ -803,6 +818,9 @@ def main():
                 # config.STATUS_DEFS（状态图鉴）里，时长由施加者写在
                 # config.SPECIAL_ABILITIES 里。
                 "statuses": {},
+                # 绳子连接状态：这个方块当前被哪些绳子连着。
+                # 值 = 与它相连的方块显示名字列表（“连接状态:xxx,xxx”里的 xxx 部分）。
+                "connection_status": [],
                 "team": None,               # 所属队伍（"A"/"B"/"C"/"D"；None = 没队伍）。
                                             # 还没开始游戏时把鼠标放到方块上按 A/B/C/D
                                             # 键编队，按 Q 键离队（见主循环的事件处理）。
@@ -1725,6 +1743,9 @@ def main():
                     球["vx"] *= 缩放比例
                     球["vy"] *= 缩放比例
 
+            # --- 绳子：更新长度，并施加拉力 / 最大长度限制 / 断裂判定 ---
+            apply_rope_physics(dt)
+
             # --- 地面火焰区：倒计时熄灭 + 方块每次"走进火焰范围"就获得烧伤 ---
             # 火焰区是火焰方块（block_fire）撞到别人/墙壁时种下来的一团地面火焰
             #（id = "fire_zone"，有圆心坐标、触发半径、所属队伍、剩余时间）。
@@ -1791,6 +1812,10 @@ def main():
             # 用"原地覆盖"的方式去掉所有 hp ≤ 0 的方块，
             # 这样函数结束后，外面的 小球列表 也自动变成新名单。
             小球列表[:] = [球 for 球 in 小球列表 if 球["hp"] > 0]
+            # 方块死后，连着它的绳子也要一并消失，并清除另一端的连接状态。
+            for rope in list(rope_list):
+                if rope["ball_a"] not in 小球列表 or rope["ball_b"] not in 小球列表:
+                    remove_rope(rope)
             # 顺手清理 碰撞状态 里跟已消失方块有关的记录，
             # 防止记录越攒越多占内存（键里存的是方块对象的编号）。
             live_ids = {id(球) for 球 in 小球列表}
@@ -1820,6 +1845,11 @@ def main():
         # 每个方块"上一物理步有没有贴着墙"：用来判断火焰方块是不是"刚撞上墙"
         #（只有刚撞上的那一刻种火，一直顺着墙滑动不反复种火）
         wall_touch_state = {}
+
+        # ---------- 第八点五六步：准备"绳子" ----------
+        # 绳子 = 连接两个方块的联系，只影响这两个方块的位移。
+        rope_list = []           # 当前场上所有的绳子
+        rope_texture_cache = {}  # 绳子贴图缓存：键 = 配置里的 texture 路径，值 = 原始贴图
 
         def spawn_fire_zone(creator, center_x, center_y, from_wall):
             """
@@ -1917,6 +1947,162 @@ def main():
                                 (caster_cx + target_cx) / 2.0,
                                 (caster_cy + target_cy) / 2.0,
                                 False)
+
+        # ---------- 第八点五七步：准备"绳子"用的辅助函数 ----------
+        def find_ball_by_display_name(display_name):
+            """
+            按显示名字在 小球列表 里找一个方块；找不到返回 None。
+            用于按参战名单/rope_setup 里的名字把绳子和方块连起来。
+            """
+            for ball in 小球列表:
+                if ball["display_name"] == display_name:
+                    return ball
+            return None
+
+        def remove_rope(rope):
+            """
+            把一条绳子从场上移除，并同步清除它连接的两个方块的连接状态。
+            """
+            if rope in rope_list:
+                rope_list.remove(rope)
+            for ball, other in ((rope["ball_a"], rope["ball_b"]),
+                                (rope["ball_b"], rope["ball_a"])):
+                other_name = other["display_name"]
+                if other_name in ball["connection_status"]:
+                    ball["connection_status"].remove(other_name)
+
+        def remove_ropes_with_ball(ball):
+            """
+            移除所有连接到某个方块的绳子（方块被回收/死亡时调用）。
+            """
+            for rope in list(rope_list):
+                if rope["ball_a"] is ball or rope["ball_b"] is ball:
+                    remove_rope(rope)
+
+        def create_rope(rope_id, ball_a, ball_b):
+            """
+            按 config.ROPE_DEFS 里登记的一种绳子类型，在指定的两个方块之间创建一条绳子。
+            创建时自动加载 textures/ropes/ 下与 rope_id 同名的贴图文件。
+            同时给两个方块补上"连接状态"（和它相连的方块显示名字）。
+            """
+            rope_def = config.ROPE_DEFS[rope_id]
+            # 懒加载绳子贴图：同一种绳子只加载一次，之后直接用缓存。
+            if rope_def["texture"] not in rope_texture_cache:
+                rope_texture_cache[rope_def["texture"]] = pygame.image.load(
+                    os.path.join(贴图文件夹, rope_def["texture"])).convert_alpha()
+            # 初始长度 = 两个方块当前的中心距离。
+            a_cx = ball_a["x"] + ball_a["hitbox_width"] / 2.0
+            a_cy = ball_a["y"] + ball_a["hitbox_height"] / 2.0
+            b_cx = ball_b["x"] + ball_b["hitbox_width"] / 2.0
+            b_cy = ball_b["y"] + ball_b["hitbox_height"] / 2.0
+            current_length = math.hypot(b_cx - a_cx, b_cy - a_cy)
+            rope = {
+                "id": rope_id,                       # 绳子类型 id（英文）
+                "display_name": rope_def["display_name"],  # 绳子显示名
+                "ball_a": ball_a,                    # 连接的第一个方块
+                "ball_b": ball_b,                    # 连接的第二个方块
+                "length": current_length,            # 长度：当前两方块中心距离
+                "default_length": rope_def["default_length"],  # (默认)长度：标准长度
+                "toughness": rope_def["toughness"],  # 韧性（小数）
+                "max_length": (rope_def["default_length"]
+                               * (1.0 + rope_def["toughness"])),  # 最大可拉长长度
+                "will_break": rope_def["will_break"],  # 是否会断：0/1
+                "texture_key": rope_def["texture"],  # 贴图路径（绘制时从缓存取）
+            }
+            rope_list.append(rope)
+            # 给两个方块补上连接状态：xxx = 和它相连的方块显示名字。
+            for ball, other in ((ball_a, ball_b), (ball_b, ball_a)):
+                if other["display_name"] not in ball["connection_status"]:
+                    ball["connection_status"].append(other["display_name"])
+
+        def apply_rope_physics(dt):
+            """
+            每物理步更新所有绳子的长度，并执行绳子对两个方块位移的影响。
+            - 绳子变短/变长：直接由两个方块的中心距离决定，只更新 rope["length"]。
+            - 当前长度 > 默认长度：把两个方块向绳子中点拉（拉力随拉长量增大）。
+            - 当前长度 > 最大长度：
+                will_break=1 → 删除绳子并清除连接状态；
+                will_break=0 → 硬性限制，把两个方块拉回最大长度。
+            """
+            for rope in list(rope_list):
+                a = rope["ball_a"]
+                b = rope["ball_b"]
+                # 如果某个方块已经不在场上（死亡/被回收），这条绳子也随之消失。
+                if a not in 小球列表 or b not in 小球列表:
+                    remove_rope(rope)
+                    continue
+                a_cx = a["x"] + a["hitbox_width"] / 2.0
+                a_cy = a["y"] + a["hitbox_height"] / 2.0
+                b_cx = b["x"] + b["hitbox_width"] / 2.0
+                b_cy = b["y"] + b["hitbox_height"] / 2.0
+                dx = b_cx - a_cx
+                dy = b_cy - a_cy
+                dist = math.hypot(dx, dy)
+                rope["length"] = dist
+                if dist < 0.001:
+                    continue
+                ux = dx / dist  # 从 a 指向 b 的单位方向
+                uy = dy / dist
+                max_length = rope["max_length"]
+
+                if dist > max_length:
+                    if rope["will_break"] == 1:
+                        # 会断：删除绳子，并清除两个方块的连接状态。
+                        remove_rope(rope)
+                        continue
+                    # 不会断：强行把两个方块拉回最大长度，保证中心距离不超过上限。
+                    over = dist - max_length
+                    a["x"] += ux * over * 0.5
+                    a["y"] += uy * over * 0.5
+                    b["x"] -= ux * over * 0.5
+                    b["y"] -= uy * over * 0.5
+                    # 同时消掉"正在向外分离"的速度分量，避免下一帧刚拉回又立刻弹开。
+                    rel_vx = b["vx"] - a["vx"]
+                    rel_vy = b["vy"] - a["vy"]
+                    outward_speed = rel_vx * ux + rel_vy * uy
+                    if outward_speed > 0:
+                        a["vx"] += ux * outward_speed * 0.5
+                        a["vy"] += uy * outward_speed * 0.5
+                        b["vx"] -= ux * outward_speed * 0.5
+                        b["vy"] -= uy * outward_speed * 0.5
+                elif dist > rope["default_length"]:
+                    # 默认长度和最大长度之间：受"拉向绳子中心"的力。
+                    # 拉长量越大，这一步往中心修正的位移越多。
+                    stretch = dist - rope["default_length"]
+                    pull = stretch * min(1.0, config.ROPE_PULL_RATE * dt)
+                    if pull > 0:
+                        mid_x = (a_cx + b_cx) * 0.5
+                        mid_y = (a_cy + b_cy) * 0.5
+                        for ball in (a, b):
+                            ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
+                            ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
+                            to_mid_x = mid_x - ball_cx
+                            to_mid_y = mid_y - ball_cy
+                            to_mid_len = math.hypot(to_mid_x, to_mid_y)
+                            if to_mid_len > 0.001:
+                                ball["x"] += to_mid_x / to_mid_len * pull
+                                ball["y"] += to_mid_y / to_mid_len * pull
+
+        def setup_initial_ropes_and_teams():
+            """
+            按初始阵容设置队伍，并按 rope_setup 创建初始绳子。
+            重置游戏时也调用它，让绳子/队伍回到开局状态。
+            """
+            rope_list[:] = []
+            for ball in 小球列表:
+                ball["connection_status"] = []
+                team = initial_team_map.get(ball["display_name"])
+                if team:
+                    ball["team"] = team
+                    ball["team_ring"] = make_team_ring(ball, superscale)
+                else:
+                    ball["team"] = None
+                    ball["team_ring"] = None
+            for rope_id, name_a, name_b in rope_setup:
+                a = find_ball_by_display_name(name_a)
+                b = find_ball_by_display_name(name_b)
+                if a is not None and b is not None and a is not b:
+                    create_rope(rope_id, a, b)
 
         # ---------- 第八点六步：准备"鼠标拖动"用的辅助函数 ----------
         # 还没点"开始游戏"时，可以用鼠标按住方块，把它拖到喜欢的位置。
@@ -2151,6 +2337,7 @@ def main():
             if 显示坐标的球 is ball:
                 显示坐标的球 = None
             小球列表[:] = [b for b in 小球列表 if b is not ball]
+            remove_ropes_with_ball(ball)
             for key in list(碰撞状态):
                 if id(ball) in key:
                     del 碰撞状态[key]
@@ -2208,6 +2395,8 @@ def main():
             小球列表[:] = []
             for 显示名字, 坐标, 球id in 参战名单:
                 创建球(显示名字, 坐标[0], 坐标[1], 球id)
+            # 重置队伍和绳子连接（按 rope_setup / initial_team_map 重建）
+            setup_initial_ropes_and_teams()
             # ---- 2. 战场遗留物全部清空 ----
             碰撞状态.clear()          # 旧的碰撞记录全作废（方块都是新的了）
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
@@ -2248,6 +2437,9 @@ def main():
                 随机角度 = random.uniform(0, 2 * math.pi)
                 球["vx"] = 球["speed"] * math.cos(随机角度)
                 球["vy"] = 球["speed"] * math.sin(随机角度)
+
+        # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
+        setup_initial_ropes_and_teams()
 
         # ---------- 第九步：进入主循环（游戏一直在这里转圈） ----------
         # 主循环里做的事：
@@ -2499,6 +2691,33 @@ def main():
                 zone_left = zone["x"] * superscale - zone_surf.get_width() / 2
                 zone_top = zone["y"] * superscale - zone_surf.get_height() / 2
                 internal_screen.blit(zone_surf, (zone_left, zone_top))
+            # 2.5 画绳子：绳子只显示成两个方块中心之间的一条贴图连线。
+            #     画在方块的下面一层，所以绳子显示优先级低于方块。
+            for rope in rope_list:
+                a = rope["ball_a"]
+                b = rope["ball_b"]
+                if a not in 小球列表 or b not in 小球列表:
+                    continue
+                a_cx = (a["x"] + a["hitbox_width"] / 2.0) * superscale
+                a_cy = (a["y"] + a["hitbox_height"] / 2.0) * superscale
+                b_cx = (b["x"] + b["hitbox_width"] / 2.0) * superscale
+                b_cy = (b["y"] + b["hitbox_height"] / 2.0) * superscale
+                dx = b_cx - a_cx
+                dy = b_cy - a_cy
+                dist = math.hypot(dx, dy)
+                if dist < 1.0:
+                    continue
+                rope_surf = rope_texture_cache[rope["texture_key"]]
+                # 把横着的绳子贴图拉长到当前距离，再旋转到两个方块中心连线的方向。
+                draw_width = max(2, int(dist))
+                draw_height = max(2, int(rope_surf.get_height() * superscale))
+                scaled = pygame.transform.smoothscale(rope_surf, (draw_width, draw_height))
+                angle = -math.degrees(math.atan2(dy, dx))
+                rotated = pygame.transform.rotate(scaled, angle)
+                mid_x = (a_cx + b_cx) / 2.0
+                mid_y = (a_cy + b_cy) / 2.0
+                rope_rect = rotated.get_rect(center=(mid_x, mid_y))
+                internal_screen.blit(rotated, rope_rect)
             # 3. 画所有方块：把贴图盖在碰撞箱上（坐标 × superscale；
 
             for 球 in 小球列表:
