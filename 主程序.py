@@ -211,6 +211,9 @@ _fallback_font_paths = [
     r"C:\Windows\Fonts\simsun.ttc",
 ]
 def _safe_sysfont(name, size, bold=False, italic=False):
+    # 字号必须是整数：超采样倍数可能是小数（窗口自动适配屏幕时），
+    # ptext 会把小数字号传进来，而 pygame 的字体加载不接受小数，先取整。
+    size = int(round(size))
     try:
         return _original_sysfont(name, size, bold, italic)
     except Exception:
@@ -647,9 +650,24 @@ def main():
         # 直接画在窗口上会被四舍五入成"停几帧、跳一格"，看起来一顿一顿；
         # 先画大再缩小，缩小过程会自动把半个像素混出过渡色，
         # 慢速移动看起来就是连续平滑的。倍数在 config.py 的 SUPERSCALE 里调。
+        # 窗口被缩小显示时（见上面"窗口自动适配屏幕"），这个倍数要重新算：
+        # 让"画布 → 窗口"的缩小倍数恰好是整数（3 倍、4 倍……）。
+        # 为什么必须整数倍：pygame 对整数倍缩小有专门的清晰算法；
+        # 不是整数倍时（比如从 1600×1800 缩到 652×734，约 2.45 倍），
+        # 文字笔画会被插值糊掉，看起来发虚——这就是"窗口变小后文字变糊"的原因。
+        # 所以这里把倍数换成"带小数的数"（用户这台电脑上是 2.446），
+        # 画布 = 逻辑尺寸 × 它，缩小到窗口恰好整 3 倍，文字保持清晰锐利。
+        # 窗口没缩小（缩放比 = 1）时保持 config 里的原倍数，行为和以前完全一样。
         superscale = config.SUPERSCALE
+        if 窗口缩放比 < 1.0:
+            # 向上取整得到"整数缩小倍数"：例如原倍数 2 ÷ 缩放比 0.8156
+            # = 2.45，向上取整为 3 —— 画布就是窗口的 3 倍大，3:1 缩到窗口。
+            整数缩小倍数 = math.ceil(config.SUPERSCALE / 窗口缩放比)
+            superscale = 窗口缩放比 * 整数缩小倍数
+        # 画布尺寸 = 逻辑尺寸 × 超采样倍数（可能是小数，四舍五入成整数像素）
         internal_screen = pygame.Surface(
-            (window_size[0] * superscale, window_size[1] * superscale))
+            (round(window_size[0] * superscale),
+             round(window_size[1] * superscale)))
 
         # ---------- 第三步：准备一个时钟 ----------
         # 时钟用来控制画面刷新速度（每秒 60 帧，动画才流畅）
@@ -793,7 +811,8 @@ def main():
             # 贴图也要跟着放大 superscale 倍，画上去才正好罩住碰撞箱）。
             texture = pygame.transform.scale(
                 pygame.image.load(os.path.join(贴图文件夹, 数据["texture"])),
-                (hitbox_width * superscale, hitbox_height * superscale))
+                (int(round(hitbox_width * superscale)),
+                 int(round(hitbox_height * superscale))))
             # 状态机制需要两张"染色"贴图（都提前做好，战斗时直接换着画，
             # 不用每帧现染）：
             #   texture_chilled —— 带着"冰-减速"状态的方块用（轻微变蓝）
@@ -2342,10 +2361,11 @@ def main():
                     tile_px = data["size"] * 2
                 # 大块（比如靶子 250）缩到"槽位边长"以内，否则放不进格子
                 tile_px = int(min(tile_px, slot_px))
-                # 贴图缩放到方块本身大小（× superscale 是画布像素）
+                # 贴图缩放到方块本身大小（× superscale 是画布像素；取整保证像素级对齐）
+                tile_texture_px = int(round(tile_px * superscale))
                 texture = pygame.transform.smoothscale(
                     pygame.image.load(os.path.join(贴图文件夹, data["texture"])),
-                    (tile_px * superscale, tile_px * superscale))
+                    (tile_texture_px, tile_texture_px))
                 # 槽位：统一的网格位置（列起点固定，整整齐齐）
                 slot_rect = pygame.Rect(
                     grid_left + col * cell, grid_top + row * cell,
