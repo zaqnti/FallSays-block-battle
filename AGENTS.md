@@ -106,7 +106,8 @@
 
 ### 窗口结构约定
 
-- 窗口被分成上下两部分：**上半 = 战斗场景**（宽 800、高 600，四周有黑墙，所有物理/碰撞/方块/火焰区只在这里发生），**下半 = 面板**（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2 = 300，暂时不放任何单位、只铺基地底色，颜色在 config.py 的 `PANEL_BG_COLOR` 里调）。三个尺寸在 main() 第二步里定义为 `battle_width` / `battle_height` / `panel_height`，窗口总大小 `window_size = (battle_width, battle_height + panel_height)`。
+- 窗口被分成上下两部分：**上半 = 战斗场景**（宽 800、高 600，四周有黑墙，所有物理/碰撞/方块/火焰区只在这里发生），**下半 = 面板**（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2 = 300，暂时不放任何单位、只铺基地底色，颜色在 config.py 的 `PANEL_BG_COLOR` 里调）。三个尺寸在 main() 第二步里定义为 `battle_width` / `battle_height` / `panel_height`，窗口总大小 `window_size = (battle_width, battle_height + panel_height)`（**逻辑尺寸**）。
+- **实际窗口自动适配屏幕**：所有逻辑（按钮矩形、绘制位置、判定）一律用逻辑尺寸 `window_size`（800 × 900）计算；但真正创建窗口前先用 `pygame.display.Info()` 读屏幕分辨率，屏幕放不下时按比例整体缩小（上下留 130 / 左右留 80 像素边距，保证标题栏和任务栏不遮挡），算出的实际窗口尺寸是 `窗口尺寸`，**只有三处使用它**：`pygame.display.set_mode(窗口尺寸, vsync=1)`、主循环最后 `pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)`、胜利文字居中 `(窗口尺寸[0]/2, 窗口尺寸[1]/2)`。**鼠标坐标必须换算**：实际窗口像素 → 逻辑坐标（乘 `鼠标比例x` / `鼠标比例y`，在 main() 第二步里随窗口尺寸一起算好）；事件循环入口把 MOUSEMOTION / MOUSEBUTTONDOWN / MOUSEBUTTONUP 的 `event.pos` 统一乘回逻辑坐标，其余读取鼠标位置的地方一律调用自定义函数 `逻辑鼠标位置()`（**禁止**直接使用 `pygame.mouse.get_pos()`，否则窗口缩小后点按钮/方块会点偏）。
 - 墙壁碰撞箱、活动范围、出生位置修正、撞墙反弹（下墙）全部只按"战斗场景"的高度（`battle_height`）算；面板没有墙，方块永远到不了面板。`开始游戏`文字居中在战斗场景内（算位置用 `battle_height`，不用 `window_size[1]`）。
 - **战斗效果不越过下墙**：画画面时先用 `internal_screen.set_clip(Rect(0, 0, battle_width*superscale, battle_height*superscale))` 把"地面、火焰区、方块（含冰冻小数字、队伍边框）、墙壁"四层裁切在战斗场景内，画完墙壁立刻 `set_clip(None)`。
 - **只有血条、buff栏、伤害/回血数字三样可以穿过下墙、显示到面板**（它们在裁切结束后画，不做裁切）。其他任何战斗效果（方块贴图、火焰区、墙壁）都不允许出现在面板。以后新增的"战斗效果"默认画在裁切区内；新增的信息层可像这三样一样画在裁切区外。
