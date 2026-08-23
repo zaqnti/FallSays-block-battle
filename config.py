@@ -430,6 +430,47 @@ EDITOR_HINT_TEXT = "把图鉴方块拖进战场 = 加入阵容；把战场方块
 EDITOR_HINT_FONT_SIZE = 18     # 提示文字的字号
 EDITOR_HINT_COLOR = (60, 60, 90)  # 提示文字的颜色
 
+# ---------- 面板："创建绳子"按钮（绳子连接编辑器）设置 ----------
+# 面板左下角"创建方块"按钮的上方有一个"创建绳子"按钮，还没开始游戏时可用。
+# 点一下会进入"绳子选择界面"，像图鉴编辑器一样把每种绳子排列出来；
+# 选中一种绳子后进入"连接状态"，依次点击 2 个同阵营方块即可创建连接。
+ROPE_OPEN_BUTTON_TEXT = "创建绳子"      # "创建绳子"按钮上显示的字
+ROPE_OPEN_BUTTON_WIDTH = 120           # 按钮宽度（像素）
+ROPE_OPEN_BUTTON_HEIGHT = 44           # 按钮高度（像素）
+ROPE_OPEN_BUTTON_MARGIN = 16           # 按钮与"创建方块"按钮之间的空隙（像素）
+ROPE_OPEN_BUTTON_FONT_SIZE = 22        # 按钮文字的字号
+ROPE_OPEN_BUTTON_BORDER_WIDTH = 1.0    # 按钮边框粗细（显示像素）
+ROPE_OPEN_BUTTON_COLOR = (170, 230, 180)          # 按钮平时的底色（浅绿 = 可以点）
+ROPE_OPEN_BUTTON_HOVER_COLOR = (130, 205, 145)    # 鼠标指到按钮上时的底色（更深一点）
+ROPE_OPEN_BUTTON_DISABLED_COLOR = (185, 185, 185) # 开局后按钮的底色（灰色 = 不可点）
+ROPE_OPEN_BUTTON_BORDER_COLOR = (50, 80, 60)      # 按钮四周的深色边框颜色
+ROPE_OPEN_BUTTON_TEXT_COLOR = (20, 40, 25)        # 按钮文字的颜色
+
+# 绳子选择界面 / 连接状态界面的提示文字与颜色
+ROPE_EDITOR_HINT_TEXT = "点击一种绳子，然后依次点击 2 个同阵营方块连接"  # 绳子选择界面底部提示
+ROPE_SELECT_HINT_TEXT = "请点击选择一种绳子"        # 选择绳子阶段的提示
+ROPE_CONNECT_FIRST_HINT_TEXT = "正在连接：请点击第 1 个方块"  # 连接状态：选第 1 个方块
+ROPE_CONNECT_SECOND_HINT_TEXT = "正在连接：请点击第 2 个方块（需与第 1 个同阵营）"  # 选第 2 个方块
+ROPE_HINT_FONT_SIZE = 18              # 绳子界面提示文字的字号
+ROPE_HINT_COLOR = (40, 70, 50)         # 绳子界面提示文字的颜色
+ROPE_CONNECT_BG_COLOR = (225, 240, 225)  # 连接状态下面板提示条的颜色（浅绿，视觉提示）
+ROPE_SELECTED_BORDER_COLOR = (40, 160, 80)  # 选中的绳子格子边框颜色
+ROPE_SELECTED_BORDER_WIDTH = 3.0      # 选中的绳子格子边框粗细（显示像素）
+
+# 绳子在绳子选择界面里的格子排列（和方块图鉴格子类似）
+ROPE_TILE_MAX_SIZE = 90     # 绳子槽位统一边长（窗口像素）
+ROPE_TILE_GAP = 12          # 绳子格子之间的空隙（像素）
+ROPE_GRID_LEFT_MARGIN = 8   # 绳子格子区离面板左边的距离（像素）
+ROPE_TILE_NAME_FONT_SIZE = 16  # 绳子格子下面显示名字的字号
+ROPE_TILE_NAME_COLOR = (50, 80, 60)  # 绳子格子下面名字的颜色
+
+# 连接失败提示（例如两个方块不同阵营）
+ROPE_WARNING_TEXT = "只能连接相同阵营的方块！"  # 提示文字内容
+ROPE_DUPLICATE_WARNING_TEXT = "不要重复添加绳子！"  # 重复连接同一种绳子时的提示
+ROPE_WARNING_COLOR = (220, 40, 40)             # 提示文字颜色（红色）
+ROPE_WARNING_FONT_SIZE = 22                    # 提示文字字号
+ROPE_WARNING_DURATION = 2.0                    # 提示文字停留秒数
+
 # ---------- 拖动设置 ----------
 # 时间还没点"开始游戏"时，按住方块朝鼠标拖动（像素/秒）
 DRAG_SPEED = 2000.0

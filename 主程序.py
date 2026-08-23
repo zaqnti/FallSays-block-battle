@@ -903,6 +903,9 @@ def main():
                 # 绳子连接状态：这个方块当前被哪些绳子连着。
                 # 值 = 与它相连的方块显示名字列表（“连接状态:xxx,xxx”里的 xxx 部分）。
                 "connection_status": [],
+                # 间接连接状态：通过至少一个中间方块间接连到的方块名字列表。
+                # 例如 A-B 连接且 B-C 连接时，A 和 C 的 indirect_connection_status 会包含对方。
+                "indirect_connection_status": [],
                 "team": None,               # 所属队伍（"A"/"B"/"C"/"D"；None = 没队伍）。
                                             # 还没开始游戏时把鼠标放到方块上按 A/B/C/D
                                             # 键编队，按 Q 键离队（见主循环的事件处理）。
@@ -1028,6 +1031,19 @@ def main():
         editor_mode = False       # True = 正在"图鉴编辑器"界面里（False = 普通面板）
         palette_tiles = []        # 编辑器格子列表（进入编辑器时重新生成，见 build_palette_tiles）
         drag_template = None      # 正被按住拖动的图鉴方块（格子字典），None = 没在拖
+
+        # ---------- 第八点六六步：准备"创建绳子"界面的状态 ----------
+        # 还没开始游戏时，面板左下角"创建方块"上方还有一个"创建绳子"按钮。
+        # 点进去先选择绳子类型，再进入"连接状态"依次点击 2 个同阵营方块。
+        rope_editor_active = False   # True = 正在绳子选择/连接界面里（False = 普通面板）
+        rope_mode = None             # None=不在绳子界面；"selecting"=选择绳子；"connecting"=连接中
+        selected_rope_id = None      # 当前选中的绳子类型 id（连接状态下使用）
+        rope_palette = []            # 绳子选择格子列表（进入绳子界面时生成）
+        first_rope_ball = None       # 连接状态下已经选中的第 1 个方块
+        rope_warning_text = None     # 当前要显示的连接错误提示文字（None = 不显示）
+        rope_warning_ball = None     # 提示文字要跟随的方块
+        rope_warning_timer = 0.0     # 提示文字剩余显示时间（秒）
+
         # "创建方块"按钮（面板左下角）：矩形 = 窗口显示坐标，
         # 鼠标点按判定和绘制用同一个矩形，保证看得见的和点得着的完全一致。
         create_button_rect = pygame.Rect(
@@ -1036,6 +1052,13 @@ def main():
             - config.EDITOR_OPEN_BUTTON_HEIGHT,
             config.EDITOR_OPEN_BUTTON_WIDTH,
             config.EDITOR_OPEN_BUTTON_HEIGHT)
+        # "创建绳子"按钮：放在"创建方块"按钮的上方。
+        rope_create_button_rect = pygame.Rect(
+            config.ROPE_OPEN_BUTTON_MARGIN,
+            create_button_rect.y - config.ROPE_OPEN_BUTTON_MARGIN
+            - config.ROPE_OPEN_BUTTON_HEIGHT,
+            config.ROPE_OPEN_BUTTON_WIDTH,
+            config.ROPE_OPEN_BUTTON_HEIGHT)
         # 编辑器里的"返回"按钮（面板左上角，位置和暂停按钮一样）
         back_button_rect = pygame.Rect(
             config.EDITOR_BACK_BUTTON_MARGIN,
@@ -2041,6 +2064,58 @@ def main():
                     return ball
             return None
 
+        def update_indirect_connections():
+            """
+            根据当前 rope_list 重新计算所有方块的“间接连接状态”。
+
+            规则：假如 A-B 直接连接、B-C 直接连接，则 A 和 C 互为“间接连接”。
+            这里用图的广度优先搜索：与起点距离 ≥ 2 且可达的方块都算间接连接；
+            直接连接（距离 1）不算间接连接。
+            """
+            # 先清空所有方块的间接连接状态。
+            for ball in 小球列表:
+                ball["indirect_connection_status"] = []
+            # 建立邻接表：只记录仍在场上的方块之间的直接绳子连接。
+            # 注意：方块是字典，不能直接当键/放入 set，所以统一用 id(ball) 作为节点编号。
+            ball_by_id = {id(ball): ball for ball in 小球列表}
+            adjacency = {id(ball): [] for ball in 小球列表}
+            for rope in rope_list:
+                a_id = id(rope["ball_a"])
+                b_id = id(rope["ball_b"])
+                if a_id in adjacency and b_id in adjacency:
+                    adjacency[a_id].append(b_id)
+                    adjacency[b_id].append(a_id)
+            # 对每个方块做 BFS，记录距离 >= 2 的方块名字。
+            for start in 小球列表:
+                start_id = id(start)
+                visited = {start_id}
+                queue = [(start_id, 0)]
+                while queue:
+                    current_id, dist = queue.pop(0)
+                    if dist >= 2:
+                        start["indirect_connection_status"].append(
+                            ball_by_id[current_id]["display_name"])
+                    for neighbor_id in adjacency.get(current_id, []):
+                        if neighbor_id not in visited:
+                            visited.add(neighbor_id)
+                            queue.append((neighbor_id, dist + 1))
+                start["indirect_connection_status"].sort()
+
+        def effective_mass(ball, other_ball):
+            """
+            计算某个方块在“和 other_ball 之间的绳子”中使用的有效质量。
+
+            为了让 A 的质量通过中间方块 B 影响到 C：
+            取 B 自己和 B 的其它直接连接方块（不包括当前绳子的另一端 C）的质量平均值。
+            这样在 B-C 绳子中，B 的有效质量 = (B + A) / 2，A 的质量就会间接影响 C。
+            """
+            masses = [球质量(ball)]
+            for name in ball["connection_status"]:
+                neighbor = find_ball_by_display_name(name)
+                if neighbor is not None and neighbor is not other_ball:
+                    masses.append(球质量(neighbor))
+            return sum(masses) / len(masses)
+
         def remove_rope(rope):
             """
             把一条绳子从场上移除，并同步清除它连接的两个方块的连接状态。
@@ -2052,6 +2127,8 @@ def main():
                 other_name = other["display_name"]
                 if other_name in ball["connection_status"]:
                     ball["connection_status"].remove(other_name)
+            # 绳子关系变了，间接连接状态也要重新计算。
+            update_indirect_connections()
 
         def remove_ropes_with_ball(ball):
             """
@@ -2097,15 +2174,18 @@ def main():
             for ball, other in ((ball_a, ball_b), (ball_b, ball_a)):
                 if other["display_name"] not in ball["connection_status"]:
                     ball["connection_status"].append(other["display_name"])
+            # 绳子关系变了，间接连接状态也要重新计算。
+            update_indirect_connections()
 
         def apply_rope_physics(dt):
             """
             每物理步更新所有绳子的长度，并执行绳子对两个方块位移的影响。
             - 绳子变短/变长：直接由两个方块的中心距离决定，只更新 rope["length"]。
-            - 当前长度 > 默认长度：把两个方块向绳子中点拉（拉力随拉长量增大）。
+            - 当前长度 > 默认长度：按双方质量加权拉向对方（拉力随拉长量增大，
+              轻的方块位移多、重的方块位移少，规则参考方块碰撞时的质量关系）。
             - 当前长度 > 最大长度：
                 will_break=1 → 删除绳子并清除连接状态；
-                will_break=0 → 硬性限制，把两个方块拉回最大长度。
+                will_break=0 → 硬性限制，也按质量加权把两个方块拉回最大长度。
             """
             for rope in list(rope_list):
                 a = rope["ball_a"]
@@ -2126,6 +2206,17 @@ def main():
                     continue
                 ux = dx / dist  # 从 a 指向 b 的单位方向
                 uy = dy / dist
+                # 质量加权：质量大的方块被绳子拉动时位移小，质量小的位移大。
+                # 具体比例和方块碰撞时的质量关系一致；为了让间接连接中的
+                # 重方块影响更远端的方块，这里使用“自己和其它直接连接方块
+                # 质量的平均值”作为有效质量（例如 B-C 绳子中 B 会带上 A 的质量）。
+                ma = effective_mass(a, b)
+                mb = effective_mass(b, a)
+                total_mass = ma + mb
+                if total_mass <= 0:
+                    total_mass = 1.0
+                a_weight = mb / total_mass
+                b_weight = ma / total_mass
                 max_length = rope["max_length"]
 
                 if dist > max_length:
@@ -2134,20 +2225,22 @@ def main():
                         remove_rope(rope)
                         continue
                     # 不会断：强行把两个方块拉回最大长度，保证中心距离不超过上限。
+                    # 按质量加权分配：轻的方块多动，重的方块少动。
                     over = dist - max_length
-                    a["x"] += ux * over * 0.5
-                    a["y"] += uy * over * 0.5
-                    b["x"] -= ux * over * 0.5
-                    b["y"] -= uy * over * 0.5
+                    a["x"] += ux * over * a_weight
+                    a["y"] += uy * over * a_weight
+                    b["x"] -= ux * over * b_weight
+                    b["y"] -= uy * over * b_weight
                     # 同时消掉"正在向外分离"的速度分量，避免下一帧刚拉回又立刻弹开。
+                    # 速度修正也按质量加权，保持动量守恒：轻的方块速度变化大，重的变化小。
                     rel_vx = b["vx"] - a["vx"]
                     rel_vy = b["vy"] - a["vy"]
                     outward_speed = rel_vx * ux + rel_vy * uy
                     if outward_speed > 0:
-                        a["vx"] += ux * outward_speed * 0.5
-                        a["vy"] += uy * outward_speed * 0.5
-                        b["vx"] -= ux * outward_speed * 0.5
-                        b["vy"] -= uy * outward_speed * 0.5
+                        a["vx"] += ux * outward_speed * a_weight
+                        a["vy"] += uy * outward_speed * a_weight
+                        b["vx"] -= ux * outward_speed * b_weight
+                        b["vy"] -= uy * outward_speed * b_weight
                 elif dist > rope["default_length"]:
                     # 默认长度和最大长度之间：受"拉向绳子中心"的力。
                     # 位移修正量 = 韧性 × (超出默认长度)^pull_exponent × 系数 × dt（乘算）。
@@ -2157,17 +2250,11 @@ def main():
                     pull = (stretch_power * rope["toughness"]
                             * config.ROPE_PULL_COEF * dt)
                     if pull > 0:
-                        mid_x = (a_cx + b_cx) * 0.5
-                        mid_y = (a_cy + b_cy) * 0.5
-                        for ball in (a, b):
-                            ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
-                            ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
-                            to_mid_x = mid_x - ball_cx
-                            to_mid_y = mid_y - ball_cy
-                            to_mid_len = math.hypot(to_mid_x, to_mid_y)
-                            if to_mid_len > 0.001:
-                                ball["x"] += to_mid_x / to_mid_len * pull
-                                ball["y"] += to_mid_y / to_mid_len * pull
+                        # 按质量加权拉向对方：轻的方块位移多，重的方块位移少。
+                        a["x"] += ux * pull * a_weight
+                        a["y"] += uy * pull * a_weight
+                        b["x"] -= ux * pull * b_weight
+                        b["y"] -= uy * pull * b_weight
 
         def setup_initial_ropes_and_teams():
             """
@@ -2177,6 +2264,7 @@ def main():
             rope_list[:] = []
             for ball in 小球列表:
                 ball["connection_status"] = []
+                ball["indirect_connection_status"] = []
                 team = initial_team_map.get(ball["display_name"])
                 if team:
                     ball["team"] = team
@@ -2189,6 +2277,8 @@ def main():
                 b = find_ball_by_display_name(name_b)
                 if a is not None and b is not None and a is not b:
                     create_rope(rope_id, a, b)
+            # 统一重算一次间接连接（create_rope 内部也会重算，这里兜底保证干净）。
+            update_indirect_connections()
 
         # ---------- 第八点六步：准备"鼠标拖动"用的辅助函数 ----------
         # 还没点"开始游戏"时，可以用鼠标按住方块，把它拖到喜欢的位置。
@@ -2402,6 +2492,79 @@ def main():
                     return tile
             return None
 
+        def build_rope_palette():
+            """
+            进入绳子选择界面时调用：把 config.ROPE_DEFS 里的每一种绳子
+            自动排进面板里（从"返回"按钮的下面一行开始，像方块图鉴一样）。
+            每个绳子占一个槽位，槽位里显示绳子贴图和显示名字。
+            """
+            tiles = []
+            gap = config.ROPE_TILE_GAP
+            grid_left = config.ROPE_GRID_LEFT_MARGIN
+            slot_px = config.ROPE_TILE_MAX_SIZE
+            grid_top = (battle_height + config.EDITOR_BACK_BUTTON_MARGIN
+                        + config.EDITOR_BACK_BUTTON_HEIGHT + gap)
+            cell = slot_px + gap
+            col = 0
+            row = 0
+            for rope_id, rope_def in config.ROPE_DEFS.items():
+                # 懒加载绳子贴图（和 create_rope 用同一个缓存）。
+                if rope_def["texture"] not in rope_texture_cache:
+                    rope_texture_cache[rope_def["texture"]] = pygame.image.load(
+                        os.path.join(贴图文件夹, rope_def["texture"])).convert_alpha()
+                raw = rope_texture_cache[rope_def["texture"]]
+                # 绳子贴图通常是横线：宽度撑满槽位，高度按原图比例缩放。
+                display_w = max(2, int(round(slot_px * superscale)))
+                display_h = max(4, int(round(
+                    raw.get_height() / max(1, raw.get_width()) * slot_px * superscale)))
+                texture = pygame.transform.smoothscale(raw, (display_w, display_h))
+                slot_rect = pygame.Rect(
+                    grid_left + col * cell, grid_top + row * cell,
+                    slot_px, slot_px)
+                draw_x = slot_rect.x * superscale + (slot_px * superscale
+                                                     - texture.get_width()) // 2
+                draw_y = slot_rect.y * superscale + (slot_px * superscale
+                                                     - texture.get_height()) // 2
+                tiles.append({
+                    "id": rope_id,
+                    "display_name": rope_def["display_name"],
+                    "texture": texture,
+                    "slot_px": slot_px,
+                    "draw_x": draw_x,
+                    "draw_y": draw_y,
+                    "rect": slot_rect,
+                })
+                # 这一行排不下就换到下一行（和方块图鉴编辑器一致）。
+                if grid_left + (col + 1) * cell + gap > battle_width:
+                    col = 0
+                    row += 1
+                else:
+                    col += 1
+            return tiles
+
+        def find_rope_palette_tile(pos):
+            """
+            找出鼠标正点着哪个绳子格子（绳子选择界面里用）。
+            位置 = 鼠标坐标 (x, y)；返回格子的字典，没点中就返回 None。
+            """
+            for tile in rope_palette:
+                if tile["rect"].collidepoint(pos):
+                    return tile
+            return None
+
+        def has_same_rope_between(rope_id, ball_a, ball_b):
+            """
+            判断两个方块之间是否已经存在同一种绳子。
+            用于连接状态下阻止重复添加同一种绳子。
+            """
+            for rope in rope_list:
+                if rope["id"] != rope_id:
+                    continue
+                if ((rope["ball_a"] is ball_a and rope["ball_b"] is ball_b)
+                        or (rope["ball_a"] is ball_b and rope["ball_b"] is ball_a)):
+                    return True
+            return False
+
         def spawn_from_template(template, mouse_x, mouse_y):
             """
             把图鉴里拖出来的方块，在鼠标落点生成一个同属性的全新方块。
@@ -2420,9 +2583,16 @@ def main():
             把战场上的某个方块收走（图鉴编辑器里拖进面板那一刻调用）：
             从所有列表里删掉它（参战名单、碰撞状态、贴墙状态、伤害/回血数字）。
             """
-            nonlocal 显示坐标的球
+            nonlocal 显示坐标的球, first_rope_ball, rope_warning_text, \
+                rope_warning_ball, rope_warning_timer
             if 显示坐标的球 is ball:
                 显示坐标的球 = None
+            if first_rope_ball is ball:
+                first_rope_ball = None
+            if rope_warning_ball is ball:
+                rope_warning_text = None
+                rope_warning_ball = None
+                rope_warning_timer = 0.0
             小球列表[:] = [b for b in 小球列表 if b is not ball]
             remove_ropes_with_ball(ball)
             for key in list(碰撞状态):
@@ -2475,7 +2645,10 @@ def main():
             #（它们都是 main() 的局部变量，嵌套函数里直接赋值默认是"新建一个"）。
             nonlocal 已开始, paused, battle_timer, victory_side, victory_countdown, \
                 game_ended, victory_text_image, editor_mode, drag_template, \
-                被拖动的球, 显示坐标的球, accum_time
+                被拖动的球, 显示坐标的球, accum_time, \
+                rope_editor_active, rope_mode, selected_rope_id, \
+                first_rope_ball, rope_warning_text, rope_warning_ball, \
+                rope_warning_timer
             # ---- 1. 双击参战名单，重新创建所有方块 ----
             # 用 小球列表[:] = ... 原地覆盖：调用方手里的同一个列表对象
             # 直接换成新内容（和 创建球/retire_ball 的写法一致）。
@@ -2505,15 +2678,34 @@ def main():
             drag_template = None     # 没在拖图鉴方块了
             被拖动的球 = None         # 战场上的方块也不拖了
             显示坐标的球 = None       # 右上角的坐标显示消失
+            # 也退出"创建绳子"界面并清除连接状态
+            rope_editor_active = False
+            rope_mode = None
+            selected_rope_id = None
+            rope_palette[:] = []      # 绳子选择格子清掉
+            first_rope_ball = None
+            rope_warning_text = None
+            rope_warning_ball = None
+            rope_warning_timer = 0.0
 
         def start_battle():
             """
             点"开始游戏"那一刻做的事（普通界面和图鉴编辑器里都一样）：
             所有方块获得随机方向、开始运动，编辑器界面自动关闭。
             """
-            nonlocal 已开始, 显示坐标的球, editor_mode
+            nonlocal 已开始, 显示坐标的球, editor_mode, \
+                rope_editor_active, rope_mode, selected_rope_id, \
+                first_rope_ball, rope_warning_text, rope_warning_ball, \
+                rope_warning_timer
             已开始 = True
             editor_mode = False              # 开始战斗后编辑器自动关掉
+            rope_editor_active = False       # 绳子选择/连接界面也自动关掉
+            rope_mode = None
+            selected_rope_id = None
+            first_rope_ball = None
+            rope_warning_text = None
+            rope_warning_ball = None
+            rope_warning_timer = 0.0
             显示坐标的球 = None              # 右上角的坐标显示消失
             # battle_timer 从这一步起开始累积：计时器开始走
             #（battle_timer = 0.0 早就准备好了，见上面的定义）
@@ -2551,6 +2743,13 @@ def main():
             if 已开始 and not paused and victory_text_image is None:
                 battle_timer += frame_dt
 
+            # 连接失败提示文字倒计时：时间到了就自动消失。
+            if rope_warning_timer > 0:
+                rope_warning_timer -= frame_dt
+                if rope_warning_timer <= 0:
+                    rope_warning_text = None
+                    rope_warning_ball = None
+
             # --- 处理事件：鼠标点击、关闭窗口 ---
             # 先假设鼠标不在判定区里（每帧重新判断）
             鼠标在判定区 = False
@@ -2586,8 +2785,8 @@ def main():
                     # ---- 处理"重置按钮" ----
                     # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
                     # 点一下 = 整局回到"刚打开游戏"的样子，窗口不关闭。
-                    # 图鉴编辑器打开时不显示这个按钮，点了也不算（editor_mode 时跳过）。
-                    if (not editor_mode
+                    # 图鉴编辑器/绳子编辑器打开时不显示这个按钮，点了也不算。
+                    if (not editor_mode and not rope_editor_active
                             and reset_button_rect.collidepoint(event.pos)):
                         reset_game()
                     # ---- 处理"暂停按钮" ----
@@ -2623,11 +2822,87 @@ def main():
                                     elif 判定区.collidepoint(event.pos):
                                         # 编辑器里点"开始游戏"：直接开战（编辑器自动关掉）
                                         start_battle()
+                        elif rope_editor_active:
+                            # ---- 绳子选择/连接界面 ----
+                            # 点"返回"：连接状态下先回到选择绳子界面；选择界面下才退出到主面板。
+                            if back_button_rect.collidepoint(event.pos):
+                                if rope_mode == "connecting":
+                                    rope_mode = "selecting"
+                                    selected_rope_id = None
+                                    first_rope_ball = None
+                                    rope_warning_text = None
+                                    rope_warning_ball = None
+                                    rope_warning_timer = 0.0
+                                else:
+                                    rope_editor_active = False
+                                    rope_mode = None
+                                    selected_rope_id = None
+                                    rope_palette[:] = []
+                                    first_rope_ball = None
+                                    rope_warning_text = None
+                                    rope_warning_ball = None
+                                    rope_warning_timer = 0.0
+                            elif rope_mode == "selecting":
+                                # 选择绳子阶段：点一个绳子格子，进入连接状态。
+                                rope_tile = find_rope_palette_tile(event.pos)
+                                if rope_tile is not None:
+                                    selected_rope_id = rope_tile["id"]
+                                    rope_mode = "connecting"
+                                    first_rope_ball = None
+                                    rope_warning_text = None
+                                    rope_warning_ball = None
+                                    rope_warning_timer = 0.0
+                                elif 判定区.collidepoint(event.pos):
+                                    start_battle()
+                            elif rope_mode == "connecting":
+                                # 连接状态：依次点击 2 个方块。
+                                点中的球 = 找到被点中的球(event.pos)
+                                if 点中的球 is not None:
+                                    if first_rope_ball is None:
+                                        first_rope_ball = 点中的球
+                                    elif 点中的球 is first_rope_ball:
+                                        pass  # 同一个方块不能自己连自己，继续等待
+                                    elif has_same_rope_between(
+                                            selected_rope_id, first_rope_ball, 点中的球):
+                                        # 这两个方块已经被同一种绳子连接：提示不要重复添加。
+                                        rope_warning_text = config.ROPE_DUPLICATE_WARNING_TEXT
+                                        rope_warning_ball = 点中的球
+                                        rope_warning_timer = config.ROPE_WARNING_DURATION
+                                        first_rope_ball = None
+                                    elif first_rope_ball["team"] == 点中的球["team"]:
+                                        # 同阵营：创建绳子，然后退出连接状态和绳子界面。
+                                        create_rope(selected_rope_id,
+                                                    first_rope_ball, 点中的球)
+                                        rope_editor_active = False
+                                        rope_mode = None
+                                        selected_rope_id = None
+                                        rope_palette[:] = []
+                                        first_rope_ball = None
+                                        rope_warning_text = None
+                                        rope_warning_ball = None
+                                        rope_warning_timer = 0.0
+                                    else:
+                                        # 不同阵营：在最后一次点击的方块旁边提示。
+                                        rope_warning_text = config.ROPE_WARNING_TEXT
+                                        rope_warning_ball = 点中的球
+                                        rope_warning_timer = config.ROPE_WARNING_DURATION
+                                        first_rope_ball = None
+                                elif 判定区.collidepoint(event.pos):
+                                    start_battle()
                         else:
                             # ---- 普通界面 ----
-                            # 先看是否点中了面板左下角的"创建方块"按钮
-                            #（只有还没开始游戏时可用）→ 进入图鉴编辑器
-                            if create_button_rect.collidepoint(event.pos):
+                            # 先看是否点中了面板左下角的"创建方块/创建绳子"按钮
+                            #（只有还没开始游戏时可用）→ 进入对应编辑器
+                            if rope_create_button_rect.collidepoint(event.pos):
+                                rope_editor_active = True
+                                rope_mode = "selecting"
+                                selected_rope_id = None
+                                rope_palette[:] = build_rope_palette()
+                                first_rope_ball = None
+                                rope_warning_text = None
+                                rope_warning_ball = None
+                                rope_warning_timer = 0.0
+                            elif create_button_rect.collidepoint(event.pos):
                                 editor_mode = True
                                 palette_tiles[:] = build_palette_tiles()
                             else:
@@ -2871,6 +3146,16 @@ def main():
                                surf=internal_screen,
                                fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
                                bold=True, color=(255, 220, 120))
+            # 3.15 绳子连接状态提示：第一个选中的方块画一圈绿色边框。
+            if (rope_editor_active and rope_mode == "connecting"
+                    and first_rope_ball is not None):
+                selected_rect = (first_rope_ball["x"] * superscale,
+                                 first_rope_ball["y"] * superscale,
+                                 first_rope_ball["hitbox_width"] * superscale,
+                                 first_rope_ball["hitbox_height"] * superscale)
+                pygame.draw.rect(internal_screen, config.ROPE_SELECTED_BORDER_COLOR,
+                                 selected_rect, max(2, int(round(
+                                     config.ROPE_SELECTED_BORDER_WIDTH * superscale))))
             # 3.2 画四周的黑色粗边框（墙壁）：画在所有方块的上面一层——
             #     方块被撞到墙边时，贴图伸进墙里的部分会被墙壁盖住，
             #     看起来就像"被墙挡在场上"。
@@ -3125,9 +3410,9 @@ def main():
             #     画布比窗口大 superscale 倍，坐标、尺寸全部 × superscale）。
             #     普通面板 = 暂停按钮（左上角）+ 比赛计时器（右上角）
             #               + "创建方块"按钮（左下角）；
-            #     图鉴编辑器打开时这三样全部隐藏，换成"返回"按钮 +
-            #     图鉴方块格子 + 底部操作提示（见下面的 editor_mode 分支）。
-            if not editor_mode:
+            #     图鉴编辑器/绳子编辑器打开时这三样全部隐藏，换成"返回"按钮 +
+            #     对应格子 + 底部操作提示（见下面的 editor_mode/rope_editor_active 分支）。
+            if not editor_mode and not rope_editor_active:
                 # ---- 暂停按钮 ----
                 # 按钮状态：
                 #   · 没点"开始游戏"或已经打完（胜负文字已出现）→ 灰色不可点，
@@ -3182,6 +3467,32 @@ def main():
                                  (timer_box_x, timer_box_y, timer_box_w, timer_box_h))
                 internal_screen.blit(timer_img,
                                      (timer_box_x + timer_gap_px, timer_box_y + timer_gap_px))
+                # ---- 创建绳子按钮（面板左下角，"创建方块"上方） ----
+                # 还没点"开始游戏"时可以点：进入绳子选择/连接界面。
+                rope_create_enabled = not 已开始
+                rope_create_hover = (rope_create_enabled
+                                     and rope_create_button_rect.collidepoint(逻辑鼠标位置()))
+                if not rope_create_enabled:
+                    rope_create_bg = config.ROPE_OPEN_BUTTON_DISABLED_COLOR
+                elif rope_create_hover:
+                    rope_create_bg = config.ROPE_OPEN_BUTTON_HOVER_COLOR
+                else:
+                    rope_create_bg = config.ROPE_OPEN_BUTTON_COLOR
+                rope_create_rect_canvas = (rope_create_button_rect.x * superscale,
+                                           rope_create_button_rect.y * superscale,
+                                           rope_create_button_rect.width * superscale,
+                                           rope_create_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, rope_create_bg, rope_create_rect_canvas)
+                rope_create_border_px = max(2, int(round(
+                    config.ROPE_OPEN_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.ROPE_OPEN_BUTTON_BORDER_COLOR,
+                                 rope_create_rect_canvas, rope_create_border_px)
+                ptext.draw(config.ROPE_OPEN_BUTTON_TEXT,
+                           center=(rope_create_rect_canvas[0] + rope_create_rect_canvas[2] / 2,
+                                   rope_create_rect_canvas[1] + rope_create_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.ROPE_OPEN_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.ROPE_OPEN_BUTTON_TEXT_COLOR)
                 # ---- 创建方块按钮（面板左下角） ----
                 # 还没点"开始游戏"时可以点：进入图鉴编辑器（见 editor_mode 的说明）。
                 # 开局后按钮变灰、点了没反应（场上已经开打了，不能再改阵容）。
@@ -3234,6 +3545,69 @@ def main():
                            surf=internal_screen,
                            fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
+            elif rope_editor_active:
+                # ---- 绳子选择/连接界面 ----
+                # 连接状态下把整个面板刷成浅绿色，作为明显的“颜色变化”提示。
+                if rope_mode == "connecting":
+                    pygame.draw.rect(internal_screen, config.ROPE_CONNECT_BG_COLOR,
+                                     (0, battle_height * superscale,
+                                      battle_width * superscale,
+                                      panel_height * superscale))
+                # 1. "返回"按钮（面板左上角，和暂停/图鉴编辑器同一个位置）：
+                #    点一下退出绳子界面，回到普通面板。
+                back_hover = back_button_rect.collidepoint(逻辑鼠标位置())
+                back_bg = (config.EDITOR_BACK_BUTTON_HOVER_COLOR if back_hover
+                           else config.EDITOR_BACK_BUTTON_COLOR)
+                back_rect_canvas = (back_button_rect.x * superscale,
+                                    back_button_rect.y * superscale,
+                                    back_button_rect.width * superscale,
+                                    back_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, back_bg, back_rect_canvas)
+                back_border_px = max(2, int(round(
+                    config.EDITOR_BACK_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen, config.EDITOR_BACK_BUTTON_BORDER_COLOR,
+                                 back_rect_canvas, back_border_px)
+                ptext.draw(config.EDITOR_BACK_BUTTON_TEXT,
+                           center=(back_rect_canvas[0] + back_rect_canvas[2] / 2,
+                                   back_rect_canvas[1] + back_rect_canvas[3] / 2),
+                           surf=internal_screen,
+                           fontsize=config.EDITOR_BACK_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.EDITOR_BACK_BUTTON_TEXT_COLOR)
+                if rope_mode == "selecting":
+                    # 2. 绳子选择格子：像图鉴编辑器一样排列每种绳子并显示名字。
+                    for tile in rope_palette:
+                        slot_rect = tile["rect"]
+                        slot_canvas = (slot_rect.x * superscale, slot_rect.y * superscale,
+                                       slot_rect.width * superscale,
+                                       slot_rect.height * superscale)
+                        # 不画白色/灰色背景，直接显示绳子贴图本身。
+                        internal_screen.blit(tile["texture"],
+                                             (tile["draw_x"], tile["draw_y"]))
+                        ptext.draw(tile["display_name"],
+                                   midtop=(slot_canvas[0] + slot_canvas[2] / 2,
+                                           slot_canvas[1] + slot_canvas[3] + 2 * superscale),
+                                   surf=internal_screen,
+                                   fontsize=config.ROPE_TILE_NAME_FONT_SIZE * superscale,
+                                   bold=True, color=config.ROPE_TILE_NAME_COLOR)
+                    # 3. 底部提示。
+                    ptext.draw(config.ROPE_SELECT_HINT_TEXT,
+                               midbottom=(window_size[0] * superscale / 2,
+                                          window_size[1] * superscale - 6 * superscale),
+                               surf=internal_screen,
+                               fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
+                               bold=True, color=config.ROPE_HINT_COLOR)
+                elif rope_mode == "connecting":
+                    # 连接状态：当前正在连接的绳子名字显示在绿色面板内。
+                    selected_name = ""
+                    if selected_rope_id in config.ROPE_DEFS:
+                        selected_name = config.ROPE_DEFS[selected_rope_id]["display_name"]
+                    ptext.draw("已选择绳子：" + selected_name,
+                               midtop=(window_size[0] * superscale / 2,
+                                       (battle_height + 70) * superscale),
+                               surf=internal_screen,
+                               fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
+                               bold=True, color=config.ROPE_HINT_COLOR,
+                               owidth=2, ocolor=(255, 255, 255))
             else:
                 # ---- 图鉴编辑器界面 ----
                 # 1. "返回"按钮（面板左上角，和暂停按钮同一个位置）：
@@ -3350,6 +3724,35 @@ def main():
                            bold=config.VICTORY_FONT_BOLD,
                            color=victory_text_image[1],
                            shadow=config.VICTORY_TEXT_SHADOW, scolor=(0, 0, 0))
+            # 5.6 绳子连接状态的提示：画在所有内容之上。
+            # “请点击第x个方块”的普通提示保持在窗口上方；
+            # 红色警告文字则显示在最后一次点击的第二个方块上方一点。
+            if rope_editor_active and rope_mode == "connecting":
+                hint_text = (config.ROPE_CONNECT_FIRST_HINT_TEXT
+                             if first_rope_ball is None
+                             else config.ROPE_CONNECT_SECOND_HINT_TEXT)
+                ptext.draw(hint_text,
+                           center=(窗口尺寸[0] / 2, 32),
+                           surf=screen,
+                           fontsize=config.ROPE_HINT_FONT_SIZE,
+                           bold=True, color=config.ROPE_HINT_COLOR,
+                           owidth=2, ocolor=(255, 255, 255))
+            if rope_warning_text is not None:
+                screen_scale_x = 窗口尺寸[0] / window_size[0]
+                screen_scale_y = 窗口尺寸[1] / window_size[1]
+                if rope_warning_ball is not None:
+                    warning_screen_x = (rope_warning_ball["x"] + rope_warning_ball["hitbox_width"] / 2.0) * screen_scale_x
+                    warning_screen_y = (rope_warning_ball["y"] + rope_warning_ball["hitbox_height"] / 2.0) * screen_scale_y
+                    warning_screen_y -= rope_warning_ball["hitbox_height"] * screen_scale_y * 0.8
+                else:
+                    warning_screen_x = 窗口尺寸[0] / 2
+                    warning_screen_y = 84
+                ptext.draw(rope_warning_text,
+                           center=(warning_screen_x, warning_screen_y),
+                           surf=screen,
+                           fontsize=config.ROPE_WARNING_FONT_SIZE,
+                           bold=True, color=config.ROPE_WARNING_COLOR,
+                           owidth=2, ocolor=(255, 255, 255))
             pygame.display.flip()
 
             # --- 自动测试模式：1 秒后自动退出 ---
