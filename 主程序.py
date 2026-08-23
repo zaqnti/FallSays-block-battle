@@ -319,45 +319,6 @@ def remove_status(ball, status_id):
     ball["statuses"].pop(status_id, None)
 
 
-def nudge_axis_aligned_direction(ball):
-    """
-    防止方块沿“正横/正竖”直线反复来回、一直碰不到别的方块。
-
-    当方块的速度方向正好是水平向右/向左，或垂直向上/向下时（也就是
-    vx 或 vy 恰好有一个是 0），就把它当前的角度随机偏转 0.5~2 度。
-    偏转幅度写在 config.py 的 DIRECTION_OFFSET_MIN_DEG / MAX_DEG 里。
-
-    参数：
-        ball —— 方块字典（里面有 vx、vy 速度）
-    返回：无。会直接修改 ball["vx"] / ball["vy"]。
-    """
-    speed = math.hypot(ball["vx"], ball["vy"])
-    # 完全静止（速度接近 0）时没有“方向”可言，不用偏转。
-    if speed <= 0.001:
-        return
-
-    # 判断是不是正横/正竖：水平 = vy 约等于 0，垂直 = vx 约等于 0。
-    # 用很小的容差，避免浮点运算把“真正的 0”误判成斜向。
-    is_horizontal = abs(ball["vy"]) <= 0.000001
-    is_vertical = abs(ball["vx"]) <= 0.000001
-    if not is_horizontal and not is_vertical:
-        return
-
-    # 取当前速度方向的角度（弧度），然后随机偏转 0.5~2 度，方向可左可右。
-    angle = math.atan2(ball["vy"], ball["vx"])
-    offset_deg = random.uniform(
-        config.DIRECTION_OFFSET_MIN_DEG,
-        config.DIRECTION_OFFSET_MAX_DEG,
-    )
-    if random.random() < 0.5:
-        offset_deg = -offset_deg
-    angle += math.radians(offset_deg)
-
-    # 用偏转后的角度重新生成速度，速度大小保持原来的 speed 不变。
-    ball["vx"] = speed * math.cos(angle)
-    ball["vy"] = speed * math.sin(angle)
-
-
 def do_freeze(ball, seconds, prev_speed):
     """
     把某个方块"冻住"：这是"冰冻"状态生效的那一刻要做的事——
@@ -1551,10 +1512,6 @@ def main():
                         if params["stacks"] <= 0:
                             remove_status(球, "burn")   # 层数烧完了：烧伤结束
 
-                # 正横/正竖防卡死：如果速度方向正好是水平或垂直，
-                # 先随机偏转 0.5~2 度，避免方块沿同一条直线反复来回。
-                nudge_axis_aligned_direction(球)
-
                 # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
                 # 注意：这里没有任何摩擦力，速度不会自己变小
                 球["x"] += 球["vx"] * dt
@@ -2223,6 +2180,7 @@ def main():
                                * (1.0 + rope_def["toughness"])),  # 最大可拉长长度
                 "will_break": rope_def["will_break"],  # 是否会断：0/1
                 "texture_key": rope_def["texture"],  # 贴图路径（绘制时从缓存取）
+                "stuck_time": 0.0,   # 已经僵持/转圈多少秒（用于偶尔随机换方向）
             }
             rope_list.append(rope)
             # 给两个方块补上连接状态：xxx = 和它相连的方块显示名字。
@@ -2238,9 +2196,9 @@ def main():
             - 绳子变短/变长：直接由两个方块的中心距离决定，只更新 rope["length"]。
             - 当前长度 > 默认长度：按双方质量加权拉向对方（拉力随拉长量增大，
               轻的方块位移多、重的方块位移少，规则参考方块碰撞时的质量关系）。
-              如果双方正在把绳子拉长或绕着绳子转圈，还会把速度朝"共同重心速度"
-              靠拢，让它们一起朝共同方向移动，避免长期原地僵持/原地转圈
-              （见 config.ROPE_DIRECTION_CHANGE_RATIO）。
+              绳子拉紧时只消掉"向外拉长"的速度；如果两个方块僵持/转圈超过
+              config.ROPE_DIRECTION_CHANGE_INTERVAL 秒，就各自随机换方向打破僵局，
+              不强制同方向（见 config.ROPE_DIRECTION_CHANGE_RATIO）。
             - 当前长度 > 最大长度：
                 will_break=1 → 删除绳子并清除连接状态；
                 will_break=0 → 硬性限制，也按质量加权把两个方块拉回最大长度。
@@ -2304,45 +2262,53 @@ def main():
                         b["x"] -= ux * pull * b_weight
                         b["y"] -= uy * pull * b_weight
 
-                # --- 新增：绳子拉紧时，让两个方块朝“共同方向”合理变化 ---
-                # 之前改成“转 90° 横向速度”后，两个方块会绕着绳子中心一直转圈，
-                # 看起来像原地打转。现在改为：
-                #   1. 如果两个方块整体本来就在移动，就把双方速度往“共同重心速度”
-                #      靠拢，同时消掉向外拉扯和横向转圈，让它们一起朝共同方向走；
-                #   2. 如果两个方块整体几乎没在移动，就随机给一个共同的新方向，
-                #      避免停在原地，也避免原地转圈。
-                # 这里用“绳子已经达到或接近默认长度”来判断绳子已经绷直。
+                # --- 新增：绳子拉紧时，只做少量方向修正，减少绳子对移动方向的影响 ---
+                # 之前的“转横向”会造成一直原地转圈；后来的“朝共同方向靠拢”
+                # 又会让每组方块全部同方向、太无聊。
+                # 现在改为：
+                #   1. 每步只消掉“把绳子拉长”的速度，避免位置修正和速度互相抵消；
+                #   2. 如果两个方块已经僵持/转圈一小段时间，就给它们各自随机换一个
+                #      方向（不强制同方向），打破僵局，同时保留各自的运动多样性。
                 if dist >= rope["default_length"] - 1.0:
-                    # 共同重心速度：绳子内部作用力不会改变这个速度。
-                    vcx = (ma * a["vx"] + mb * b["vx"]) / total_mass
-                    vcy = (ma * a["vy"] + mb * b["vy"]) / total_mass
-                    cm_speed = math.hypot(vcx, vcy)
                     rel_vx = b["vx"] - a["vx"]
                     rel_vy = b["vy"] - a["vy"]
-                    # 沿绳子方向的相对速度：正数 = 正在把绳子拉长。
                     outward_speed = rel_vx * ux + rel_vy * uy
-                    # 垂直绳子方向的相对速度：用来判断是不是正在“原地转圈”。
+                    # 垂直绳子方向的速度：用来判断是不是在转圈。
                     tx = -uy
                     ty = ux
                     tan_speed = rel_vx * tx + rel_vy * ty
-                    ratio = config.ROPE_DIRECTION_CHANGE_RATIO
-                    if cm_speed >= 10.0:
-                        # 整体有移动：只要存在拉扯或转圈，就把速度朝共同重心速度靠拢。
-                        if outward_speed > 0 or abs(tan_speed) > 1.0:
-                            a["vx"] += (vcx - a["vx"]) * ratio
-                            a["vy"] += (vcy - a["vy"]) * ratio
-                            b["vx"] += (vcx - b["vx"]) * ratio
-                            b["vy"] += (vcy - b["vy"]) * ratio
+                    # 共同重心速度：判断两个方块整体有没有在移动。
+                    vcx = (ma * a["vx"] + mb * b["vx"]) / total_mass
+                    vcy = (ma * a["vy"] + mb * b["vy"]) / total_mass
+                    cm_speed = math.hypot(vcx, vcy)
+                    # 1) 消掉向外拉扯（只消这一部分，对方向的影响最小）
+                    delta_rel_x = 0.0
+                    delta_rel_y = 0.0
+                    if outward_speed > 0:
+                        delta_rel_x -= outward_speed * ux
+                        delta_rel_y -= outward_speed * uy
+                    if delta_rel_x != 0.0 or delta_rel_y != 0.0:
+                        a["vx"] -= (mb / total_mass) * delta_rel_x
+                        a["vy"] -= (mb / total_mass) * delta_rel_y
+                        b["vx"] += (ma / total_mass) * delta_rel_x
+                        b["vy"] += (ma / total_mass) * delta_rel_y
+                    # 2) 记录“僵持时间”：拉扯、转圈、或整体几乎没动都算僵持。
+                    if outward_speed > 0 or abs(tan_speed) > 20.0 or cm_speed < 10.0:
+                        rope["stuck_time"] += dt
                     else:
-                        # 整体几乎没在动：给一个共同的新方向，让两个方块一起离开原地。
-                        random_angle = random.uniform(0, 2 * math.pi)
-                        common_speed = (a["speed"] + b["speed"]) / 2.0
-                        target_vx = common_speed * math.cos(random_angle)
-                        target_vy = common_speed * math.sin(random_angle)
-                        a["vx"] += (target_vx - a["vx"]) * ratio
-                        a["vy"] += (target_vy - a["vy"]) * ratio
-                        b["vx"] += (target_vx - b["vx"]) * ratio
-                        b["vy"] += (target_vy - b["vy"]) * ratio
+                        rope["stuck_time"] = 0.0
+                    # 3) 僵持超过设定时间后，各自随机换方向，打破僵局。
+                    if rope["stuck_time"] >= config.ROPE_DIRECTION_CHANGE_INTERVAL:
+                        rope["stuck_time"] = 0.0
+                        ratio = config.ROPE_DIRECTION_CHANGE_RATIO
+                        angle_a = random.uniform(0, 2 * math.pi)
+                        angle_b = random.uniform(0, 2 * math.pi)
+                        a["vx"] += (a["speed"] * math.cos(angle_a) - a["vx"]) * ratio
+                        a["vy"] += (a["speed"] * math.sin(angle_a) - a["vy"]) * ratio
+                        b["vx"] += (b["speed"] * math.cos(angle_b) - b["vx"]) * ratio
+                        b["vy"] += (b["speed"] * math.sin(angle_b) - b["vy"]) * ratio
+                else:
+                    rope["stuck_time"] = 0.0
 
         def setup_initial_ropes_and_teams():
             """
@@ -2804,9 +2770,6 @@ def main():
                 随机角度 = random.uniform(0, 2 * math.pi)
                 球["vx"] = 球["speed"] * math.cos(随机角度)
                 球["vy"] = 球["speed"] * math.sin(随机角度)
-                # 开局方向如果正好是正横/正竖，也立刻随机偏转 0.5~2 度，
-                # 防止一开始就沿直线反复来回。
-                nudge_axis_aligned_direction(球)
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()

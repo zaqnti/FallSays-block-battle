@@ -130,10 +130,10 @@
 
 ### 绳子（Rope）机制约定
 
-- 绳子 = 连接两个方块的联系，只影响这两个方块的位移。配置在 `config.py` 的"绳子（Rope）机制配置"一节（`ROPE_DEFS`、`ROPE_PULL_COEF`、`ROPE_DIRECTION_CHANGE_RATIO`），主程序的绳子物理统一在 `apply_rope_physics(dt)` 里实现。
+- 绳子 = 连接两个方块的联系，只影响这两个方块的位移。配置在 `config.py` 的"绳子（Rope）机制配置"一节（`ROPE_DEFS`、`ROPE_PULL_COEF`、`ROPE_DIRECTION_CHANGE_RATIO`、`ROPE_DIRECTION_CHANGE_INTERVAL`），主程序的绳子物理统一在 `apply_rope_physics(dt)` 里实现。
 - 方块字典里用 `connection_status` 保存直接相连的方块显示名字列表，用 `indirect_connection_status` 保存间接连接（经过至少一个中间方块）的列表；`setup_initial_ropes_and_teams()` 在开局和重置时重建绳子和队伍。
 - 创建/删除绳子统一走 `create_rope(rope_id, ball_a, ball_b)` / `remove_rope(rope)`，删除一个方块时用 `remove_ropes_with_ball(ball)`。绳子创建界面在 main() 的 `rope_editor_active` / `rope_mode` 等状态里实现。
-- **方向自动变化（重要）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长（相对速度沿绳子向外）、或绕着绳子一直转圈时，不能再只改位置不改速度，否则会长期原地不动；也不能简单转成横向速度，否则会一直原地转圈。`apply_rope_physics` 会把双方速度朝"共同重心速度"靠拢；如果两个方块整体几乎没在动，就给它们一个共同的新方向一起离开原地。修改绳子物理时务必保留这个防僵持、防原地转圈逻辑。
+- **方向自动变化（重要，但尽量少干预）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长、或绕着绳子转圈时，不能再只改位置不改速度，否则会原地不动/一直转圈；但也不能强制所有方块朝同一个方向走，否则每组方块全部同方向、太无聊。`apply_rope_physics` 每步只消掉"向外拉长"的速度，并用每条绳子的 `stuck_time` 记录僵持时间；超过 `config.ROPE_DIRECTION_CHANGE_INTERVAL` 后，给两个方块**各自**随机换方向（按 `ROPE_DIRECTION_CHANGE_RATIO` 控制力度），而不是强制同方向。修改绳子物理时务必保留这个"少干预、只破僵局"的方向。
 
 ### 碰撞系统约定
 
