@@ -319,6 +319,45 @@ def remove_status(ball, status_id):
     ball["statuses"].pop(status_id, None)
 
 
+def nudge_axis_aligned_direction(ball):
+    """
+    防止方块沿“正横/正竖”直线反复来回、一直碰不到别的方块。
+
+    当方块的速度方向正好是水平向右/向左，或垂直向上/向下时（也就是
+    vx 或 vy 恰好有一个是 0），就把它当前的角度随机偏转 0.5~2 度。
+    偏转幅度写在 config.py 的 DIRECTION_OFFSET_MIN_DEG / MAX_DEG 里。
+
+    参数：
+        ball —— 方块字典（里面有 vx、vy 速度）
+    返回：无。会直接修改 ball["vx"] / ball["vy"]。
+    """
+    speed = math.hypot(ball["vx"], ball["vy"])
+    # 完全静止（速度接近 0）时没有“方向”可言，不用偏转。
+    if speed <= 0.001:
+        return
+
+    # 判断是不是正横/正竖：水平 = vy 约等于 0，垂直 = vx 约等于 0。
+    # 用很小的容差，避免浮点运算把“真正的 0”误判成斜向。
+    is_horizontal = abs(ball["vy"]) <= 0.000001
+    is_vertical = abs(ball["vx"]) <= 0.000001
+    if not is_horizontal and not is_vertical:
+        return
+
+    # 取当前速度方向的角度（弧度），然后随机偏转 0.5~2 度，方向可左可右。
+    angle = math.atan2(ball["vy"], ball["vx"])
+    offset_deg = random.uniform(
+        config.DIRECTION_OFFSET_MIN_DEG,
+        config.DIRECTION_OFFSET_MAX_DEG,
+    )
+    if random.random() < 0.5:
+        offset_deg = -offset_deg
+    angle += math.radians(offset_deg)
+
+    # 用偏转后的角度重新生成速度，速度大小保持原来的 speed 不变。
+    ball["vx"] = speed * math.cos(angle)
+    ball["vy"] = speed * math.sin(angle)
+
+
 def do_freeze(ball, seconds, prev_speed):
     """
     把某个方块"冻住"：这是"冰冻"状态生效的那一刻要做的事——
@@ -1511,6 +1550,10 @@ def main():
                             球["hp"] += 球["burn_heal_hp"]
                         if params["stacks"] <= 0:
                             remove_status(球, "burn")   # 层数烧完了：烧伤结束
+
+                # 正横/正竖防卡死：如果速度方向正好是水平或垂直，
+                # 先随机偏转 0.5~2 度，避免方块沿同一条直线反复来回。
+                nudge_axis_aligned_direction(球)
 
                 # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
                 # 注意：这里没有任何摩擦力，速度不会自己变小
@@ -2770,6 +2813,9 @@ def main():
                 随机角度 = random.uniform(0, 2 * math.pi)
                 球["vx"] = 球["speed"] * math.cos(随机角度)
                 球["vy"] = 球["speed"] * math.sin(随机角度)
+                # 开局方向如果正好是正横/正竖，也立刻随机偏转 0.5~2 度，
+                # 防止一开始就沿直线反复来回。
+                nudge_axis_aligned_direction(球)
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
