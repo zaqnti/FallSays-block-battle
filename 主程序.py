@@ -1551,10 +1551,6 @@ def main():
                         if params["stacks"] <= 0:
                             remove_status(球, "burn")   # 层数烧完了：烧伤结束
 
-                # 正横/正竖防卡死：如果速度方向正好是水平或垂直，
-                # 先随机偏转 0.5~2 度，避免方块沿同一条直线反复来回。
-                nudge_axis_aligned_direction(球)
-
                 # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
                 # 注意：这里没有任何摩擦力，速度不会自己变小
                 球["x"] += 球["vx"] * dt
@@ -1639,6 +1635,10 @@ def main():
                     spawn_fire_zone(球, spawn_cx, spawn_cy, True)
                 # 记下这一步的贴墙状态，供下一物理步判断"是不是刚撞上"
                 wall_touch_state[id(球)] = touching
+                # 正横/正竖防卡死：只在“刚撞上墙”那一刻才随机偏转 0.5~2 度，
+                # 避免方块在匀速直线运动途中突然变方向。
+                if touching and not wall_touch_state.get(id(球), False):
+                    nudge_axis_aligned_direction(球)
 
             # --- 方块之间互相碰撞（碰撞箱之间的弹性反弹） ---
             # 把名单里的方块两两配对检查（i、j 代表两个不同的方块）
@@ -2335,21 +2335,37 @@ def main():
                         a["vy"] -= (mb / total_mass) * delta_rel_y
                         b["vx"] += (ma / total_mass) * delta_rel_x
                         b["vy"] += (ma / total_mass) * delta_rel_y
-                    # 2) 记录“僵持时间”：拉扯、转圈、或整体几乎没动都算僵持。
-                    if outward_speed > 0 or abs(tan_speed) > 20.0 or cm_speed < 10.0:
+                    # 2) 记录“僵持时间”：
+                    #    只有“原地转圈”或“整体几乎没动”才算僵持。
+                    #    如果两个方块整体正在匀速移动（cm_speed 较高），
+                    #    即使绳子有点拉长或有点横向滑动，也不算僵持，
+                    #    避免匀速直线运动时突然变方向。
+                    avg_speed = (math.hypot(a["vx"], a["vy"])
+                                 + math.hypot(b["vx"], b["vy"])) / 2.0
+                    is_spinning_in_place = abs(tan_speed) > 20.0 and cm_speed < 20.0
+                    is_stopped = cm_speed < 10.0 and avg_speed < 20.0
+                    if is_spinning_in_place or is_stopped:
                         rope["stuck_time"] += dt
                     else:
                         rope["stuck_time"] = 0.0
-                    # 3) 僵持超过设定时间后，各自随机换方向，打破僵局。
+                    # 3) 僵持足够久后，做“小角度”方向修正：
+                    #    尽量在原有方向附近偏转，而不是突然换成完全随机方向。
                     if rope["stuck_time"] >= config.ROPE_DIRECTION_CHANGE_INTERVAL:
                         rope["stuck_time"] = 0.0
                         ratio = config.ROPE_DIRECTION_CHANGE_RATIO
-                        angle_a = random.uniform(0, 2 * math.pi)
-                        angle_b = random.uniform(0, 2 * math.pi)
-                        a["vx"] += (a["speed"] * math.cos(angle_a) - a["vx"]) * ratio
-                        a["vy"] += (a["speed"] * math.sin(angle_a) - a["vy"]) * ratio
-                        b["vx"] += (b["speed"] * math.cos(angle_b) - b["vx"]) * ratio
-                        b["vy"] += (b["speed"] * math.sin(angle_b) - b["vy"]) * ratio
+                        max_offset_deg = 90.0 * ratio  # 0.5 时最多偏转 45 度
+                        for ball in (a, b):
+                            ball_speed = math.hypot(ball["vx"], ball["vy"])
+                            if ball_speed > 0.001:
+                                angle = math.atan2(ball["vy"], ball["vx"])
+                                angle += math.radians(random.uniform(-max_offset_deg,
+                                                                    max_offset_deg))
+                                ball["vx"] = ball_speed * math.cos(angle)
+                                ball["vy"] = ball_speed * math.sin(angle)
+                            else:
+                                angle = random.uniform(0, 2 * math.pi)
+                                ball["vx"] = ball["speed"] * ratio * math.cos(angle)
+                                ball["vy"] = ball["speed"] * ratio * math.sin(angle)
                 else:
                     rope["stuck_time"] = 0.0
 
