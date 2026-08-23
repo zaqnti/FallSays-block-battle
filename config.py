@@ -254,7 +254,7 @@ ROPE_DEFS = {
         "display_name": "默认绳子0",        # 绳子显示名（以后可显示在界面/日志里）
         "default_length": 150.0,           # (默认)长度：绳子的标准长度，只用于后续计算
         "toughness": 0.5,                  # 韧性：小数。最大长度 = (默认)长度 × (1 + 韧性)
-        "pull_exponent": 1.5,              # 拉力指数 x：(当前长度 - 默认长度) 的 x 次方
+        "pull_exponent": 1.7,              # 拉力指数 x：(当前长度 - 默认长度) 的 x 次方
         "will_break": 0,                   # 是否会断：0 = 不会断，1 = 超过最大长度会断
         "texture": "ropes/default_rope_0.png",  # 外观贴图：创建时自动加载同名字的贴图
     },
@@ -262,7 +262,7 @@ ROPE_DEFS = {
         "display_name": "默认绳子1",
         "default_length": 150.0,
         "toughness": 0.5,
-        "pull_exponent": 1.5,
+        "pull_exponent": 1.1,
         "will_break": 1,
         "texture": "ropes/default_rope_1.png",
     },
