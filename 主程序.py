@@ -621,6 +621,11 @@ def main():
         # 避免四舍五入造成细微偏差。只在窗口缩小（缩放比 < 1）时才有意义。
         鼠标比例x = window_size[0] / 实际窗口宽
         鼠标比例y = window_size[1] / 实际窗口高
+        # 屏幕缩放比例：逻辑坐标 → 实际窗口坐标。
+        # 方案A 的文字最后直接画在实际窗口上，需要用它把逻辑坐标/字号
+        # 换算成窗口像素（x、y 分开算，避免四舍五入造成偏差）。
+        window_scale_x = 实际窗口宽 / window_size[0]
+        window_scale_y = 实际窗口高 / window_size[1]
 
         def 逻辑鼠标位置():
             """把鼠标的"实际窗口坐标"换算成"游戏逻辑坐标"（窗口缩小显示时用）。"""
@@ -663,11 +668,18 @@ def main():
             # 向上取整得到"整数缩小倍数"：例如原倍数 2 ÷ 缩放比 0.8156
             # = 2.45，向上取整为 3 —— 画布就是窗口的 3 倍大，3:1 缩到窗口。
             整数缩小倍数 = math.ceil(config.SUPERSCALE / 窗口缩放比)
-            superscale = 窗口缩放比 * 整数缩小倍数
-        # 画布尺寸 = 逻辑尺寸 × 超采样倍数（可能是小数，四舍五入成整数像素）
-        internal_screen = pygame.Surface(
-            (round(window_size[0] * superscale),
-             round(window_size[1] * superscale)))
+            # 方案B：内部画布直接使用"实际窗口尺寸 × 整数缩小倍数"，
+            # 保证 smoothscale 每次都是严格整数倍缩小，不会因为四舍五入
+            # 出现 2.999 倍 / 3.001 倍这种非整数缩放，文字更清晰。
+            superscale = 实际窗口宽 * 整数缩小倍数 / window_size[0]
+            internal_screen = pygame.Surface(
+                (实际窗口宽 * 整数缩小倍数, 实际窗口高 * 整数缩小倍数))
+        else:
+            # 窗口没有缩小：内部画布 = 逻辑尺寸 × config.SUPERSCALE。
+            # 因为窗口尺寸 = 逻辑尺寸，所以缩小倍数就是整数 SUPERSCALE。
+            internal_screen = pygame.Surface(
+                (round(window_size[0] * superscale),
+                 round(window_size[1] * superscale)))
 
         # ---------- 第三步：准备一个时钟 ----------
         # 时钟用来控制画面刷新速度（每秒 60 帧，动画才流畅）
@@ -2720,6 +2732,49 @@ def main():
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
 
+        # ---------- 方案A：文字统一放到"实际窗口"上直接绘制 ----------
+        # 原理：先把非文字画面（方块、血条底、按钮底等）画在超采样画布上，
+        # 缩小到窗口后，再把这些文字直接画在窗口上。
+        # 这样文字不会被"先放大再缩小"二次插值，小屏幕上更清晰。
+        # 做法：画画面过程中不直接调用 ptext.draw，而是把要画的文字
+        # 记进 screen_text_queue；每帧 smoothscale 完成后统一画到 screen 上。
+        screen_text_queue = []
+
+        def queue_screen_text(text, /, **kwargs):
+            """把一次文字绘制记进队列，稍后在最终窗口上画。
+
+            这里的坐标/字号仍然是“超采样画布”的数值（和原来 ptext.draw
+            传的一样），只是去掉 surf；真正绘制时统一换算成窗口坐标。
+            """
+            kwargs.pop("surf", None)   # 不再画到超采样画布上
+            screen_text_queue.append((text, kwargs))
+
+        def flush_screen_text():
+            """把队列里的文字按“实际窗口分辨率”画到 screen 上。"""
+            for text, kwargs in screen_text_queue:
+                # 字号换算：画布字号 ÷ superscale × 屏幕缩放 = 实际显示字号。
+                if "fontsize" in kwargs:
+                    kwargs["fontsize"] = (
+                        kwargs["fontsize"] / superscale * window_scale_x)
+                # 成对坐标（两个值）换算：x 用window_scale_x，y 用window_scale_y。
+                for key in ("pos", "topleft", "bottomleft", "topright",
+                            "bottomright", "midtop", "midleft", "midbottom",
+                            "midright", "center"):
+                    if key in kwargs:
+                        x, y = kwargs[key]
+                        kwargs[key] = (
+                            x / superscale * window_scale_x,
+                            y / superscale * window_scale_y)
+                # 单独 x 坐标换算
+                for key in ("left", "centerx", "right"):
+                    if key in kwargs:
+                        kwargs[key] = kwargs[key] / superscale * window_scale_x
+                # 单独 y 坐标换算
+                for key in ("top", "centery", "bottom"):
+                    if key in kwargs:
+                        kwargs[key] = kwargs[key] / superscale * window_scale_y
+                ptext.draw(text, surf=screen, **kwargs)
+
         # ---------- 第九步：进入主循环（游戏一直在这里转圈） ----------
         # 主循环里做的事：
         #   1. 处理鼠标和关闭窗口事件
@@ -3032,6 +3087,8 @@ def main():
             # 四舍五入成一格一格地跳；先画在 superscale 倍大的画布上
             # （方块位置保持小数精度），再平滑缩小回窗口，缩小过程会
             # 自动把"半个像素"混出过渡，慢速移动看起来就是连续平滑的。
+            # 方案A：每帧开始先把上一帧的文字队列清空，重新收集本帧文字。
+            screen_text_queue.clear()
             # 1. 先把整个画布涂成白色：上面是白色战斗平台（地面，画在最下面一层）。
             internal_screen.fill((255, 255, 255))
             # 1.5 再把下方的"面板"涂成它的基地底色（淡灰色，颜色在 config.py
@@ -3130,20 +3187,17 @@ def main():
                     # 白色粗体；pos = 方块左上角（画布坐标）。
                     # 字号再 × 0.75：比右上角"被撞次数"数字小一号，
                     # 避免数字太长把方块整个盖住。
-                    # 注意：必须传 surf=internal_screen 画在超采样画布上，
-                    # 否则 ptext 会画到屏幕上、被下面的"缩小覆盖"抹掉。
-                    ptext.draw("{:.2f}".format(frozen_ball["time_left"]),
+                    # 方案A：文字记进队列，最后直接画在实际窗口上。
+                    queue_screen_text("{:.2f}".format(frozen_ball["time_left"]),
                                pos=(球["x"] * superscale, 球["y"] * superscale),
-                               surf=internal_screen,
                                fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
                                bold=True, color=(255, 255, 255))
                     # 右上角：被冰块撞到的次数（数字右边缘贴着方块右上角，
                     # 用 topright 定位：给的是"文字右上角"的坐标）。
                     # 字号也 × 0.75，和左上角倒计时数字保持一样大小。
-                    ptext.draw(str(frozen_ball["params"]["freeze_hit_count"]),
+                    queue_screen_text(str(frozen_ball["params"]["freeze_hit_count"]),
                                topright=((球["x"] + 球["hitbox_width"]) * superscale,
                                          球["y"] * superscale),
-                               surf=internal_screen,
                                fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
                                bold=True, color=(255, 220, 120))
             # 3.15 绳子连接状态提示：第一个选中的方块画一圈绿色边框。
@@ -3267,15 +3321,15 @@ def main():
                                     num_pad = num_px * 0.2
                                 # 数字底边对齐图标底边；左下/右下各一个数字
                                 digit_bottom = icon_y + icon_px - num_pad
-                                ptext.draw(level_txt,
+                                queue_screen_text(level_txt,
                                            topleft=(icon_x + num_pad, digit_bottom - num_px),
-                                           surf=internal_screen, fontsize=num_px,
+                                           fontsize=num_px,
                                            bold=True, color=config.BURN_NUM_COLOR,
                                            owidth=config.BURN_NUM_OUTLINE_WIDTH,
                                            ocolor=config.BURN_NUM_OUTLINE_COLOR)
-                                ptext.draw(stacks_txt,
+                                queue_screen_text(stacks_txt,
                                            bottomright=(icon_x + icon_px - num_pad, digit_bottom),
-                                           surf=internal_screen, fontsize=num_px,
+                                           fontsize=num_px,
                                            bold=True, color=config.BURN_NUM_COLOR,
                                            owidth=config.BURN_NUM_OUTLINE_WIDTH,
                                            ocolor=config.BURN_NUM_OUTLINE_COLOR)
@@ -3325,9 +3379,8 @@ def main():
                 else:
                     # 确实是小数 → 保留实际位数显示（最多 5 位，多余位数已被舍掉）
                     hp_text_str = str(hp_rounded)
-                ptext.draw(hp_text_str,
+                queue_screen_text(hp_text_str,
                            center=(bar_x + bar_width / 2, bar_y + bar_height / 2),
-                           surf=internal_screen,
                            fontsize=config.HP_BAR_FONT_SIZE * superscale,
                            bold=True, color=config.HP_BAR_TEXT_COLOR)
             # 3.6 画"伤害数字"（红色数字，在受伤方块附近出现）。
@@ -3364,9 +3417,8 @@ def main():
                 不透明度 = 伤害数字当前不透明度(d)
                 # 用 anchor=0.5（文字中心）定位：中心在中心的正上方，
                 # 再往上飘、再叠加上偏移量。
-                ptext.draw(d["text"],
+                queue_screen_text(d["text"],
                            center=(中心x + 偏移x, 中心y - 上飘距离 + 偏移y),
-                           surf=internal_screen,
                            fontsize=d["fontsize"], bold=True,
                            color=config.DAMAGE_COLOR,
                            alpha=max(0.0, min(1.0, 不透明度 / 255.0)))
@@ -3400,9 +3452,8 @@ def main():
                 # 按"年龄"算出现在的不透明度（ptext 的 alpha 是 0~1 的小数）
                 不透明度 = 回血数字当前不透明度(d)
                 # 用 anchor=0.5（文字中心）定位：中心在方块正上方
-                ptext.draw(d["text"],
+                queue_screen_text(d["text"],
                            center=(中心x + 偏移x, 中心y - 上飘距离 + 偏移y),
-                           surf=internal_screen,
                            fontsize=d["fontsize"], bold=True,
                            color=config.HEAL_COLOR,
                            alpha=max(0.0, min(1.0, 不透明度 / 255.0)))
@@ -3440,10 +3491,9 @@ def main():
                 border_px = max(2, int(round(config.PAUSE_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.PAUSE_BUTTON_BORDER_COLOR,
                                  button_rect_canvas, border_px)
-                ptext.draw(button_label,
+                queue_screen_text(button_label,
                            center=(button_rect_canvas[0] + button_rect_canvas[2] / 2,
                                    button_rect_canvas[1] + button_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.PAUSE_BUTTON_TEXT_COLOR)
                 # ---- 比赛计时器 ----
@@ -3453,6 +3503,8 @@ def main():
                 # 先让 ptext 在"任意位置"画一次、取回文字图片量出大小，
                 # 再给它画一块浅色底、放在面板右上角（写法同上面的坐标显示）。
                 timer_label = format_battle_time(battle_timer)
+                # 这里仍然用 ptext.draw 的返回值量文字尺寸（画一块浅色底用），
+                # 但真正显示交给下面的"queue_screen_text"最后画在实际窗口上。
                 timer_img, _ = ptext.draw(
                     timer_label, pos=(0, 0), surf=None,
                     fontsize=config.TIMER_FONT_SIZE * superscale, bold=True,
@@ -3465,8 +3517,12 @@ def main():
                 timer_box_y = battle_height * superscale + timer_margin_px
                 pygame.draw.rect(internal_screen, config.TIMER_BG_COLOR,
                                  (timer_box_x, timer_box_y, timer_box_w, timer_box_h))
-                internal_screen.blit(timer_img,
-                                     (timer_box_x + timer_gap_px, timer_box_y + timer_gap_px))
+                # 文字不再直接贴到画布，改为排队在最终窗口上画。
+                queue_screen_text(timer_label,
+                           topleft=(timer_box_x + timer_gap_px,
+                                    timer_box_y + timer_gap_px),
+                           fontsize=config.TIMER_FONT_SIZE * superscale,
+                           bold=True, color=config.TIMER_TEXT_COLOR)
                 # ---- 创建绳子按钮（面板左下角，"创建方块"上方） ----
                 # 还没点"开始游戏"时可以点：进入绳子选择/连接界面。
                 rope_create_enabled = not 已开始
@@ -3487,10 +3543,9 @@ def main():
                     config.ROPE_OPEN_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.ROPE_OPEN_BUTTON_BORDER_COLOR,
                                  rope_create_rect_canvas, rope_create_border_px)
-                ptext.draw(config.ROPE_OPEN_BUTTON_TEXT,
+                queue_screen_text(config.ROPE_OPEN_BUTTON_TEXT,
                            center=(rope_create_rect_canvas[0] + rope_create_rect_canvas[2] / 2,
                                    rope_create_rect_canvas[1] + rope_create_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.ROPE_OPEN_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.ROPE_OPEN_BUTTON_TEXT_COLOR)
                 # ---- 创建方块按钮（面板左下角） ----
@@ -3514,10 +3569,9 @@ def main():
                     config.EDITOR_OPEN_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.EDITOR_OPEN_BUTTON_BORDER_COLOR,
                                  create_rect_canvas, create_border_px)
-                ptext.draw(config.EDITOR_OPEN_BUTTON_TEXT,
+                queue_screen_text(config.EDITOR_OPEN_BUTTON_TEXT,
                            center=(create_rect_canvas[0] + create_rect_canvas[2] / 2,
                                    create_rect_canvas[1] + create_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.EDITOR_OPEN_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_OPEN_BUTTON_TEXT_COLOR)
                 # ---- 重置按钮（面板右下角） ----
@@ -3539,10 +3593,9 @@ def main():
                     config.RESET_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.RESET_BUTTON_BORDER_COLOR,
                                  reset_rect_canvas, reset_border_px)
-                ptext.draw(config.RESET_BUTTON_TEXT,
+                queue_screen_text(config.RESET_BUTTON_TEXT,
                            center=(reset_rect_canvas[0] + reset_rect_canvas[2] / 2,
                                    reset_rect_canvas[1] + reset_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
             elif rope_editor_active:
@@ -3567,10 +3620,9 @@ def main():
                     config.EDITOR_BACK_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.EDITOR_BACK_BUTTON_BORDER_COLOR,
                                  back_rect_canvas, back_border_px)
-                ptext.draw(config.EDITOR_BACK_BUTTON_TEXT,
+                queue_screen_text(config.EDITOR_BACK_BUTTON_TEXT,
                            center=(back_rect_canvas[0] + back_rect_canvas[2] / 2,
                                    back_rect_canvas[1] + back_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.EDITOR_BACK_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_BACK_BUTTON_TEXT_COLOR)
                 if rope_mode == "selecting":
@@ -3583,17 +3635,15 @@ def main():
                         # 不画白色/灰色背景，直接显示绳子贴图本身。
                         internal_screen.blit(tile["texture"],
                                              (tile["draw_x"], tile["draw_y"]))
-                        ptext.draw(tile["display_name"],
+                        queue_screen_text(tile["display_name"],
                                    midtop=(slot_canvas[0] + slot_canvas[2] / 2,
                                            slot_canvas[1] + slot_canvas[3] + 2 * superscale),
-                                   surf=internal_screen,
                                    fontsize=config.ROPE_TILE_NAME_FONT_SIZE * superscale,
                                    bold=True, color=config.ROPE_TILE_NAME_COLOR)
                     # 3. 底部提示。
-                    ptext.draw(config.ROPE_SELECT_HINT_TEXT,
+                    queue_screen_text(config.ROPE_SELECT_HINT_TEXT,
                                midbottom=(window_size[0] * superscale / 2,
                                           window_size[1] * superscale - 6 * superscale),
-                               surf=internal_screen,
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
                                bold=True, color=config.ROPE_HINT_COLOR)
                 elif rope_mode == "connecting":
@@ -3601,10 +3651,9 @@ def main():
                     selected_name = ""
                     if selected_rope_id in config.ROPE_DEFS:
                         selected_name = config.ROPE_DEFS[selected_rope_id]["display_name"]
-                    ptext.draw("已选择绳子：" + selected_name,
+                    queue_screen_text("已选择绳子：" + selected_name,
                                midtop=(window_size[0] * superscale / 2,
                                        (battle_height + 70) * superscale),
-                               surf=internal_screen,
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
                                bold=True, color=config.ROPE_HINT_COLOR,
                                owidth=2, ocolor=(255, 255, 255))
@@ -3624,10 +3673,9 @@ def main():
                     config.EDITOR_BACK_BUTTON_BORDER_WIDTH * superscale)))
                 pygame.draw.rect(internal_screen, config.EDITOR_BACK_BUTTON_BORDER_COLOR,
                                  back_rect_canvas, back_border_px)
-                ptext.draw(config.EDITOR_BACK_BUTTON_TEXT,
+                queue_screen_text(config.EDITOR_BACK_BUTTON_TEXT,
                            center=(back_rect_canvas[0] + back_rect_canvas[2] / 2,
                                    back_rect_canvas[1] + back_rect_canvas[3] / 2),
-                           surf=internal_screen,
                            fontsize=config.EDITOR_BACK_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_BACK_BUTTON_TEXT_COLOR)
                 # 2. 图鉴方块格子：从"返回"按钮的下面一行开始，从左到右、从上到下
@@ -3646,17 +3694,15 @@ def main():
                                    slot_rect.height * superscale)
                     internal_screen.blit(tile["texture"],
                                          (tile["draw_x"], tile["draw_y"]))
-                    ptext.draw(tile["id"],
+                    queue_screen_text(tile["id"],
                                midtop=(slot_canvas[0] + slot_canvas[2] / 2,
                                        slot_canvas[1] + slot_canvas[3] + 2 * superscale),
-                               surf=internal_screen,
                                fontsize=config.EDITOR_TILE_NAME_FONT_SIZE * superscale,
                                bold=True, color=config.EDITOR_TILE_NAME_COLOR)
                 # 3. 底部操作提示一行字
-                ptext.draw(config.EDITOR_HINT_TEXT,
+                queue_screen_text(config.EDITOR_HINT_TEXT,
                            midbottom=(window_size[0] * superscale / 2,
                                       window_size[1] * superscale - 6 * superscale),
-                           surf=internal_screen,
                            fontsize=config.EDITOR_HINT_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_HINT_COLOR)
             # 3.8 图鉴编辑器里正在拖动的图鉴方块：贴图跟到鼠标上当"预览"，
@@ -3671,9 +3717,8 @@ def main():
             #    鼠标指到判定区就换"变暗"的颜色（ptext 会自动缓存两个颜色版本）；
             #    阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
             if not 已开始:
-                ptext.draw(config.START_TEXT,
+                queue_screen_text(config.START_TEXT,
                             pos=文字绘制位置,
-                            surf=internal_screen,
                             fontsize=开始字号, bold=True,
                             color=config.START_TEXT_HOVER_COLOR if 鼠标在判定区
                             else config.START_TEXT_COLOR,
@@ -3690,9 +3735,10 @@ def main():
             if 显示坐标的球 is not None:
                 # 先把坐标文字用 ptext 画到"任意位置"（pos=(0,0) 不参与显示），
                 # draw 会返回文字的图片和位置，用来量出文字宽高、画那个灰底。
+                coord_text_content = "坐标：({}, {})".format(
+                    round(显示坐标的球["x"]), round(显示坐标的球["y"]))
                 坐标文字图片, _ = ptext.draw(
-                    "坐标：({}, {})".format(round(显示坐标的球["x"]), round(显示坐标的球["y"])),
-                    pos=(0, 0), surf=None,
+                    coord_text_content, pos=(0, 0), surf=None,
                     fontsize=config.COORD_TEXT_FONT_SIZE * superscale,
                     bold=True, color=(40, 40, 40))
                 # 底比文字大一圈（左右各留 8、上下各留 5 个画布像素的空隙）
@@ -3702,9 +3748,16 @@ def main():
                 底x = window_size[0] * superscale - 12 * superscale - 底宽
                 底y = 12 * superscale
                 pygame.draw.rect(internal_screen, (225, 225, 225), (底x, 底y, 底宽, 底高))
-                internal_screen.blit(坐标文字图片, (底x + 8 * superscale, 底y + 5 * superscale))
+                # 文字不再直接贴到画布，改为排队在最终窗口上画。
+                queue_screen_text(coord_text_content,
+                           pos=(底x + 8 * superscale, 底y + 5 * superscale),
+                           fontsize=config.COORD_TEXT_FONT_SIZE * superscale,
+                           bold=True, color=(40, 40, 40))
             # 5. 把超采样画布平滑缩小到"实际窗口"大小，显示到屏幕上
             pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)
+            # 5.3 方案A：把本帧所有文字直接画在实际窗口上。
+            #     此时画面已经缩小完成，文字不会再被二次缩放，小屏幕上更清晰。
+            flush_screen_text()
             # 5.5 画"xx胜利了！"胜利文字：放在窗口正中间，压在所有画面的最上面。
             #     这段文字不走上面的"先画大再缩小"，而是用"窗口原始分辨率"渲染、
             #     缩放完成之后再直接贴到屏幕上。为什么？
@@ -3738,12 +3791,12 @@ def main():
                            bold=True, color=config.ROPE_HINT_COLOR,
                            owidth=2, ocolor=(255, 255, 255))
             if rope_warning_text is not None:
-                screen_scale_x = 窗口尺寸[0] / window_size[0]
-                screen_scale_y = 窗口尺寸[1] / window_size[1]
+                window_scale_x = 窗口尺寸[0] / window_size[0]
+                window_scale_y = 窗口尺寸[1] / window_size[1]
                 if rope_warning_ball is not None:
-                    warning_screen_x = (rope_warning_ball["x"] + rope_warning_ball["hitbox_width"] / 2.0) * screen_scale_x
-                    warning_screen_y = (rope_warning_ball["y"] + rope_warning_ball["hitbox_height"] / 2.0) * screen_scale_y
-                    warning_screen_y -= rope_warning_ball["hitbox_height"] * screen_scale_y * 0.8
+                    warning_screen_x = (rope_warning_ball["x"] + rope_warning_ball["hitbox_width"] / 2.0) * window_scale_x
+                    warning_screen_y = (rope_warning_ball["y"] + rope_warning_ball["hitbox_height"] / 2.0) * window_scale_y
+                    warning_screen_y -= rope_warning_ball["hitbox_height"] * window_scale_y * 0.8
                 else:
                     warning_screen_x = 窗口尺寸[0] / 2
                     warning_screen_y = 84
