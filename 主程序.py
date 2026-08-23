@@ -3029,13 +3029,14 @@ def main():
                                         rope_warning_timer = config.ROPE_WARNING_DURATION
                                         first_rope_ball = None
                                     elif first_rope_ball["team"] == 点中的球["team"]:
-                                        # 同阵营：创建绳子，然后退出连接状态和绳子界面。
+                                        # 同阵营：创建绳子，然后回到“选择绳子”界面，方便继续创建更多绳子。
                                         create_rope(selected_rope_id,
                                                     first_rope_ball, 点中的球)
-                                        rope_editor_active = False
-                                        rope_mode = None
+                                        rope_editor_active = True
+                                        rope_mode = "selecting"
                                         selected_rope_id = None
-                                        rope_palette[:] = []
+                                        # 保留/重建绳子选择格子，不能清空，否则选择界面没东西可选。
+                                        rope_palette[:] = build_rope_palette()
                                         first_rope_ball = None
                                         rope_warning_text = None
                                         rope_warning_ball = None
