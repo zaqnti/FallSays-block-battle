@@ -2195,6 +2195,8 @@ def main():
             - 绳子变短/变长：直接由两个方块的中心距离决定，只更新 rope["length"]。
             - 当前长度 > 默认长度：按双方质量加权拉向对方（拉力随拉长量增大，
               轻的方块位移多、重的方块位移少，规则参考方块碰撞时的质量关系）。
+              如果双方正在把绳子拉长，还会把"向外拉"的速度转成横向速度，
+              让方向自然变化、避免长期原地僵持（见 config.ROPE_DIRECTION_CHANGE_RATIO）。
             - 当前长度 > 最大长度：
                 will_break=1 → 删除绳子并清除连接状态；
                 will_break=0 → 硬性限制，也按质量加权把两个方块拉回最大长度。
@@ -2243,16 +2245,6 @@ def main():
                     a["y"] += uy * over * a_weight
                     b["x"] -= ux * over * b_weight
                     b["y"] -= uy * over * b_weight
-                    # 同时消掉"正在向外分离"的速度分量，避免下一帧刚拉回又立刻弹开。
-                    # 速度修正也按质量加权，保持动量守恒：轻的方块速度变化大，重的变化小。
-                    rel_vx = b["vx"] - a["vx"]
-                    rel_vy = b["vy"] - a["vy"]
-                    outward_speed = rel_vx * ux + rel_vy * uy
-                    if outward_speed > 0:
-                        a["vx"] += ux * outward_speed * a_weight
-                        a["vy"] += uy * outward_speed * a_weight
-                        b["vx"] -= ux * outward_speed * b_weight
-                        b["vy"] -= uy * outward_speed * b_weight
                 elif dist > rope["default_length"]:
                     # 默认长度和最大长度之间：受"拉向绳子中心"的力。
                     # 位移修正量 = 韧性 × (超出默认长度)^pull_exponent × 系数 × dt（乘算）。
@@ -2267,6 +2259,45 @@ def main():
                         a["y"] += uy * pull * a_weight
                         b["x"] -= ux * pull * b_weight
                         b["y"] -= uy * pull * b_weight
+
+                # --- 新增：绳子拉紧时，把"互相拉扯"的速度转成"绕绳旋转"的速度 ---
+                # 只要当前长度已经超过默认长度，就说明绳子处于绷紧状态。
+                # 如果两个方块正在朝相反方向把绳子拉长（outward_speed > 0），
+                # 旧逻辑只改位置不改速度，位置修正和速度方向互相抵消，
+                # 会让两个方块长期看起来"原地不动"。
+                # 现在把往外拉的速度分量转 90° 成垂直于绳子的速度：
+                # 双方会绕着绳子中心摆动，方向自然变化，不再原地僵持。
+                if dist > rope["default_length"]:
+                    rel_vx = b["vx"] - a["vx"]
+                    rel_vy = b["vy"] - a["vy"]
+                    outward_speed = rel_vx * ux + rel_vy * uy
+                    if outward_speed > 0:
+                        # 垂直方向：(-uy, ux) 是 u 逆时针旋转 90°；如果方块已经有
+                        # 绕圈方向，就沿用已有方向，避免突然改变旋转方向。
+                        tx = -uy
+                        ty = ux
+                        rel_tan_x = rel_vx - outward_speed * ux
+                        rel_tan_y = rel_vy - outward_speed * uy
+                        tan_speed = math.hypot(rel_tan_x, rel_tan_y)
+                        if rel_tan_x * tx + rel_tan_y * ty < 0:
+                            tx = -tx
+                            ty = -ty
+                        # 默认先把"向外拉扯"的速度分量去掉（这是绳子绷紧时真正该做的）。
+                        delta_rel_x = -outward_speed * ux
+                        delta_rel_y = -outward_speed * uy
+                        # 如果两个方块原本几乎没有横向速度（纯粹在反向拉扯），
+                        # 只去掉向外速度会让两个方块当场停下；所以这时再把一部分
+                        # 向外速度转成横向速度，让它们自然地改变方向、绕着绳子摆动。
+                        if tan_speed < 0.001:
+                            turn_speed = (outward_speed
+                                          * config.ROPE_DIRECTION_CHANGE_RATIO)
+                            delta_rel_x += turn_speed * tx
+                            delta_rel_y += turn_speed * ty
+                        # 按质量加权分配，总动量保持不变。
+                        a["vx"] -= (mb / total_mass) * delta_rel_x
+                        a["vy"] -= (mb / total_mass) * delta_rel_y
+                        b["vx"] += (ma / total_mass) * delta_rel_x
+                        b["vy"] += (ma / total_mass) * delta_rel_y
 
         def setup_initial_ropes_and_teams():
             """
