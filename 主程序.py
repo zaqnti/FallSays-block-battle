@@ -830,6 +830,67 @@ def main():
             """
             # 按 id 从 config.py 的"小球图鉴"里查出这个方块的全部属性
             数据 = config.小球图鉴[球id]
+
+            # ---- 电极方块特殊效果：创建时立即删除自己，改生成一对正/负极 ----
+            if 球id == "block_electrode":
+                # 以电极方块中心为圆心，半径 = config.ELECTRODE_RADIUS，
+                # 随机选一条直径，在直径两端各生成"正极方块"和"负极方块"。
+                if 数据["hitbox_type"] == "square":
+                    electrode_w = 数据["size"]
+                    electrode_h = 数据["size"]
+                else:
+                    electrode_w = 数据["size"] * 2
+                    electrode_h = 数据["size"] * 2
+                center_x = float(坐标x) + electrode_w / 2.0
+                center_y = float(坐标y) + electrode_h / 2.0
+                angle = random.uniform(0, 2 * math.pi)
+                dx = math.cos(angle) * config.ELECTRODE_RADIUS
+                dy = math.sin(angle) * config.ELECTRODE_RADIUS
+
+                # 正/负极方块也按它们自己的图鉴尺寸摆放（默认和基础方块一样大）
+                positive_def = config.小球图鉴["block_positive"]
+                if positive_def["hitbox_type"] == "square":
+                    positive_w = positive_def["size"]
+                    positive_h = positive_def["size"]
+                else:
+                    positive_w = positive_def["size"] * 2
+                    positive_h = positive_def["size"] * 2
+                negative_def = config.小球图鉴["block_negative"]
+                if negative_def["hitbox_type"] == "square":
+                    negative_w = negative_def["size"]
+                    negative_h = negative_def["size"]
+                else:
+                    negative_w = negative_def["size"] * 2
+                    negative_h = negative_def["size"] * 2
+
+                # 隐藏阵营名 = 电极方块的显示名 + config 里的后缀（例如"电极A电极阵营"）
+                hidden_faction = 显示名字 + config.ELECTRODE_FACTION_SUFFIX
+                positive = 创建球(
+                    显示名字 + "正极",
+                    center_x + dx - positive_w / 2.0,
+                    center_y + dy - positive_h / 2.0,
+                    "block_positive")
+                negative = 创建球(
+                    显示名字 + "负极",
+                    center_x - dx - negative_w / 2.0,
+                    center_y - dy - negative_h / 2.0,
+                    "block_negative")
+
+                # 记录这一对极方块的来源、隐藏阵营，并让正极↔负极互相指向对方
+                positive["electrode_parent_name"] = 显示名字
+                negative["electrode_parent_name"] = 显示名字
+                positive["electrode_faction"] = hidden_faction
+                negative["electrode_faction"] = hidden_faction
+                positive["electrode_partner"] = negative
+                negative["electrode_partner"] = positive
+                # 默认先加入隐藏阵营（后面 setup_initial_ropes_and_teams
+                # 会再按 initial_team_map 决定是否改为 A/B/C/D）
+                positive["team"] = hidden_faction
+                positive["team_ring"] = None
+                negative["team"] = hidden_faction
+                negative["team_ring"] = None
+                return None
+
             # 算碰撞箱外接正方形的宽和高（贴图大小、撞墙夹回都用它）
             # 正方形碰撞箱：外接宽高 = 边长；圆形碰撞箱：外接宽高 = 半径 × 2
             if 数据["hitbox_type"] == "square":
@@ -963,6 +1024,10 @@ def main():
                 "team_ring": None,          # 队伍边框图片：编入队伍时生成（见
                                             # make_team_ring），离队时清空；
                                             # 每帧画方块时直接贴上去（见画画面部分）。
+                # ---- 电极方块专属字段（只有 block_positive / block_negative 会用到） ----
+                "electrode_parent_name": None,  # 生成这一对极方块的"电极方块"显示名字（用于 initial_team_map 按电极名一起编队）
+                "electrode_faction": None,      # 这对极方块的隐藏阵营名（例如"电极A电极阵营"）；没有编入 A/B/C/D 时用这个当队伍
+                "electrode_partner": None,      # 同一个电极生成的另一个极方块（正极↔负极互相指；被回收后清空）
                 "buff_icons": buff_icons,   # buff栏图标缓存：键 = 状态 id，值 = 已经
                                             # 缩放到"格子大小"的图标图片（创建方块时
                                             # 提前做好，画 buff栏时直接贴，见画画面部分）
@@ -987,6 +1052,8 @@ def main():
                                                    # 下标 0/1/2 = 第 1/2/3 次升级后要换上的
                                                    # 变体贴图（画画面按 flame_upgrade 挑）
             })
+            # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
+            return 小球列表[-1]
 
         # 根据参战名单把所有方块都做出来（每个方块装进一个"盒子"（Python 里叫字典））
         for 显示名字, 坐标, 球id in 参战名单:
@@ -2369,6 +2436,43 @@ def main():
                 else:
                     rope["stuck_time"] = 0.0
 
+        def set_ball_team(ball, team):
+            """
+            把一个方块设置成指定队伍。
+            team = "A"/"B"/"C"/"D"：正常队伍，显示队伍边框；
+            team = None：如果是电极正/负极方块，就回到它自己的隐藏阵营
+            （"xx电极阵营"）；普通方块则变成无队伍。
+            """
+            if team in config.TEAM_COLORS:
+                ball["team"] = team
+                ball["team_ring"] = make_team_ring(ball, superscale)
+            elif team is None and ball.get("electrode_faction"):
+                ball["team"] = ball["electrode_faction"]
+                ball["team_ring"] = None
+            else:
+                ball["team"] = None
+                ball["team_ring"] = None
+
+        def apply_team_to_electrode_pair(ball, team):
+            """
+            编队/离队时，让同一个电极生成的正极和负极方块一起变队。
+            team = "A"/"B"/"C"/"D"：一起加入这个正常队伍；
+            team = None：一起离开正常队伍，回到各自的隐藏电极阵营。
+            """
+            set_ball_team(ball, team)
+            partner = ball.get("electrode_partner")
+            if partner is not None:
+                set_ball_team(partner, team)
+
+        def faction_display_name(team):
+            """
+            把队伍 id 转成胜利文字里显示的名字。
+            正常 A/B/C/D 显示成"A队"；隐藏电极阵营直接显示阵营名（例如"电极A电极阵营"）。
+            """
+            if team in config.TEAM_COLORS:
+                return "{}队".format(team)
+            return team
+
         def setup_initial_ropes_and_teams():
             """
             按初始阵容设置队伍，并按 rope_setup 创建初始绳子。
@@ -2378,13 +2482,36 @@ def main():
             for ball in 小球列表:
                 ball["connection_status"] = []
                 ball["indirect_connection_status"] = []
+                # 先按 initial_team_map 查这个方块自己的名字；
+                # 电极正/负极方块还能用"电极方块原名"查（例如 initial_team_map 里写"电极A"）。
                 team = initial_team_map.get(ball["display_name"])
+                if team is None and ball.get("electrode_parent_name") is not None:
+                    team = initial_team_map.get(ball["electrode_parent_name"])
                 if team:
-                    ball["team"] = team
-                    ball["team_ring"] = make_team_ring(ball, superscale)
+                    set_ball_team(ball, team)
                 else:
-                    ball["team"] = None
-                    ball["team_ring"] = None
+                    set_ball_team(ball, None)
+            # 电极正/负极必须始终成对同阵营：如果初始名单里把一对拆成了不同队伍，
+            # 这里强制同步——任一方有正常队伍就一起加入，否则一起回隐藏电极阵营。
+            for ball in 小球列表:
+                partner = ball.get("electrode_partner")
+                if partner is None:
+                    continue
+                if not any(p is partner for p in 小球列表):
+                    continue
+                if ball["team"] == partner["team"]:
+                    continue
+                normal_team = None
+                if ball["team"] in config.TEAM_COLORS:
+                    normal_team = ball["team"]
+                elif partner["team"] in config.TEAM_COLORS:
+                    normal_team = partner["team"]
+                if normal_team is not None:
+                    set_ball_team(ball, normal_team)
+                    set_ball_team(partner, normal_team)
+                else:
+                    set_ball_team(ball, None)
+                    set_ball_team(partner, None)
             for rope_id, name_a, name_b in rope_setup:
                 a = find_ball_by_display_name(name_a)
                 b = find_ball_by_display_name(name_b)
@@ -2706,6 +2833,11 @@ def main():
                 rope_warning_text = None
                 rope_warning_ball = None
                 rope_warning_timer = 0.0
+            # 如果收走的是电极正/负极方块，把另一方的“伴侣”指向清掉，
+            # 避免以后给剩下的那个极方块编队时再去改一个已经不在场上的方块。
+            partner = ball.get("electrode_partner")
+            if partner is not None:
+                partner["electrode_partner"] = None
             小球列表[:] = [b for b in 小球列表 if b is not ball]
             remove_ropes_with_ball(ball)
             for key in list(碰撞状态):
@@ -2934,12 +3066,18 @@ def main():
                         hover_ball = 找到被点中的球(逻辑鼠标位置())
                         if hover_ball is not None:
                             if event.key in team_key_map:
-                                hover_ball["team"] = team_key_map[event.key]
-                                hover_ball["team_ring"] = make_team_ring(
-                                    hover_ball, superscale)
+                                # 如果是电极正/负极方块，一对方块必须一起加入同一个队伍
+                                if hover_ball.get("electrode_partner") is not None:
+                                    apply_team_to_electrode_pair(
+                                        hover_ball, team_key_map[event.key])
+                                else:
+                                    set_ball_team(hover_ball, team_key_map[event.key])
                             elif event.key == pygame.K_q:
-                                hover_ball["team"] = None
-                                hover_ball["team_ring"] = None
+                                # 电极正/负极方块按 Q 离队时，一对一起回到隐藏电极阵营
+                                if hover_ball.get("electrode_partner") is not None:
+                                    apply_team_to_electrode_pair(hover_ball, None)
+                                else:
+                                    set_ball_team(hover_ball, None)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     # ---- 处理"重置按钮" ----
                     # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
@@ -3173,7 +3311,7 @@ def main():
                         if victory_side[0] == "team":
                             # 队伍胜利：只要还有任何一个队友活着就算赢（不管剩几个）
                             if any(球["team"] == victory_side[1] for 球 in 小球列表):
-                                winner_name = "{}队".format(victory_side[1])
+                                winner_name = faction_display_name(victory_side[1])
                         else:
                             # 散方块胜利：它自己还活着才算赢
                             if victory_side[1] in 小球列表:
@@ -4068,6 +4206,9 @@ def make_team_ring(ball, superscale):
         TEAM_RING_THICKNESS 边框粗细（显示像素）
         TEAM_RING_OPACITY   边框不透明度（0~255）
     """
+    # 隐藏阵营（电极阵营）不画可见边框，只对 A/B/C/D 正常队伍生成边框。
+    if ball["team"] not in config.TEAM_COLORS:
+        return None
     # 边框图片和贴图一样大（碰撞箱外接正方形 × 超采样倍数）
     width = int(ball["hitbox_width"] * superscale)
     height = int(ball["hitbox_height"] * superscale)

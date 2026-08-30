@@ -89,6 +89,15 @@
 - 升级效果不能直接改图鉴（`球["数据"]` 是所有同 id 方块**共用**的字典，改一个会连累所有同 id 方块），所以创建方块时给每个方块配了**每球一份**的属性：`球["speed"]`（本局航行速度，开局 = 图鉴 speed）、`球["attack"]`（本局基础攻击力，开局 = 图鉴 attack）、`球["flame_upgrade"]`（已升级次数 0/1/2/3）、`球["collision_damage_reduce"]`、`球["burn_heal_hp"]`。碰撞伤害结算（`a["hp"] -= max(0, effective_attack(b) - a["collision_damage_reduce"])`）、速度回归、开局初速度一律读这些每球属性，不再读 `球["数据"]` 里的 speed/attack。
 - **升级贴图变亮（"更换贴图"效果）**：烈焰升级的视觉反馈靠"更换贴图"实现——每次升级后，火焰方块画的贴图换成"中心高亮区域更大一圈"的变体，升满 3 次整个方块都变亮。创建方块时只给 `block_fire` 用 `make_flame_glow_texture(基础贴图, glow_radius, glow_strength)` 从基础贴图提前生成 3 张变体，存在 `球["flame_textures"]`（列表，下标 0/1/2 = 第 1/2/3 次升级要换上的贴图；其他方块是空列表）。画画面选贴图时把火焰方块判断放最前：`球["id"]=="block_fire" 且 球["flame_upgrade"]>0 → 画 球["flame_textures"][球["flame_upgrade"]-1]`（火焰方块不会被冻/减速，所以不会和状态染色贴图打架）。高亮半径/亮度在 `config.FLAME_UPGRADE` 每次升级的 `glow_radius`（1.0 = 覆盖整个方块）/ `glow_strength`（0 = 不变，1 = 高亮完全变成中心高亮色）里调，`glow_radius ≤ 0` = 该次升级不做贴图变化。**"中心高亮色"由 `make_flame_glow_texture` 运行时自动采样**：取原始贴图圆心附近约 20% 见方区域的平均色作为高亮色，扩散时不掺白（保证升级后火焰本色不变，只扩大高亮范围）。
 
+### 电极方块（block_electrode）约定
+
+- 电极方块（`block_electrode`）是**过渡用方块**：创建时不把电极方块本身放进场上，而是以它的中心为圆心、`config.ELECTRODE_RADIUS` 为半径随机选一条直径，在直径两端各生成一个**正极方块**（`block_positive`）和**负极方块**（`block_negative`）。正/负极方块也在 `config.py` 的"小球图鉴"里各有一条独立属性，基础数值暂时和 `block_1` 一样，以后可单独改。
+- 显示名字规则：电极方块显示名 + `"正极"` / `"负极"` 作为两个极方块的显示名（例如"电极A"生成"电极A正极"、"电极A负极"）。
+- 隐藏阵营：两个极方块默认进入隐藏阵营，阵营名 = 电极方块显示名 + `config.ELECTRODE_FACTION_SUFFIX`（默认后缀"电极阵营"，如"电极A电极阵营"）。隐藏阵营**不画 A/B/C/D 那种彩色队伍边框**，但算作一个正常势力：同队不互伤、不触发技能、胜利时直接显示阵营名（不是"xx队"）。
+- 编队规则：开战前在任意一个极方块上按 A/B/C/D，程序用 `apply_team_to_electrode_pair(球, 队伍)` 让**一对正/负极一起**加入该正常队伍；按 Q 离队时同样一对一起回到各自的隐藏电极阵营。初始阵容 `initial_team_map` 里也可以用"电极方块原名"给一对极方块编队（`setup_initial_ropes_and_teams` 会用它同步两只极方块）。
+- 每个方块字典新增三个字段：`electrode_parent_name`（来源电极方块显示名）、`electrode_faction`（自己的隐藏阵营名）、`electrode_partner`（另一个极方块引用，正极↔负极互相指向；其中一个被 `retire_ball` 回收时会清空另一个的指向）。
+- `setup_initial_ropes_and_teams` 会强制一对极方块始终同阵营（初始名单拆开时以正常队伍优先，否则都回隐藏电极阵营）。
+
 ### buff栏（状态图标栏）约定
 
 - buff栏 = 显示在方块最下端的透明区域，**背景完全透明、不画格子**，只在格位正中间画不透明的状态图标；前 `BUFFBAR_ROWS_IN_BLOCK` 排贴着方块最下边画在方块内，多出来的排向下画在方块正下方（方块下边的空地）。
