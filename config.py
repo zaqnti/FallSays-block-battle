@@ -309,6 +309,14 @@ ROPE_DEFS = {
         "will_break": 1,
         "texture": "ropes/default_rope_1.png",
     },
+    "wire": {                              # 导线：电极方块生成的正/负极之间的自动连接绳
+        "display_name": "导线",            # 绳子显示名（以后可显示在界面/日志里）
+        "default_length": 200.0,           # 基础长度：导线在没有拉长时的标准长度
+        "toughness": 0.4,                  # 韧性：最大长度 = 基础长度 × (1 + 韧性)
+        "pull_exponent": 1.5,              # 拉力指数 x：超出基础长度后的拉力按(超出长度)^x计算
+        "will_break": 0,                   # 是否会断：0 = 不会断
+        "texture": "ropes/wire.png",       # 外观贴图：导线外观
+    },
 }
 # 绳子被拉长（当前长度 > 默认长度）时，“拉向绳子中心”的位移修正系数。
 # 每步位移修正量 = 韧性 × (当前长度 - 默认长度)^pull_exponent × ROPE_PULL_COEF × dt。

@@ -96,6 +96,7 @@
 - 隐藏阵营：两个极方块默认进入隐藏阵营，阵营名 = 电极方块显示名 + `config.ELECTRODE_FACTION_SUFFIX`（默认后缀"电极阵营"，如"电极A电极阵营"）。隐藏阵营**不画 A/B/C/D 那种彩色队伍边框**，但算作一个正常势力：同队不互伤、不触发技能、胜利时直接显示阵营名（不是"xx队"）。
 - 编队规则：开战前在任意一个极方块上按 A/B/C/D，程序用 `apply_team_to_electrode_pair(球, 队伍)` 让**一对正/负极一起**加入该正常队伍；按 Q 离队时同样一对一起回到各自的隐藏电极阵营。初始阵容 `initial_team_map` 里也可以用"电极方块原名"给一对极方块编队（`setup_initial_ropes_and_teams` 会用它同步两只极方块）。
 - 每个方块字典新增三个字段：`electrode_parent_name`（来源电极方块显示名）、`electrode_faction`（自己的隐藏阵营名）、`electrode_partner`（另一个极方块引用，正极↔负极互相指向；其中一个被 `retire_ball` 回收时会清空另一个的指向）。
+- **自动导线**：电极方块生成正/负极后，由 `connect_electrode_wires()` 自动给这一对之间创建 `ROPE_DEFS["wire"]`（id=`"wire"`，显示名“导线”）。`setup_initial_ropes_and_teams` 以及图鉴编辑器拖出电极方块后都会调用，导线不会断。
 - `setup_initial_ropes_and_teams` 会强制一对极方块始终同阵营（初始名单拆开时以正常队伍优先，否则都回隐藏电极阵营）。
 
 ### buff栏（状态图标栏）约定

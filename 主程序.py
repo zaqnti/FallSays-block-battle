@@ -2473,6 +2473,26 @@ def main():
                 return "{}队".format(team)
             return team
 
+        def connect_electrode_wires():
+            """
+            给所有电极正/负极方块之间自动连上“导线”绳子。
+            只处理还在场上的成对极方块；如果两人之间已经有导线就不重复创建。
+            """
+            for ball in 小球列表:
+                partner = ball.get("electrode_partner")
+                if partner is None:
+                    continue
+                if not any(p is partner for p in 小球列表):
+                    continue
+                already = False
+                for rope in rope_list:
+                    if ((rope["ball_a"] is ball and rope["ball_b"] is partner)
+                            or (rope["ball_a"] is partner and rope["ball_b"] is ball)):
+                        already = True
+                        break
+                if not already:
+                    create_rope("wire", ball, partner)
+
         def setup_initial_ropes_and_teams():
             """
             按初始阵容设置队伍，并按 rope_setup 创建初始绳子。
@@ -2517,6 +2537,8 @@ def main():
                 b = find_ball_by_display_name(name_b)
                 if a is not None and b is not None and a is not b:
                     create_rope(rope_id, a, b)
+            # 电极方块生成的正/负极，自动用“导线”绳子连起来。
+            connect_electrode_wires()
             # 统一重算一次间接连接（create_rope 内部也会重算，这里兜底保证干净）。
             update_indirect_connections()
 
@@ -2817,6 +2839,10 @@ def main():
                 hitbox_side = 数据["size"] * 2
             创建球(template["id"], mouse_x - hitbox_side / 2.0,
                    mouse_y - hitbox_side / 2.0, template["id"])
+            # 从图鉴拖“电极方块”进战场时，会生成一对正/负极，
+            # 这里马上用“导线”把它们连起来。
+            if template["id"] == "block_electrode":
+                connect_electrode_wires()
 
         def retire_ball(ball):
             """
