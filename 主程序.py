@@ -2480,9 +2480,14 @@ def main():
             """
             if team in config.TEAM_COLORS:
                 return "{}队".format(team)
+            # 电极隐藏阵营胜利时只显示“电极方块原名”，例如“电极A胜利了！”，
+            # 避免“电极A电极阵营胜利了！”太长、超出窗口。
             for ball in 小球列表:
-                if ball["team"] == team and ball.get("electrode_faction_name"):
-                    return ball["electrode_faction_name"]
+                if ball["team"] == team:
+                    if ball.get("electrode_parent_name"):
+                        return ball["electrode_parent_name"]
+                    if ball.get("electrode_faction_name"):
+                        return ball["electrode_faction_name"]
             return team
 
         def connect_electrode_wires():
