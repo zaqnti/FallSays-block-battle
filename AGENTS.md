@@ -93,7 +93,7 @@
 
 - 电极方块（`block_electrode`）是**过渡用方块**：创建时不把电极方块本身放进场上，而是以它的中心为圆心、`config.ELECTRODE_RADIUS` 为半径随机选一条直径，在直径两端各生成一个**正极方块**（`block_positive`）和**负极方块**（`block_negative`）。正/负极方块也在 `config.py` 的"小球图鉴"里各有一条独立属性，基础数值暂时和 `block_1` 一样，以后可单独改。
 - 显示名字规则：电极方块显示名 + `"正极"` / `"负极"` 作为两个极方块的显示名（例如"电极A"生成"电极A正极"、"电极A负极"）。
-- 隐藏阵营：两个极方块默认进入隐藏阵营，阵营名 = 电极方块显示名 + `config.ELECTRODE_FACTION_SUFFIX`（默认后缀"电极阵营"，如"电极A电极阵营"）。隐藏阵营**不画 A/B/C/D 那种彩色队伍边框**，但算作一个正常势力：同队不互伤、不触发技能、胜利时直接显示阵营名（不是"xx队"）。
+- 隐藏阵营：两个极方块默认进入隐藏阵营，对外阵营名 = 电极方块显示名 + `config.ELECTRODE_FACTION_SUFFIX`（默认后缀"电极阵营"，如"电极A电极阵营"）。隐藏阵营**不画 A/B/C/D 那种彩色队伍边框**，但算作一个正常势力：同队不互伤、不触发技能、胜利时直接显示阵营名（不是"xx队"）。**每个电极方块生成的一对正/负极都有独立隐藏阵营唯一 id**（`electrode_faction` = 显示名 + `#唯一后缀`；`electrode_faction_name` 存对外显示名），即使两个电极方块同名也不会被当成同一个阵营。
 - 编队规则：开战前在任意一个极方块上按 A/B/C/D，程序用 `apply_team_to_electrode_pair(球, 队伍)` 让**一对正/负极一起**加入该正常队伍；按 Q 离队时同样一对一起回到各自的隐藏电极阵营。初始阵容 `initial_team_map` 里也可以用"电极方块原名"给一对极方块编队（`setup_initial_ropes_and_teams` 会用它同步两只极方块）。
 - 每个方块字典新增三个字段：`electrode_parent_name`（来源电极方块显示名）、`electrode_faction`（自己的隐藏阵营名）、`electrode_partner`（另一个极方块引用，正极↔负极互相指向；其中一个被 `retire_ball` 回收时会清空另一个的指向）。
 - **自动导线**：电极方块生成正/负极后，由 `connect_electrode_wires()` 自动给这一对之间创建 `ROPE_DEFS["wire"]`（id=`"wire"`，显示名“导线”）。`setup_initial_ropes_and_teams` 以及图鉴编辑器拖出电极方块后都会调用，导线不会断。

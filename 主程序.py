@@ -863,8 +863,8 @@ def main():
                     negative_w = negative_def["size"] * 2
                     negative_h = negative_def["size"] * 2
 
-                # 隐藏阵营名 = 电极方块的显示名 + config 里的后缀（例如"电极A电极阵营"）
-                hidden_faction = 显示名字 + config.ELECTRODE_FACTION_SUFFIX
+                # 隐藏阵营对外显示名 = 电极方块的显示名 + config 里的后缀（例如"电极A电极阵营"）
+                hidden_faction_name = 显示名字 + config.ELECTRODE_FACTION_SUFFIX
                 positive = 创建球(
                     显示名字 + "正极",
                     center_x + dx - positive_w / 2.0,
@@ -876,18 +876,25 @@ def main():
                     center_y - dy - negative_h / 2.0,
                     "block_negative")
 
+                # 隐藏阵营唯一 id：即使两个电极方块叫同一个名字，这两组正/负极
+                # 也必须是两个不同阵营。这里用这一对“正极方块对象”的 id 做唯一后缀，
+                # 对外显示仍然用上面的可读名字。
+                hidden_faction_key = hidden_faction_name + "#" + str(id(positive))
+
                 # 记录这一对极方块的来源、隐藏阵营，并让正极↔负极互相指向对方
                 positive["electrode_parent_name"] = 显示名字
                 negative["electrode_parent_name"] = 显示名字
-                positive["electrode_faction"] = hidden_faction
-                negative["electrode_faction"] = hidden_faction
+                positive["electrode_faction"] = hidden_faction_key
+                negative["electrode_faction"] = hidden_faction_key
+                positive["electrode_faction_name"] = hidden_faction_name
+                negative["electrode_faction_name"] = hidden_faction_name
                 positive["electrode_partner"] = negative
                 negative["electrode_partner"] = positive
-                # 默认先加入隐藏阵营（后面 setup_initial_ropes_and_teams
+                # 默认先加入这个隐藏阵营（后面 setup_initial_ropes_and_teams
                 # 会再按 initial_team_map 决定是否改为 A/B/C/D）
-                positive["team"] = hidden_faction
+                positive["team"] = hidden_faction_key
                 positive["team_ring"] = None
-                negative["team"] = hidden_faction
+                negative["team"] = hidden_faction_key
                 negative["team_ring"] = None
                 return None
 
@@ -1026,7 +1033,8 @@ def main():
                                             # 每帧画方块时直接贴上去（见画画面部分）。
                 # ---- 电极方块专属字段（只有 block_positive / block_negative 会用到） ----
                 "electrode_parent_name": None,  # 生成这一对极方块的"电极方块"显示名字（用于 initial_team_map 按电极名一起编队）
-                "electrode_faction": None,      # 这对极方块的隐藏阵营名（例如"电极A电极阵营"）；没有编入 A/B/C/D 时用这个当队伍
+                "electrode_faction": None,      # 这对极方块的隐藏阵营唯一 id（例如"电极A电极阵营#12345"）；没有编入 A/B/C/D 时用这个当队伍
+                "electrode_faction_name": None, # 隐藏阵营对外显示的名字（例如"电极A电极阵营"），胜利文字用它，不用带#的唯一id
                 "electrode_partner": None,      # 同一个电极生成的另一个极方块（正极↔负极互相指；被回收后清空）
                 "buff_icons": buff_icons,   # buff栏图标缓存：键 = 状态 id，值 = 已经
                                             # 缩放到"格子大小"的图标图片（创建方块时
@@ -2467,10 +2475,14 @@ def main():
         def faction_display_name(team):
             """
             把队伍 id 转成胜利文字里显示的名字。
-            正常 A/B/C/D 显示成"A队"；隐藏电极阵营直接显示阵营名（例如"电极A电极阵营"）。
+            正常 A/B/C/D 显示成"A队"；隐藏电极阵营显示可读阵营名
+            （例如"电极A电极阵营"），不会把内部唯一 id（带#号）显示出来。
             """
             if team in config.TEAM_COLORS:
                 return "{}队".format(team)
+            for ball in 小球列表:
+                if ball["team"] == team and ball.get("electrode_faction_name"):
+                    return ball["electrode_faction_name"]
             return team
 
         def connect_electrode_wires():
