@@ -1059,6 +1059,17 @@ def main():
                                                    # 是 3 张，其他方块是空列表）：
                                                    # 下标 0/1/2 = 第 1/2/3 次升级后要换上的
                                                    # 变体贴图（画画面按 flame_upgrade 挑）
+                # ---- 充能（电极正/负极方块专属机制，见 config.CHARGE_DEFS） ----
+                # charge_max = 这个方块的充能次数上限：只有正/负极方块 > 0，
+                #   其他方块是 0（没有充能属性，永远不显示次数、也不会发/接充能球）；
+                # charge_count = 当前充能次数：负极方块每接到一颗充能球 +1，
+                #   达到上限时归 0 并触发充满效果（当前 = 回复生命）；
+                # charge_timer = 正极方块生成充能球的倒计时（每物理步 +dt，
+                #   攒满 config.CHARGE_BALL_INTERVAL 秒就沿每条导线生成一颗球）。
+                "charge_count": 0,
+                "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
+                               if 球id in config.CHARGE_DEFS else 0),
+                "charge_timer": 0.0,
             })
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
@@ -1981,6 +1992,11 @@ def main():
             # --- 绳子：更新长度，并施加拉力 / 最大长度限制 / 断裂判定 ---
             apply_rope_physics(dt)
 
+            # --- 充能机制：正极方块定期生成充能球，球沿导线飞向负极方块并充能 ---
+            # 放在绳子物理之后：绳子刚刚更新完，球用的是这一小步最新的导线（实际是
+            # 两端方块中心连线，和画导线用的是同一套坐标）。
+            update_charge_system(dt)
+
             # --- 地面火焰区：倒计时熄灭 + 方块每次"走进火焰范围"就获得烧伤 ---
             # 火焰区是火焰方块（block_fire）撞到别人/墙壁时种下来的一团地面火焰
             #（id = "fire_zone"，有圆心坐标、触发半径、所属队伍、剩余时间）。
@@ -2085,6 +2101,16 @@ def main():
         # 绳子 = 连接两个方块的联系，只影响这两个方块的位移。
         rope_list = []           # 当前场上所有的绳子
         rope_texture_cache = {}  # 绳子贴图缓存：键 = 配置里的 texture 路径，值 = 原始贴图
+
+        # ---------- 第八点五七步：准备"充能"（电极正/负极方块专属机制） ----------
+        # 充能机制的数据分两部分：
+        #   1. 每个方块自己的字段 charge_count（当前次数）、charge_max（次数上限）、
+        #      charge_timer（正极方块生成充能球的倒计时），创建方块时就写好（见 创建球）；
+        #   2. 下面这个 charge_ball_list = 当前场上正在飞的“充能球”列表：
+        #      每颗球记录它沿着哪条导线飞、从哪个正极方块飞向哪个负极方块、飞到哪了。
+        # 数值（5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
+        # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
+        charge_ball_list = []
 
         def spawn_fire_zone(creator, center_x, center_y, from_wall):
             """
@@ -2443,6 +2469,97 @@ def main():
                                 ball["vy"] = ball["speed"] * ratio * math.sin(angle)
                 else:
                     rope["stuck_time"] = 0.0
+
+        def update_charge_system(dt):
+            """
+            充能机制的主逻辑（每个物理步调用一次，见 step_physics）：
+
+            1. 生成：正极方块（block_positive）只要通过“导线”（ROPE_DEFS 里
+               id = "wire" 的绳子）连着一个还在场上的负极方块（block_negative），
+               就每隔 config.CHARGE_BALL_INTERVAL 秒（默认 5 秒）沿着每一条这样的
+               导线生成一颗充能球；同时连着几个负极方块就一次生成几颗。
+            2. 飞行：每颗充能球以 config.CHARGE_BALL_SPEED 的速度，从正极方块中心
+               沿导线直线飞向负极方块中心（导线中途被删、某一端方块死亡，球自动消失）。
+            3. 到达：球消失，负极方块充能次数 +1；次数达到自己的上限时立刻归 0，
+               并触发“充满效果”——当前设计 = 回复 config.CHARGE_HEAL 点生命
+               （回血数字由 step_physics 结尾的“自动检测回血”统一弹出）。
+            """
+            # ---- 1. 正极方块计时：到时间就沿每条“尽头是负极方块”的导线生成一颗球 ----
+            for ball in 小球列表:
+                # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
+                if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
+                    continue
+                # 找出所有“一头是它自己、另一头是还在场上的负极方块”的导线。
+                # 只认 id = "wire" 的“导线”；普通绳子（默认绳子0/1）不算。
+                target_ropes = []
+                for rope in rope_list:
+                    if rope["id"] != "wire":
+                        continue
+                    if rope["ball_a"] is ball:
+                        other = rope["ball_b"]
+                    elif rope["ball_b"] is ball:
+                        other = rope["ball_a"]
+                    else:
+                        continue
+                    if other["id"] != "block_negative" or other not in 小球列表:
+                        continue
+                    target_ropes.append(rope)
+                if not target_ropes:
+                    # 没有可用的导线：倒计时清零。以后重新连上导线时，
+                    # 要重新等满一个完整间隔才会发出第一颗球。
+                    ball["charge_timer"] = 0.0
+                    continue
+                ball["charge_timer"] += dt
+                if ball["charge_timer"] >= config.CHARGE_BALL_INTERVAL:
+                    # 攒满一个间隔：倒计时减去一个间隔（多出来的零头保留），
+                    # 然后沿每一条目标导线各生成一颗充能球。
+                    ball["charge_timer"] -= config.CHARGE_BALL_INTERVAL
+                    for rope in target_ropes:
+                        other = (rope["ball_b"] if rope["ball_a"] is ball
+                                 else rope["ball_a"])
+                        charge_ball_list.append({
+                            "rope": rope,        # 沿着哪条导线飞（画图、判断球还在不在都用它）
+                            "from_ball": ball,   # 起点：正极方块
+                            "to_ball": other,    # 终点：负极方块
+                            "progress": 0.0,     # 已经飞过的比例：0 = 起点，1 = 到达终点
+                        })
+
+            # ---- 2. 充能球飞行：按速度沿导线推进；到终点就充能并消失 ----
+            surviving_balls = []   # 这一步结束后还留在场上的球（到达的球不加进来 = 消失）
+            for cb in charge_ball_list:
+                rope = cb["rope"]
+                from_ball = cb["from_ball"]
+                to_ball = cb["to_ball"]
+                # 导线被删除 / 起点或终点方块已经不在场上 → 这颗球作废
+                if (rope not in rope_list or from_ball not in 小球列表
+                        or to_ball not in 小球列表):
+                    continue
+                # 起点、终点的中心坐标（和画导线、画球用的是同一套坐标）
+                from_cx = from_ball["x"] + from_ball["hitbox_width"] / 2.0
+                from_cy = from_ball["y"] + from_ball["hitbox_height"] / 2.0
+                to_cx = to_ball["x"] + to_ball["hitbox_width"] / 2.0
+                to_cy = to_ball["y"] + to_ball["hitbox_height"] / 2.0
+                dist = math.hypot(to_cx - from_cx, to_cy - from_cy)
+                if dist < 0.001:
+                    cb["progress"] = 1.0    # 两端几乎重叠：直接算到达
+                else:
+                    # 沿导线前进的距离 = 速度 × dt，换算成 0~1 的进度；
+                    # 导线被拉长时进度走得慢一些，球在画面上的速度保持不变。
+                    cb["progress"] += config.CHARGE_BALL_SPEED * dt / dist
+                if cb["progress"] >= 1.0:
+                    # 到达负极方块：充能次数 +1
+                    to_ball["charge_count"] += 1
+                    if (to_ball["charge_max"] > 0
+                            and to_ball["charge_count"] >= to_ball["charge_max"]):
+                        # 达到上限：次数立刻归 0（从 0 重新数），并触发充满效果。
+                        to_ball["charge_count"] = 0
+                        # 当前充满效果 = 回复生命（不会超过最大生命；满血时不回、不弹数字）
+                        if config.CHARGE_HEAL > 0 and to_ball["hp"] < to_ball["max_hp"]:
+                            to_ball["hp"] = min(to_ball["max_hp"],
+                                                to_ball["hp"] + config.CHARGE_HEAL)
+                    continue    # 到达的球消失（不再加进 surviving_balls）
+                surviving_balls.append(cb)
+            charge_ball_list[:] = surviving_balls
 
         def set_ball_team(ball, team):
             """
@@ -2949,6 +3066,7 @@ def main():
             碰撞状态.clear()          # 旧的碰撞记录全作废（方块都是新的了）
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
             fire_zone_list[:] = []    # 地面火焰区全部熄灭
+            charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
             accum_time = 0.0          # 物理攒下的时间清零（防止重置后猛跑一步）
@@ -3486,6 +3604,81 @@ def main():
                                          球["y"] * superscale),
                                fontsize=config.FREEZE_INFO_FONT_SIZE * 0.75 * superscale,
                                bold=True, color=(255, 220, 120))
+                # 充能次数显示：正/负极方块"充能次数不为 0"时，在方块正中间
+                # 用蓝色数字显示当前次数（带深蓝描边，白色/彩色贴图上都看得清）。
+                # 字号 = 方块宽度 × config.CHARGE_NUM_FONT_RATIO；
+                # 次数为 0 时不画任何东西（符合"次数不为 0 才提示"的规则）。
+                # 和其他文字一样记进队列，最后直接画在实际窗口上，不会发虚。
+                if 球["charge_count"] > 0:
+                    charge_txt = str(球["charge_count"])
+                    charge_px = max(8, int(round(
+                        config.CHARGE_NUM_FONT_RATIO
+                        * 球["hitbox_width"] * superscale)))
+                    # 自动适配：把 config 里的次数上限调大（比如 30、100）以后，
+                    # 数字变多可能会超出方块宽度；这里和烧伤数字一样，先用
+                    # ptext.layout 实测数字真实宽度（描边也算进去），放不下就
+                    # 按比例自动缩小字号，保证数字始终在方块范围内、不溢出。
+                    charge_pad = charge_px * 0.15     # 数字左右各留一点小边距
+                    while True:
+                        charge_w = max(r.right for _, r, _ in ptext.layout(
+                            charge_txt, pos=(0, 0), align=0,
+                            owidth=config.CHARGE_NUM_OUTLINE_WIDTH,
+                            ocolor=config.CHARGE_NUM_OUTLINE_COLOR,
+                            shadow=None, fontsize=charge_px, bold=True))
+                        if (charge_px <= 8
+                                or charge_w + 2 * charge_pad
+                                <= 球["hitbox_width"] * superscale):
+                            break
+                        charge_px = max(8, int(
+                            charge_px * (球["hitbox_width"] * superscale
+                                         - 2 * charge_pad) / charge_w))
+                        charge_pad = charge_px * 0.15
+                    queue_screen_text(
+                        charge_txt,
+                        center=((球["x"] + 球["hitbox_width"] / 2.0) * superscale,
+                                (球["y"] + 球["hitbox_height"] / 2.0) * superscale),
+                        fontsize=charge_px,
+                        bold=True,
+                        color=config.CHARGE_NUM_COLOR,
+                        owidth=config.CHARGE_NUM_OUTLINE_WIDTH,
+                        ocolor=config.CHARGE_NUM_OUTLINE_COLOR)
+            # 3.1 画充能球：正极方块沿导线发出的蓝色充能球。
+            #     画在方块的上面一层，所以球从正极方块中心出来、一路飞到负极方块
+            #     中心的过程都看得见（到达后球消失并给负极方块充能 1 次）。
+            #     球的位置 = 起点和终点中心连线上按 progress（0~1）插值出来的点，
+            #     和画导线用的是同一条线，看起来就是"沿着导线移动"。
+            for cb in charge_ball_list:
+                from_ball = cb["from_ball"]
+                to_ball = cb["to_ball"]
+                # 某一端方块已经不在场上时跳过（这一帧恰好死亡；下一物理步会自动清掉这颗球）
+                if from_ball not in 小球列表 or to_ball not in 小球列表:
+                    continue
+                from_cx = ((from_ball["x"] + from_ball["hitbox_width"] / 2.0)
+                           * superscale)
+                from_cy = ((from_ball["y"] + from_ball["hitbox_height"] / 2.0)
+                           * superscale)
+                to_cx = ((to_ball["x"] + to_ball["hitbox_width"] / 2.0)
+                         * superscale)
+                to_cy = ((to_ball["y"] + to_ball["hitbox_height"] / 2.0)
+                         * superscale)
+                t = cb["progress"]   # 0 = 在正极方块中心，1 = 在负极方块中心
+                ball_x = from_cx + (to_cx - from_cx) * t
+                ball_y = from_cy + (to_cy - from_cy) * t
+                # 由外到内画三层同心圆：浅蓝光晕 → 蓝色球体 → 接近白色的中心高光，
+                # 看起来就是一颗发蓝光的小球（画布坐标要 × superscale）。
+                glow_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
+                                               * superscale * 1.7)))
+                ball_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
+                                               * superscale)))
+                core_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
+                                               * superscale * 0.45)))
+                ball_pos = (int(round(ball_x)), int(round(ball_y)))
+                pygame.draw.circle(internal_screen, config.CHARGE_BALL_GLOW_COLOR,
+                                   ball_pos, glow_radius)
+                pygame.draw.circle(internal_screen, config.CHARGE_BALL_COLOR,
+                                   ball_pos, ball_radius)
+                pygame.draw.circle(internal_screen, config.CHARGE_BALL_CORE_COLOR,
+                                   ball_pos, core_radius)
             # 3.15 绳子连接状态提示：第一个选中的方块画一圈绿色边框。
             if (rope_editor_active and rope_mode == "connecting"
                     and first_rope_ball is not None):
