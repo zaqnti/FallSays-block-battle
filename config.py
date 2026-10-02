@@ -93,25 +93,25 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
     },
 
     "block_positive": {  # 正极方块：由电极方块生成，贴图中间有加号
-        "speed": 200.0,                # 速度：和基础方块一样（像素/秒）
-        "size": 50,                    # 尺寸：和基础方块一样（边长）
-        "mass": 100,                   # 质量：和基础方块一样
-        "hitbox_type": "square",       # 碰撞箱类型：正方形
-        "texture": "units/block_positive.png",  # 贴图：中间有一个加号
-        "max_hp": 200,                 # 最大生命值：和基础方块一样
-        "hp": 200,                     # 初始生命值：和基础方块一样
-        "attack": 20,                  # 攻击力：和基础方块一样
+        "speed": 200.0,
+        "size": 30,
+        "mass": 80,
+        "hitbox_type": "square",
+        "texture": "units/block_positive.png",
+        "max_hp": 200,
+        "hp": 200,
+        "attack": 10,
     },
 
     "block_negative": {  # 负极方块：由电极方块生成，贴图中间有负号
-        "speed": 200.0,                # 速度：和基础方块一样（像素/秒）
-        "size": 50,                    # 尺寸：和基础方块一样（边长）
-        "mass": 100,                   # 质量：和基础方块一样
-        "hitbox_type": "square",       # 碰撞箱类型：正方形
-        "texture": "units/block_negative.png",  # 贴图：中间有一个负号
-        "max_hp": 200,                 # 最大生命值：和基础方块一样
-        "hp": 200,                     # 初始生命值：和基础方块一样
-        "attack": 20,                  # 攻击力：和基础方块一样
+        "speed": 200.0,
+        "size": 30,
+        "mass": 50,
+        "hitbox_type": "square",
+        "texture": "units/block_negative.png",
+        "max_hp": 200,
+        "hp": 200,
+        "attack": 10, 
     },
 
 
