@@ -91,7 +91,7 @@
 
 ### 电极方块（block_electrode）约定
 
-- 电极方块（`block_electrode`）是**过渡用方块**：创建时不把电极方块本身放进场上，而是以它的中心为圆心、`config.ELECTRODE_RADIUS` 为半径随机选一条直径，在直径两端各生成一个**正极方块**（`block_positive`）和**负极方块**（`block_negative`）。正/负极方块也在 `config.py` 的"小球图鉴"里各有一条独立属性，基础数值暂时和 `block_1` 一样，以后可单独改。
+- 电极方块（`block_electrode`）是**过渡用方块**：创建时不把电极方块本身放进场上，而是以它的中心为圆心、`config.ELECTRODE_RADIUS` 为半径随机选一条直径，在直径两端各生成一个**正极方块**（`block_positive`）和**负极方块**（`block_negative`）。正/负极方块也在 `config.py` 的"小球图鉴"里各有一条独立属性，可单独调整数值。
 - 显示名字规则：电极方块显示名 + `"正极"` / `"负极"` 作为两个极方块的显示名（例如"电极A"生成"电极A正极"、"电极A负极"）。
 - 隐藏阵营：两个极方块默认进入隐藏阵营，对外阵营名 = 电极方块显示名 + `config.ELECTRODE_FACTION_SUFFIX`（默认后缀"电极阵营"，如"电极A电极阵营"）。隐藏阵营**不画 A/B/C/D 那种彩色队伍边框**，但算作一个正常势力：同队不互伤、不触发技能。**每个电极方块生成的一对正/负极都有独立隐藏阵营唯一 id**（`electrode_faction` = 显示名 + `#唯一后缀`；`electrode_faction_name` 存对外显示名），即使两个电极方块同名也不会被当成同一个阵营。
 - **胜利文字**：电极隐藏阵营胜利时只显示**电极方块原名**（例如“电极A胜利了！”），不要显示完整的“电极A电极阵营胜利了！”，避免文字太长超出窗口。
@@ -99,6 +99,17 @@
 - 每个方块字典新增三个字段：`electrode_parent_name`（来源电极方块显示名）、`electrode_faction`（自己的隐藏阵营名）、`electrode_partner`（另一个极方块引用，正极↔负极互相指向；其中一个被 `retire_ball` 回收时会清空另一个的指向）。
 - **自动导线**：电极方块生成正/负极后，由 `connect_electrode_wires()` 自动给这一对之间创建 `ROPE_DEFS["wire"]`（id=`"wire"`，显示名“导线”）。`setup_initial_ropes_and_teams` 以及图鉴编辑器拖出电极方块后都会调用，导线不会断。
 - `setup_initial_ropes_and_teams` 会强制一对极方块始终同阵营（初始名单拆开时以正常队伍优先，否则都回隐藏电极阵营）。
+
+### 充能（电极正/负极方块专属）约定
+
+- 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `CHARGE_NUM_*`），主程序不用动。
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（每颗球记录 `rope` / `from_ball` / `to_ball` / `progress`）。
+- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着一个还在场上的负极方块，就每 `CHARGE_BALL_INTERVAL` 秒（默认 5 秒）沿**每一条这样的导线**生成一颗蓝色充能球（同时连几个负极就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。
+- **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿“起点正极中心 ↔ 终点负极中心”的直线推进（`progress` 从 0 到 1，速度按当前中心距离换算，导线拉长也保持画面速度）；导线被删、任一端方块死亡，球自动消失。
+- **到达**：球消失，终点负极方块 `charge_count` +1；`charge_count` 达到 `charge_max` 时立刻归 0，并触发充满效果（当前设计 = 回复 `CHARGE_HEAL` 点生命、不超过最大生命；回血数字由 step_physics 的“自动检测回血”统一弹出）。
+- **显示**：`charge_count > 0` 时在方块正中间用 `CHARGE_NUM_COLOR` 蓝色数字显示次数（带 `CHARGE_NUM_OUTLINE_*` 深色描边；字号 = 方块宽 × `CHARGE_NUM_FONT_RATIO`，多位数用 `ptext.layout` 实测后自动缩小，保证不溢出方块）。
+- 充能球画在方块之上、墙壁之下（战斗效果裁切区内）；充能次数数字和冰冻数字一样走 `screen_text_queue` 直接画在实际窗口上。
+- `reset_game()` 会清空 `charge_ball_list`，重开一局后所有方块的充能次数从 0 开始。
 
 ### buff栏（状态图标栏）约定
 
