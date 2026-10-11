@@ -171,6 +171,30 @@
           碰撞箱临时失效——不受墙壁阻挡、也不会顶开别的方块，
           可以直接穿过去拖进面板。
 
+     19. 电极方块（block_electrode）与"充能 / 电球"：
+        - 电极方块是过渡用方块：创建时立刻删掉自己，以它为中心、半径
+          config.ELECTRODE_RADIUS 随机选一条直径，两端各生成一个
+          "正极方块"（block_positive）和"负极方块"（block_negative），
+          两者默认同属一个隐藏阵营（显示名 = 电极名 + 电极阵营后缀），
+          并自动用"导线"（ROPE_DEFS["wire"]）连起来；开局前给任意一个
+          极方块按 A/B/C/D，一对会一起加入该队伍；
+        - 充能：正极方块只要通过"导线"连着还在场上的负极方块，就每隔
+          config.CHARGE_BALL_INTERVAL 秒沿每条导线发一颗蓝色充能球；
+          球飞到负极方块 → 负极充能次数 +1，攒到上限归 0 并触发充满效果
+          （当前 = 回复 config.CHARGE_HEAL 点生命）；
+        - 充能加成：负极方块每收到一颗充能球，就获得（或重新数满）
+          config.NEGATIVE_BOOST_SECONDS 秒的"充能加成"状态
+          （速度 +10、攻击力 +2，数值在 STATUS_DEFS["charge_boost"] 里调，
+          在 effective_attack 和"速度回归"里临时加上去，不改方块本身属性）；
+        - 电球：收到球时如果身上已经带着这个加成（= 1.2 秒内第二次收到球），
+          就朝"最近的敌方方块"发射一颗金色电球（见 fire_electric_ball /
+          update_electric_balls）。电球以 config.ELECTRIC_BALL_SPEED 飞行，
+          锁定目标 config.ELECTRIC_BALL_HOMING_SECONDS 秒（这段时间内一直
+          转向追它），锁定结束或目标已死就按当时方向直线飞；碰到任意敌方
+          方块扣 config.ELECTRIC_BALL_DAMAGE 点生命后自己消失，碰到墙壁
+          立刻消失；队友（含搭档极方块）不算敌人，电球直接穿过去。
+          数值全在 config.py 的"电球（电极负极方块专属机制）设置"里调。
+
 方块的一切数值属性（初速度、大小、颜色、质量、生命、攻击）都在 config.py 里。
 主程序只负责"随机方向"、"撞墙反向"和"碰撞（速度）结算"这三件事。
 
@@ -1256,21 +1280,29 @@ def main():
 
         def effective_attack(ball):
             """
-            算出某个方块现在"真正打出去"的攻击力（受状态影响）：
+            算出某个方块现在"真正打出去"的攻击力（受状态加成影响）：
+                - 基础值 = 本局基础攻击力（球["attack"]，烈焰升级第 2 次会把它加上去），
+                  再叠加"充能加成"（负极方块收到充能球后的 1.2 秒内攻击力 +2，
+                  加成数值在 config.STATUS_DEFS["charge_boost"] 里调）；
                 - 带着"冰冻"状态：攻击力直接变 0（完全打不出伤害）
-                - 带着"冰-减速"状态：攻击力 = 基础攻击力 × 状态自带的倍率
+                - 带着"冰-减速"状态：攻击力 = （基础值）× 状态自带的倍率
                   （倍率在施加状态时算好放进状态的 params["attack_mult"]，
                   由 config.STATUS_DEFS["ice_slow"] 的 attack_reduce_ratio 决定）
-                - 正常状态：就是基础攻击力（球["attack"]，烈焰升级第 2 次
-                  会把它加上去）
+                - 正常状态：就是基础值
             只是"临时计算"出来用，不会改动图鉴和自身的任何数字。
             """
+            # 1. 基础值 = 本局基础攻击力 + 充能加成（加成数值在状态图鉴里调）
+            base_attack = ball["attack"]
+            if has_status(ball, "charge_boost"):
+                base_attack += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
+            # 2. 冰冻：完全打不出伤害（冻住时加成也救不了）
             if has_status(ball, "frozen"):
                 return 0.0
+            # 3. 冰-减速：在基础值上按倍率打折
             slow = get_status(ball, "ice_slow")
             if slow:
-                return ball["attack"] * slow["params"].get("attack_mult", 1.0)
-            return ball["attack"]
+                return base_attack * slow["params"].get("attack_mult", 1.0)
+            return base_attack
 
         def collide_damage(ball, hit_ball, vx0, vy0):
             """
@@ -1598,6 +1630,18 @@ def main():
                                 scale_ratio = orig_speed / current_speed
                                 球["vx"] *= scale_ratio
                                 球["vy"] *= scale_ratio
+
+                # ---- 状态机制：充能加成（charge_boost）的计时 ----
+                # 负极方块每收到一颗充能球就会获得（或重新数满）这个限时加成，
+                # 持续秒数在 config 的"电球设置"（NEGATIVE_BOOST_SECONDS）里调。
+                # 这里只负责"到点消失"：加成效果由 effective_attack（攻击力 +2）
+                # 和下面的"速度回归"（巡航速度 +10）在使用时临时加上去，
+                # 所以这个状态本身不用改任何数值。
+                boost = get_status(球, "charge_boost")
+                if boost:
+                    boost["time_left"] -= dt
+                    if boost["time_left"] <= 0:
+                        remove_status(球, "charge_boost")   # 加成结束
 
                 # ---- 状态机制：烧伤（burn）的"周期性掉血" ----
                 # 烧伤不是限时状态（没有"多少秒后结束"），而是"层数烧完才结束"：
@@ -1980,6 +2024,12 @@ def main():
                     if 当前速度 <= 0.001:
                         continue    # 已经静止（比如开局前），没什么可回归的
                     巡航速度 = 球["speed"]   # 本局航行速度（开局=图鉴 speed，烈焰升级会提升它）
+                    # 充能加成（负极方块收到充能球后的 1.2 秒内）：巡航速度再 +10
+                    # （加成数值在 config.STATUS_DEFS["charge_boost"] 里调）。
+                    # 因为速度回归就是朝"巡航速度"收敛的，所以加了这 10 点之后，
+                    # 方块真的会以更快的速度前进，不只是数字变大。
+                    if has_status(球, "charge_boost"):
+                        巡航速度 += config.STATUS_DEFS["charge_boost"]["speed_bonus"]
                     # 向巡航速度靠近：这一步调整量 = 差距 × 回归强度 × dt
                     #（回归强度在 config.py 的 SPEED_RETURN_RATE 里调）
                     调整比例 = min(1.0, config.SPEED_RETURN_RATE * dt)
@@ -1996,6 +2046,11 @@ def main():
             # 放在绳子物理之后：绳子刚刚更新完，球用的是这一小步最新的导线（实际是
             # 两端方块中心连线，和画导线用的是同一套坐标）。
             update_charge_system(dt)
+
+            # --- 电球：负极方块发射的电球前进 + 追踪目标 + 碰墙/命中判定 ---
+            # 放在充能机制之后：这一小步刚发射出来的电球也会立刻开始飞
+            #（发射点在负极方块正中心，先飞 1.7 像素，看不出来差别）。
+            update_electric_balls(dt)
 
             # --- 地面火焰区：倒计时熄灭 + 方块每次"走进火焰范围"就获得烧伤 ---
             # 火焰区是火焰方块（block_fire）撞到别人/墙壁时种下来的一团地面火焰
@@ -2111,6 +2166,15 @@ def main():
         # 数值（5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
+
+        # ---------- 第八点五八步：准备"电球"（电极负极方块专属机制） ----------
+        # 电球 = 负极方块在"1.2 秒内第二次收到充能球"时，朝最近的敌方方块发射的
+        # 一颗金色小球（负极方块唯一的攻击手段）。数值（速度 100、伤害 20、
+        # 锁定追踪 3 秒、碰到墙壁消失等）全在 config.py 的"电球（电极负极方块
+        # 专属机制）设置"一节里调，主程序不用改。
+        # 每颗电球记录：发射者的阵营（判断谁是敌人）、当前位置和方向、
+        # 锁定的目标方块、还剩多少秒"锁定追踪"。
+        electric_ball_list = []
 
         def spawn_fire_zone(creator, center_x, center_y, from_wall):
             """
@@ -2470,6 +2534,142 @@ def main():
                 else:
                     rope["stuck_time"] = 0.0
 
+        def is_enemy_block(ball, team):
+            """
+            判断某个方块对"某个阵营"来说算不算敌人（电球打谁、不打谁就靠它）。
+
+            规则和碰撞系统里"同一队伍"的判定完全一致：
+                双方都有阵营、而且阵营相同 → 自己人（电球不会打它，直接穿过去）；
+                其他情况（阵营不同，或者有一方根本没阵营）→ 敌人。
+
+            参数：
+                ball —— 要判断的方块
+                team —— 参照的阵营（电球发射者发射那一刻的阵营；None = 没阵营）
+            返回：True = 敌人，False = 自己人。
+            """
+            return not (team is not None and ball["team"] == team)
+
+        def fire_electric_ball(shooter):
+            """
+            负极方块朝"最近的敌方方块"发射一颗电球。
+
+            什么时候调用：负极方块在充能加成还没消失时又收到一颗充能球
+            （也就是 1.2 秒内第二次收到充能球），见 update_charge_system。
+
+            参数：
+                shooter —— 发射电球的负极方块
+            返回：无。电球被加进 electric_ball_list，之后每个物理步由
+                  update_electric_balls 负责推进、判定命中。
+            """
+            # 发射点 = 负极方块的正中心（和画导线、画充能球用的是同一套坐标）
+            shooter_cx = shooter["x"] + shooter["hitbox_width"] / 2.0
+            shooter_cy = shooter["y"] + shooter["hitbox_height"] / 2.0
+            # ---- 1. 找"最近的敌方方块"：把所有敌人比一遍中心距离，留最近的那个 ----
+            target = None
+            nearest_dist = None
+            for ball in 小球列表:
+                if ball is shooter:
+                    continue                       # 不打自己
+                if not is_enemy_block(ball, shooter["team"]):
+                    continue                       # 队友不算敌人（隐藏电极阵营的另一个极也算自己人）
+                ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
+                ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
+                dist = math.hypot(ball_cx - shooter_cx, ball_cy - shooter_cy)
+                if nearest_dist is None or dist < nearest_dist:
+                    nearest_dist = dist
+                    target = ball
+            # 场上一个敌人都没有（比如只剩自己这一方了）：没有目标就不发射
+            if target is None:
+                return
+            # ---- 2. 方向 = 从自己中心指向目标中心；两点几乎重合时朝随机方向飞 ----
+            dx = (target["x"] + target["hitbox_width"] / 2.0) - shooter_cx
+            dy = (target["y"] + target["hitbox_height"] / 2.0) - shooter_cy
+            dist = math.hypot(dx, dy)
+            if dist < 0.001:
+                angle = random.uniform(0, 2 * math.pi)
+                dir_x = math.cos(angle)
+                dir_y = math.sin(angle)
+            else:
+                dir_x = dx / dist
+                dir_y = dy / dist
+            # ---- 3. 把电球装进列表 ----
+            # 注意：这里记的是"发射那一刻的阵营"，不是发射者这个方块本身——
+            # 这样万一负极方块自己先死了，已经飞出去的电球照样能判断谁是敌人。
+            electric_ball_list.append({
+                "team": shooter["team"],     # 发射者的阵营（用来判断谁是敌人）
+                "x": shooter_cx,             # 电球当前位置 x（圆心）
+                "y": shooter_cy,             # 电球当前位置 y（圆心）
+                "dir_x": dir_x,              # 当前飞行方向（单位向量）：锁定追踪期间每步重算
+                "dir_y": dir_y,
+                "target": target,            # 发射时锁定的目标方块（锁定期间追着它飞）
+                "homing_left": config.ELECTRIC_BALL_HOMING_SECONDS,  # 还剩多少秒"锁定追踪"
+                "radius": config.ELECTRIC_BALL_RADIUS,               # 电球半径（判定和显示都用它）
+            })
+
+        def update_electric_balls(dt):
+            """
+            电球的每物理步推进（见 step_physics 里对它的调用）：
+
+                1. 追踪：还在"锁定追踪"时间内、而且锁定的目标还活着 → 每一步都把方向
+                   重新指向目标中心（= 追着目标飞）；时间用完、或者目标已经死了 →
+                   保持当前方向继续直线飞，不再追踪；
+                2. 前进：按 config.ELECTRIC_BALL_SPEED 的速度往前走这一小步；
+                3. 碰墙：电球边缘碰到战斗场景四周的墙 → 立刻消失；
+                4. 命中：碰到任意一个敌方方块（谁先碰到算谁）→ 扣
+                   config.ELECTRIC_BALL_DAMAGE 点生命，然后电球自己消失；
+                   队友方块和发射者自己不算敌人，电球从它们身上直接穿过去。
+
+            掉血的红色数字不用另外写：主程序每物理步结束会自动对比生命值，
+            谁掉血就给谁弹数字（见 step_physics 的"自动检测伤害"一段）。
+            """
+            surviving_balls = []   # 这一步结束后还留在场上的电球（消失的不加进来）
+            for eb in electric_ball_list:
+                # ---- 1. 追踪：锁定时间内一直转向目标 ----
+                if eb["homing_left"] > 0:
+                    eb["homing_left"] -= dt
+                    target = eb["target"]
+                    if target in 小球列表:      # 目标还活着才追
+                        dx = (target["x"] + target["hitbox_width"] / 2.0) - eb["x"]
+                        dy = (target["y"] + target["hitbox_height"] / 2.0) - eb["y"]
+                        dist = math.hypot(dx, dy)
+                        if dist > 0.001:
+                            eb["dir_x"] = dx / dist   # 每步重新瞄准 = 追踪
+                            eb["dir_y"] = dy / dist
+                    # 目标已经不在场上了：不追踪，按当前方向继续直线飞
+                # ---- 2. 前进这一小步 ----
+                step = config.ELECTRIC_BALL_SPEED * dt
+                eb["x"] += eb["dir_x"] * step
+                eb["y"] += eb["dir_y"] * step
+                # ---- 3. 碰到墙壁：立刻消失 ----
+                # 墙 = 战斗场景四周的黑边，"活动范围"就是墙的内侧；
+                # 电球边缘（圆心 ± 半径）碰到内侧边线就算碰到墙。
+                if (eb["x"] - eb["radius"] <= 活动范围.left
+                        or eb["x"] + eb["radius"] >= 活动范围.right
+                        or eb["y"] - eb["radius"] <= 活动范围.top
+                        or eb["y"] + eb["radius"] >= 活动范围.bottom):
+                    continue    # 消失（不加进 surviving_balls）
+                # ---- 4. 命中判定：碰到任意敌方方块就结算伤害并消失 ----
+                # 判定方式和"地面火焰区"一致：两个圆心的距离 ≤ 电球半径 + 方块半径
+                #（方块半径 = 外接正方形宽度的一半）。
+                # 电球每步只走 100 ÷ 60 ≈ 1.7 像素，远小于方块尺寸，不会"穿过去"。
+                hit_ball = None
+                for ball in 小球列表:
+                    if not is_enemy_block(ball, eb["team"]):
+                        continue                       # 队友：电球穿过去
+                    ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
+                    ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
+                    ball_radius = ball["hitbox_width"] / 2.0
+                    if ((eb["x"] - ball_cx) ** 2 + (eb["y"] - ball_cy) ** 2
+                            <= (eb["radius"] + ball_radius) ** 2):
+                        hit_ball = ball
+                        break
+                if hit_ball is not None:
+                    # 命中：扣固定伤害，然后电球自己消失
+                    hit_ball["hp"] -= config.ELECTRIC_BALL_DAMAGE
+                    continue
+                surviving_balls.append(eb)
+            electric_ball_list[:] = surviving_balls
+
         def update_charge_system(dt):
             """
             充能机制的主逻辑（每个物理步调用一次，见 step_physics）：
@@ -2557,6 +2757,20 @@ def main():
                         if config.CHARGE_HEAL > 0 and to_ball["hp"] < to_ball["max_hp"]:
                             to_ball["hp"] = min(to_ball["max_hp"],
                                                 to_ball["hp"] + config.CHARGE_HEAL)
+                    # ---- 负极方块的"充能加成"和电球（见 config 的"电球设置"） ----
+                    # 每收到一颗充能球，负极方块就获得一次"充能加成"（移速 +10、
+                    # 攻击力 +2，效果数值在状态图鉴 STATUS_DEFS["charge_boost"] 里调）：
+                    #   · 身上本来没带着加成 → 就是"第一次"收到球，加成开始计时；
+                    #   · 身上已经带着加成 → 说明这是"1.2 秒内第二次"收到球：
+                    #     把加成的剩余时间重新数满（set_status 会覆盖成新的），
+                    #     并朝最近的敌方方块发射一颗电球。
+                    # 只有负极方块有这套待遇（charge_ball 也只飞向负极方块）。
+                    if to_ball["id"] == "block_negative":
+                        already_boosted = has_status(to_ball, "charge_boost")
+                        set_status(to_ball, "charge_boost",
+                                   config.NEGATIVE_BOOST_SECONDS)
+                        if already_boosted:
+                            fire_electric_ball(to_ball)
                     continue    # 到达的球消失（不再加进 surviving_balls）
                 surviving_balls.append(cb)
             charge_ball_list[:] = surviving_balls
@@ -3067,6 +3281,7 @@ def main():
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
             fire_zone_list[:] = []    # 地面火焰区全部熄灭
             charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
+            electric_ball_list[:] = []  # 正在飞的电球也全部清掉（负极方块的加成/电球重新开始）
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
             accum_time = 0.0          # 物理攒下的时间清零（防止重置后猛跑一步）
@@ -3679,6 +3894,24 @@ def main():
                                    ball_pos, ball_radius)
                 pygame.draw.circle(internal_screen, config.CHARGE_BALL_CORE_COLOR,
                                    ball_pos, core_radius)
+            # 3.12 画电球：负极方块在"1.2 秒内第二次收到充能球"时发射的金色电球。
+            #      画在方块的上面一层、墙壁的下面一层（和充能球同一层），
+            #      所以电球从负极方块中心飞出去、追着敌方方块跑的过程都看得见。
+            #      位置就是电球自己的圆心坐标（每物理步由 update_electric_balls 更新），
+            #      由外到内画三层同心圆：浅黄光晕 → 金黄色球体 → 纯白中心高光，
+            #      看起来就是一颗放电的小球（颜色/半径都在 config 的"电球设置"里调）。
+            for eb in electric_ball_list:
+                eb_pos = (int(round(eb["x"] * superscale)),
+                          int(round(eb["y"] * superscale)))
+                eb_glow_radius = max(1, int(round(eb["radius"] * superscale * 1.8)))
+                eb_body_radius = max(1, int(round(eb["radius"] * superscale)))
+                eb_core_radius = max(1, int(round(eb["radius"] * superscale * 0.45)))
+                pygame.draw.circle(internal_screen, config.ELECTRIC_BALL_GLOW_COLOR,
+                                   eb_pos, eb_glow_radius)
+                pygame.draw.circle(internal_screen, config.ELECTRIC_BALL_COLOR,
+                                   eb_pos, eb_body_radius)
+                pygame.draw.circle(internal_screen, config.ELECTRIC_BALL_CORE_COLOR,
+                                   eb_pos, eb_core_radius)
             # 3.15 绳子连接状态提示：第一个选中的方块画一圈绿色边框。
             if (rope_editor_active and rope_mode == "connecting"
                     and first_rope_ball is not None):
