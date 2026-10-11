@@ -60,7 +60,7 @@
 
 - 状态 = 施加到某个方块身上、在一定时间内产生特殊效果的标记。**特殊效果由状态本身提供**（数值写在 `config.py` 的 `STATUS_DEFS` 状态图鉴里）；施术者只负责"给谁、给多久"（时长写在 `config.py` 的 `SPECIAL_ABILITIES` 里，限时状态的时长和施加者有关，状态本身没有固定时长）。
 - 方块当前带的状态存在字典键 `球["statuses"]`（键 = 状态 id，值 = 状态实例，含 `time_left` 剩余秒数）；统一用 `has_status(球, id)` / `get_status(球, id)` / `set_status(球, id, 秒数, params)` / `remove_status(球, id)` 四个模块级函数操作，效果判断照"目标带没带某状态"写（如 `if has_status(球, "frozen")`）。
-- 目前有三种状态：`"ice_slow"`（冰-减速）和 `"frozen"`（冰冻），都由冰冻方块（block_ice）在碰撞时施加：目标没有"冰-减速"→ 施加 `ice_slow_seconds` 秒冰-减速；已有"冰-减速"→ 先删掉它、改而施加 `freeze_seconds` 秒冰冻；已冻住 → 不重复施加。**只有冰冻方块（block_ice）** 撞到"已经被冻住的方块"才延长冻住 `freeze_extend` 秒（其他特殊方块如火焰方块 block_fire 撞被冻住的方块只按普通碰撞处理，不延长）。第三种是 `"burn"`（烧伤），见下面的"烧伤（burn）状态约定"。
+- 目前有四种状态：`"ice_slow"`（冰-减速）和 `"frozen"`（冰冻），都由冰冻方块（block_ice）在碰撞时施加：目标没有"冰-减速"→ 施加 `ice_slow_seconds` 秒冰-减速；已有"冰-减速"→ 先删掉它、改而施加 `freeze_seconds` 秒冰冻；已冻住 → 不重复施加。**只有冰冻方块（block_ice）** 撞到"已经被冻住的方块"才延长冻住 `freeze_extend` 秒（其他特殊方块如火焰方块 block_fire 撞被冻住的方块只按普通碰撞处理，不延长）。第三种是 `"burn"`（烧伤），见下面的"烧伤（burn）状态约定"；第四种是 `"charge_boost"`（充能加成，电极负极方块收到充能球时获得），见下面的"电球（电极负极方块专属）约定"。
 - 有特殊技能（id 在 `SPECIAL_ABILITIES` 里登记）的方块互相免疫"冰冻/冰-减速"状态（冰块不会被减速/冻住）——**这条规则只约束冰-减速/冰冻**；烧伤**不在此列**：烧伤会被（几乎）任何方块获得（含冰块、其他火焰方块、同队伍的火焰方块），连"自己人/自己队伍"的火也照烧——唯一的豁免是"普通队友"（非火焰方块的同队成员）不会因碰撞或队友火焰而获得烧伤。火焰方块永远"获得照常、只是免掉血"。详见下面两个小节："烧伤（burn）状态约定"和"火焰方块（block_fire）与地面火焰区约定"。
 - 冻结状态相关的效果取值（如解冻伤害）都从 `config.STATUS_DEFS["frozen"]` 读，不再写在施术者的技能段里。
 
@@ -104,12 +104,24 @@
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `CHARGE_NUM_*`），主程序不用动。
 - 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（每颗球记录 `rope` / `from_ball` / `to_ball` / `progress`）。
-- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着一个还在场上的负极方块，就每 `CHARGE_BALL_INTERVAL` 秒（默认 5 秒）沿**每一条这样的导线**生成一颗蓝色充能球（同时连几个负极就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。
+- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着一个还在场上的负极方块，就每 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）沿**每一条这样的导线**生成一颗蓝色充能球（同时连几个负极就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。
 - **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿“起点正极中心 ↔ 终点负极中心”的直线推进（`progress` 从 0 到 1，速度按当前中心距离换算，导线拉长也保持画面速度）；导线被删、任一端方块死亡，球自动消失。
 - **到达**：球消失，终点负极方块 `charge_count` +1；`charge_count` 达到 `charge_max` 时立刻归 0，并触发充满效果（当前设计 = 回复 `CHARGE_HEAL` 点生命、不超过最大生命；回血数字由 step_physics 的“自动检测回血”统一弹出）。
 - **显示**：`charge_count > 0` 时在方块正中间用 `CHARGE_NUM_COLOR` 蓝色数字显示次数（带 `CHARGE_NUM_OUTLINE_*` 深色描边；字号 = 方块宽 × `CHARGE_NUM_FONT_RATIO`，多位数用 `ptext.layout` 实测后自动缩小，保证不溢出方块）。
 - 充能球画在方块之上、墙壁之下（战斗效果裁切区内）；充能次数数字和冰冻数字一样走 `screen_text_queue` 直接画在实际窗口上。
 - `reset_game()` 会清空 `charge_ball_list`，重开一局后所有方块的充能次数从 0 开始。
+
+### 电球（电极负极方块专属）约定
+
+- 数值全在 `config.py` 的"电球（电极负极方块专属机制）设置"一节（`NEGATIVE_BOOST_SECONDS` / `ELECTRIC_BALL_SPEED` / `ELECTRIC_BALL_DAMAGE` / `ELECTRIC_BALL_HOMING_SECONDS` / `ELECTRIC_BALL_RADIUS` / `ELECTRIC_BALL_COLOR` 等）与状态图鉴 `STATUS_DEFS["charge_boost"]`（`speed_bonus` / `attack_bonus` / `icon`）里，主程序不用动。
+- **充能加成（状态 `"charge_boost"`）**：负极方块（`block_negative`）**每收到一颗充能球**就 `set_status(球, "charge_boost", config.NEGATIVE_BOOST_SECONDS)`（默认 1.2 秒；重复收到会刷新 `time_left`，等于重新数满）。它只负责"到点消失"（计时分支写在 step_physics 的状态段里，照 burn 那样单独一段）；**效果在使用处临时加上去，不改 `球["attack"]` / `球["speed"]` 本身**：`effective_attack` 里 +`attack_bonus`（冰冻优先级更高，仍返回 0），"速度回归"段里巡航速度 +`speed_bonus`（所以方块真的会跑得更快）。图标 `textures/status/charge_boost.png`，进 buff栏按普通状态规则排格。
+- **触发**：写在 `update_charge_system` 的"到达"段——球到达负极方块时先记 `already_boosted = has_status(to_ball, "charge_boost")`，再刷新状态；`already_boosted` 为真（= 1.2 秒内第二次收到球）就调 `fire_electric_ball(to_ball)` 发射电球。没有敌方目标时不发射。
+- **电球本体**：每颗球存在 `electric_ball_list` 里，字段 `team`（**发射那一刻的阵营**，不是发射者对象，所以发射者先死也照样判定）、`x`/`y`（圆心）、`dir_x`/`dir_y`（当前方向单位向量）、`target`（锁定的目标方块）、`homing_left`（剩余锁定秒数）、`radius`。飞行、追踪、命中、碰墙全部在 `update_electric_balls(dt)` 里，由 step_physics 在 `update_charge_system(dt)` 之后调用一次。
+- **敌人判定统一走 `is_enemy_block(球, 阵营)`**，规则与碰撞系统的 `same_team` 完全一致：双方都有阵营且相同 = 自己人（电球穿过去，不打），其余（阵营不同、或有一方没阵营）都算敌人。所以同组电极的正/负极互为"自己人"，同队队友也不会被打到。
+- **追踪与命中**：只在 `homing_left > 0` 且 `target` 仍在 `小球列表` 里时追踪（每步把方向重新指向目标中心）；锁定时间用完或目标已死 → 保持当前方向直线飞。飞行中碰到**任意**敌方方块（谁先碰到算谁，不限于最初锁定的那个）→ 扣 `ELECTRIC_BALL_DAMAGE` 并让电球消失；电球边缘碰到战斗场景四边墙壁也立刻消失（不反弹）。命中判定用"两圆心距离 ≤ 电球半径 + 方块半径"，和火焰区一致。
+- **绘制**：电球画在方块之上、墙壁之下（与充能球同一层，战斗效果裁切区内），由外到内三层同心圆（`ELECTRIC_BALL_GLOW_COLOR` → `ELECTRIC_BALL_COLOR` → `ELECTRIC_BALL_CORE_COLOR`）。
+- `reset_game()` 会清空 `electric_ball_list`，重开一局后正在飞的电球和所有充能加成都不复存在。
+- **已知限制**：`CHARGE_BALL_INTERVAL`（2.0 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
 
 ### buff栏（状态图标栏）约定
 
