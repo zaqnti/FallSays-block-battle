@@ -343,6 +343,170 @@ def remove_status(ball, status_id):
     ball["statuses"].pop(status_id, None)
 
 
+# ---------- 冰冻的"正负面"规则（冻结时暂停 / 冻结结束后生效） ----------
+# 方块被"冰冻"冻住时，它身上每个"倒计时、技能、效果"按自己的**正负面属性**
+# 分三种表现（详见 config.py 的"冰冻时暂停"说明）：
+#     "bad"（负面 debuff）  → 完全不受冰冻影响，照常生效
+#     "good"（正面 buff）   → 冻结期间暂停 / 不生效，解冻后接着走
+#     "delay"（延迟生效）   → 冻结期间不生效，但**不白费**：先记在账上，
+#                             等解冻那一刻立刻补做一次
+# 具体哪个状态/技能算哪一种，全部写在 config.py 的 "polarity" 属性里，
+# 下面几个小函数就是给全程序共用的判断口，只负责读。
+
+# polarity 的三种合法取值（写错或写漏都会直接报中文错误，不猜）
+POLARITY_VALUES = ("bad", "good", "delay")
+
+
+def _read_polarity(polarity, where):
+    """
+    读出并检查一个"正负面属性"（polarity），是三个判断口共用的内部小工具。
+
+    参数：
+        polarity —— config 里写的原始值（"bad" / "good" / "delay"）
+        where    —— 出错时告诉用户"是哪一行写错了"的文字
+                    （比如 'STATUS_DEFS["burn"]'）
+    返回：检查通过的 polarity 原文（"bad" / "good" / "delay"）。
+
+    为什么要检查：这三种属性直接决定"被冻住时会发生什么"，
+    写错一个字母就会让整条规则悄悄失效、很难查，所以这里宁可报错也不猜。
+    """
+    if polarity not in POLARITY_VALUES:
+        raise ValueError(
+            "config.py 的 " + where + " 里 polarity（正负面）写的是 " + repr(polarity) + "，\n"
+            "这不是合法的取值。只能写下面三个之一：\n"
+            "    \"bad\",     ← 负面 debuff：冰冻期间照常生效（比如烧伤）\n"
+            "    \"good\",    ← 正面 buff：冰冻期间暂停，解冻后接着走（比如充能加成）\n"
+            "    \"delay\",   ← 冻结期间不做，等解冻那一刻补做一次（比如充满回血、烈焰升级）")
+    return polarity
+
+
+def effect_polarity(where, table, key):
+    """
+    从 config 的某张表里取出一个效果的 polarity，顺便检查格式对不对。
+
+    参数：
+        where —— 出错提示里显示的位置说明（比如 'STATUS_DEFS["burn"]'）
+        table —— config 里的那张表（config.STATUS_DEFS 或 config.SPECIAL_ABILITIES）
+        key   —— 表里的键（状态 id 或方块 id）
+    返回：polarity 原文（"bad" / "good" / "delay"）。
+    """
+    if key not in table:
+        raise ValueError("config.py 的 " + where + " 不存在，请检查这个 id 有没有写错。")
+    if "polarity" not in table[key]:
+        raise ValueError(
+            "config.py 的 " + where + " 少写了 polarity（正负面）属性。\n"
+            "请照它这一段里其它条目的样子补一行：\n"
+            "    \"polarity\": \"bad\",     ← 负面 debuff（冰冻期间照常生效）\n"
+            "    \"polarity\": \"good\",    ← 正面 buff（冰冻期间暂停，解冻后接着走）\n"
+            "    \"polarity\": \"delay\",   ← 冻结期间不做，解冻那一刻补做一次")
+    return _read_polarity(table[key]["polarity"], where)
+
+
+def status_polarity(status_id):
+    """
+    查一个状态的正负面属性。
+
+    参数：status_id —— 状态 id（比如 "burn"、"frozen"、"charge_boost"）
+    返回："bad"（负面）/"good"（正面）/"delay"（冻结结束后生效）三个之一。
+    正负面写在 config.STATUS_DEFS[status_id]["polarity"] 里。
+    """
+    return effect_polarity("STATUS_DEFS[\"" + status_id + "\"]",
+                           config.STATUS_DEFS, status_id)
+
+
+def skill_polarity(caster_id):
+    """
+    查一个方块特殊技能的正负面属性。
+
+    参数：caster_id —— 施术方块的 id（比如 "block_fire"）
+    返回："bad"（负面）/"good"（正面）/"delay"（冻结结束后生效）三个之一。
+    正负面写在 config.SPECIAL_ABILITIES[caster_id]["polarity"] 里。
+    """
+    return effect_polarity("SPECIAL_ABILITIES[\"" + caster_id + "\"]",
+                           config.SPECIAL_ABILITIES, caster_id)
+
+
+def frozen_blocks_effect(ball, status_id):
+    """
+    "冰冻时暂停"的统一判断口（状态/倒计时版）：
+    某个方块现在要不要因为被冻住而**跳过**某个效果。
+
+    规则：方块被冻住（带着 "frozen" 状态）+ 这个效果不是负面（pol = "good" 或 "delay"）
+          → 跳过（返回 True，效果现在不生效）；
+          其余情况（没被冻住，或者效果本身是负面 debuff）
+          → 不跳过（返回 False，效果照常生效）。
+
+    注意："delay"（冻结结束后生效）的效果**也**要在这里跳过，
+    因为"现在不做"——它由 queue_pending_effect 记在账上，解冻那一刻再补做。
+
+    参数：
+        ball      —— 要判断的方块
+        status_id —— 这个效果对应的状态 id（用来查它的正负面）
+    返回：True = 现在因为"冻住了 + 不是负面效果"而暂停 → 调用处应该跳过它。
+
+    用起来就一行：
+        if frozen_blocks_effect(球, "charge_boost"):
+            continue     # 冻住了，这个正面 buff 现在不生效
+    """
+    return (has_status(ball, "frozen")
+            and status_polarity(status_id) != "bad")
+
+
+def frozen_blocks_skill(caster):
+    """
+    "冰冻时暂停"的判断口（技能版）：某个方块的**特殊技能**现在是不是被冻住、施展不出来。
+
+    规则：这个方块被冻住 + 它的技能不是负面（"good" 或 "delay"）
+          → 施展不出来（返回 True）；
+          其余情况（没被冻住、技能是负面、或者它压根没有特殊技能）
+          → 照常施展（返回 False）。
+
+    参数：caster —— 要施展技能的方块（施术者）
+    返回：True = 它现在冻住了、技能不生效；False = 技能照常生效。
+
+    用起来就是：if frozen_blocks_skill(火方块): 不烧人、不种火
+    """
+    if has_status(caster, "frozen") and caster["id"] in config.SPECIAL_ABILITIES:
+        return skill_polarity(caster["id"]) != "bad"
+    return False
+
+
+def flush_pending_effects(ball):
+    """
+    方块**刚解冻那一刻**调用：把冻住期间欠下的"延迟生效"效果补做一遍。
+
+    参数：ball —— 刚刚解冻的方块
+    返回：True = 这次还欠着一个"充能充满回血"（调用方负责真的把血加上，
+          因为"回血多少、怎么加"那套算法写在 main() 里的充能机制旁边）；
+          False = 没有这笔账。
+
+    做哪些事：按 pending_effects 里记的账，一种一种补做，然后清空账本；
+    另外把 pending_heal_hp 记下的"欠下的回血"一次性加回去。
+    补做的内容和"没被冻住时直接做"完全一样，用的也是同一份 config 数值，
+    所以"冻住时充满的充能球"和"没冻住时充满的充能球"回血一样多。
+
+    注意：调用之前必须**已经**把 frozen 状态移除掉，否则补做的效果
+    一看"还冻着"又会把自己记回账上、永远做不成。
+    """
+    # ---- 1. 先把账本抄一份下来、并把账本清空 ----
+    # 必须"先抄再清"：清空之后再补做，补做的效果就不会重复记账，
+    # 下次再被冻住时也不会把这次的旧账又算一遍。
+    effects = list(ball["pending_effects"])
+    ball["pending_effects"][:] = []
+    # ---- 2. 欠下的"充能充满回血"：只报个数，由调用方真的加血 ----
+    pending_charge_heal = "charge_heal" in effects
+    # ---- 3. 欠下的"烧伤回血"：这里直接加（不需要别的东西配合） ----
+    if ball["pending_heal_hp"] > 0:
+        if ball["hp"] < ball["max_hp"]:
+            ball["hp"] = min(ball["max_hp"], ball["hp"] + ball["pending_heal_hp"])
+        ball["pending_heal_hp"] = 0.0
+    # ---- 4. 欠下的"烈焰升级"：把冻住期间够条件但没做的升级补上 ----
+    #（这里 ball 已经不带着 frozen 状态了，所以一定做得成）
+    if "flame_upgrade" in effects:
+        try_flame_upgrade(ball)
+    return pending_charge_heal
+
+
 def nudge_axis_aligned_direction(ball):
     """
     防止方块沿“正横/正竖”直线反复来回、一直碰不到别的方块。
@@ -563,9 +727,20 @@ def try_flame_upgrade(ball):
 
     触发时机：apply_burn 每次往方块身上叠加烧伤之后都会调用本函数
     （函数开头会拦掉非火焰方块），所以条件一到，升级自动发生、无需玩家操作。
+
+    冰冻规则（"冻结结束后生效"）：
+    升级是**好事**（给自己加强），所以方块被冻住时不能升级——
+    条件够了也先记在账上（写进 pending_effects），等解冻那一刻
+    由 flush_pending_effects 自动补做一次，不会白叠烧伤。
     """
     if ball["id"] != "block_fire":
         return                           # 烈焰升级是火焰方块专属，别的方块不触发
+    # 被冻住时：现在不升级，先记账（同一种效果只记一笔），解冻时补做。
+    # 注意这里必须写在"检查条件"之前，否则冻住期间叠的烧伤会白白浪费掉。
+    if has_status(ball, "frozen"):
+        if "flame_upgrade" not in ball["pending_effects"]:
+            ball["pending_effects"].append("flame_upgrade")
+        return
     upgrade_list = config.FLAME_UPGRADE  # 三次升级的配置（config.py 里调）
     idx = ball["flame_upgrade"]           # 已经完成的升级次数（0/1/2/3，见方块创建时的初始值）
     if idx >= len(upgrade_list):
@@ -1094,6 +1269,15 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
+                # ---- "延迟生效"效果的记账本（见 config 的"冰冻时暂停"说明） ----
+                # pending_effects = 因为被冻住而"没做成、要等解冻补做一次"的效果名单
+                #   （记的是效果名，比如 "charge_heal"=充满回血、"flame_upgrade"=烈焰升级）；
+                # pending_heal_hp = 因为被冻住而"欠下的回血总量"（烧伤层数每次 -1 的
+                #   回血是按次数累加的，所以用数字记账而不是名单）。
+                # 平时这两个都是空的，只在方块被冻住期间才可能装上东西；
+                # 解冻那一刻由 flush_pending_effects 一次性补做完并清空。
+                "pending_effects": [],
+                "pending_heal_hp": 0.0,
             })
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
@@ -1600,6 +1784,18 @@ def main():
                             * params["freeze_hit_count"],
                             frozen_def["thaw_damage_hit_ratio_cap"])
                         球["hp"] -= params["thaw_damage"] + 额外比例 * 球["max_hp"]
+                        # ---- 解冻了：把冻住期间欠下的"延迟生效"效果补做掉 ----
+                        # （比如冻住时充满的充能球该回的血、够条件却没做的烈焰升级）。
+                        # 必须等"frozen 状态已经移除"之后再做，否则这些效果
+                        # 一看"还冻着"又会把自己记回账上、永远做不成。
+                        # 补做出来的回血会被本步结尾的"自动检测回血"看到，
+                        # 自动弹出绿色数字，不用另外写。
+                        # 返回 True 表示"还欠一次充能充满回血"，在这里按和
+                        # 充能机制完全相同的算法加上（不会超过最大生命）。
+                        if flush_pending_effects(球):
+                            if 球["hp"] < 球["max_hp"]:
+                                球["hp"] = min(球["max_hp"],
+                                               球["hp"] + config.CHARGE_HEAL)
                     else:
                         # 还没解冻：撞飞获得的速度随时间衰减
                         # （每秒钟减 params["knock_decay_rate"]，减成 0 就停下）
@@ -1637,8 +1833,11 @@ def main():
                 # 这里只负责"到点消失"：加成效果由 effective_attack（攻击力 +2）
                 # 和下面的"速度回归"（巡航速度 +10）在使用时临时加上去，
                 # 所以这个状态本身不用改任何数值。
+                # 冰冻规则：充能加成是"正面 buff"（config 里 polarity = "good"），
+                # 所以方块被冻住期间它的倒计时**暂停不动**（解冻后接着数），
+                # 由 frozen_blocks_effect 统一判断。
                 boost = get_status(球, "charge_boost")
-                if boost:
+                if boost and not frozen_blocks_effect(球, "charge_boost"):
                     boost["time_left"] -= dt
                     if boost["time_left"] <= 0:
                         remove_status(球, "charge_boost")   # 加成结束
@@ -1648,6 +1847,9 @@ def main():
                 # 每过 config.STATUS_DEFS["burn"]["tick_interval"] 秒（默认 2 秒）
                 # 烧一次：扣 烧伤等级 × 烧伤系数 的血，同时 层数 -1；
                 # 层数烧到 0 就自动移除烧伤状态。
+                # 冰冻规则：烧伤是"负面 debuff"（config 里 polarity = "bad"），
+                # 不受冰冻影响——被冻住的方块照样每隔 tick_interval 秒被烧一次、
+                # 层数照常减少。所以这一段**故意不加**冰冻判断，别"顺手"补上。
                 # 掉血的红色数字不用另外写：本步结束时"自动检测伤害"会看到
                 # 这个方块的生命值变少了，自动在旁边弹出"-xx"的伤害数字。
                 burn = get_status(球, "burn")
@@ -1676,8 +1878,15 @@ def main():
                         # 烈焰升级第 3 次的效果：烧伤层数每次 -1（被烧一次）就恢复
                         # burn_heal_hp 点生命（只有升到第 3 级的火焰方块才有这个数字，
                         # 其他方块是 0 = 不回复）。普通方块被烧时掉血和回血同时发生。
+                        # 冰冻规则：回血是"好事"（延迟生效类），方块被冻住时先不回，
+                        # 记在账上，解冻那一刻由 flush_pending_effects 一次性补回来
+                        #（补回来的量和被烧的次数有关：这里每被烧一次就记一笔"该回的血"）。
                         if 球["burn_heal_hp"] > 0:
-                            球["hp"] += 球["burn_heal_hp"]
+                            if has_status(球, "frozen"):
+                                # 冻住期间被烧了几次，就欠几次回血，解冻一次补清
+                                球["pending_heal_hp"] += 球["burn_heal_hp"]
+                            else:
+                                球["hp"] += 球["burn_heal_hp"]
                         if params["stacks"] <= 0:
                             remove_status(球, "burn")   # 层数烧完了：烧伤结束
 
@@ -1953,14 +2162,21 @@ def main():
                     # 给对方叠加烧伤等级/层数——火焰方块只免疫烧伤的"伤害"
                     # （见烧伤周期结算），"获得烧伤"照常，同队的火烧到自家
                     # 火焰方块也一样烧（同队的普通碰撞豁免不适用于这条）。
+                    # 冰冻规则：这里的烧伤是"自己这条技能"打出去的，
+                    # 所以只看"自己有没有被冻住"——自己冻住就不烧
+                    #（传给 apply_burn 的那个方块 = 这条技能的主人）。
                     if (colliding_now and same_team
                             and not 碰撞状态.get(pair_key, False)
                             and a["id"] == "block_fire" and b["id"] == "block_fire"):
                         fire_skill = config.SPECIAL_ABILITIES["block_fire"]
-                        apply_burn(b, fire_skill["collide_burn_level"],
-                                   fire_skill["collide_burn_stacks"])
-                        apply_burn(a, fire_skill["collide_burn_level"],
-                                   fire_skill["collide_burn_stacks"])
+                        # 传给 apply_burn 的那个方块 = "被烧的对象"，另一个才是
+                        # 这条技能的主人，所以冰冻判断要看技能主人那一个。
+                        if not frozen_blocks_skill(a):
+                            apply_burn(b, fire_skill["collide_burn_level"],
+                                       fire_skill["collide_burn_stacks"])
+                        if not frozen_blocks_skill(b):
+                            apply_burn(a, fire_skill["collide_burn_level"],
+                                       fire_skill["collide_burn_stacks"])
                     if colliding_now and not same_team and not 碰撞状态.get(pair_key, False):
                         # 双方互相扣血：各自用 collide_damage 算出"这次碰撞实际打出的
                         # 伤害"（= 攻击力 − 对方的碰撞伤害减免，再考虑背面撞击减伤）。
@@ -2255,7 +2471,17 @@ def main():
             主碰撞代码会直接给双方互相 apply_burn 叠加烧伤等级/层数，
             但不掉血、也不种火（见主碰撞段"same_team"的火焰方块分支）。
             以后想加新的特殊方块：在这里按 id 加一个分支，主碰撞代码不用动。
+
+            冰冻规则（"冰冻时暂停"，见 config.py 的同名说明）：
+            施术者（caster）被冻住时，它自己的技能施展不出来——函数一开头
+            就直接 return，不烧人也不种火。哪些技能算"冻住就施展不出来"
+            由 config 里每个技能的 polarity 决定（"good"/"delay" = 会，
+            见 frozen_blocks_skill）。注意：被冻住的那一方只是"挨打的对象"，
+            不影响对方施展技能（比如冰块照样能延长它的冻住时间）。
             """
+            # 施术者被冻住 + 它的技能是正面技能 → 施展不出来，什么都不做
+            if frozen_blocks_skill(caster):
+                return
             if caster["id"] == "block_ice":
                 apply_ice_status(target, caster)
             elif caster["id"] == "block_fire":
@@ -2722,6 +2948,12 @@ def main():
                     # 要重新等满一个完整间隔才会发出第一颗球。
                     ball["charge_timer"] = 0.0
                     continue
+                # 冰冻规则（"冰冻时暂停"）：正极方块被冻住时，"每隔几秒生成
+                # 一颗充能球"是它自己的**主动技能**，倒计时暂停不动——
+                # 这里直接跳过（连 += dt 都不做），解冻后从暂停的地方接着数，
+                # 不会清零重来。已经在飞的球不受影响，照常飞完。
+                if has_status(ball, "frozen"):
+                    continue
                 ball["charge_timer"] += dt
                 if ball["charge_timer"] >= config.CHARGE_BALL_INTERVAL:
                     # 攒满一个间隔：倒计时减去一个间隔（多出来的零头保留），
@@ -2767,9 +2999,16 @@ def main():
                         # 达到上限：次数立刻归 0（从 0 重新数），并触发充满效果。
                         to_ball["charge_count"] = 0
                         # 当前充满效果 = 回复生命（不会超过最大生命；满血时不回、不弹数字）
-                        if config.CHARGE_HEAL > 0 and to_ball["hp"] < to_ball["max_hp"]:
-                            to_ball["hp"] = min(to_ball["max_hp"],
-                                                to_ball["hp"] + config.CHARGE_HEAL)
+                        # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被冻住时
+                        # 先不回，记在账上（pending_effects），解冻那一刻补做一次——
+                        # 所以"冻住时充满"不会白充，只是晚一点到手。
+                        if config.CHARGE_HEAL > 0:
+                            if has_status(to_ball, "frozen"):
+                                if "charge_heal" not in to_ball["pending_effects"]:
+                                    to_ball["pending_effects"].append("charge_heal")
+                            elif to_ball["hp"] < to_ball["max_hp"]:
+                                to_ball["hp"] = min(to_ball["max_hp"],
+                                                    to_ball["hp"] + config.CHARGE_HEAL)
                     # ---- 负极方块的"充能加成"和电球（见 config 的"电球设置"） ----
                     # 每收到一颗充能球，负极方块就获得一次"充能加成"（移速 +10、
                     # 攻击力 +2，效果数值在状态图鉴 STATUS_DEFS["charge_boost"] 里调）：
@@ -2778,7 +3017,12 @@ def main():
                     #     把加成的剩余时间重新数满（set_status 会覆盖成新的），
                     #     并朝最近的敌方方块发射一颗电球。
                     # 只有负极方块有这套待遇（charge_ball 也只飞向负极方块）。
+                    # 冰冻规则（"冰冻时暂停"）：下面的"充能加成 + 发电球"都是
+                    # **正面效果**，负极方块被冻住时全部不生效——球被接住后直接
+                    # 消失，什么也不发生（充能次数上面已经照常 +1 了）。
                     if to_ball["id"] == "block_negative":
+                        if has_status(to_ball, "frozen"):
+                            continue    # 冻住了：正面加成不生效，球直接消失
                         already_boosted = has_status(to_ball, "charge_boost")
                         set_status(to_ball, "charge_boost",
                                    config.NEGATIVE_BOOST_SECONDS)
