@@ -3162,6 +3162,24 @@ def main():
                     return tile
             return None
 
+        def rope_teams_compatible(ball_a, ball_b):
+            """
+            判断两个方块能不能用绳子连起来（阵营规则）。
+            规则：
+                · 只要有一方没有阵营（球["team"] 是 None，例如靶子 bazi）
+                  → 可以连（无阵营方块不受阵营限制，能和任何方块连绳子）；
+                · 两边都有阵营且相同（都是 A，或者都是同一组电极的隐藏阵营）
+                  → 可以连；
+                · 两边都有阵营但不同（A 和 B、A 和另一组电极阵营等）
+                  → 不能连，界面上提示"只能连接相同阵营的方块"。
+            参数：要连接的两个方块；返回 True = 可以连，False = 阵营不同不能连。
+            """
+            team_a = ball_a["team"]
+            team_b = ball_b["team"]
+            if team_a is None or team_b is None:
+                return True     # 有一方没阵营：视作可以和任何方块连接
+            return team_a == team_b
+
         def has_same_rope_between(rope_id, ball_a, ball_b):
             """
             判断两个方块之间是否已经存在同一种绳子。
@@ -3542,8 +3560,9 @@ def main():
                                         rope_warning_ball = 点中的球
                                         rope_warning_timer = config.ROPE_WARNING_DURATION
                                         first_rope_ball = None
-                                    elif first_rope_ball["team"] == 点中的球["team"]:
-                                        # 同阵营：创建绳子，然后回到“选择绳子”界面，方便继续创建更多绳子。
+                                    elif rope_teams_compatible(first_rope_ball, 点中的球):
+                                        # 阵营相容（同阵营，或者其中一方没有阵营）：
+                                        # 创建绳子，然后回到“选择绳子”界面，方便继续创建更多绳子。
                                         create_rope(selected_rope_id,
                                                     first_rope_ball, 点中的球)
                                         rope_editor_active = True
@@ -4491,7 +4510,8 @@ def main():
                            shadow=config.VICTORY_TEXT_SHADOW, scolor=(0, 0, 0))
             # 5.6 绳子连接状态的提示：画在所有内容之上。
             # “请点击第x个方块”的普通提示保持在窗口上方；
-            # 红色警告文字则显示在最后一次点击的第二个方块上方一点。
+            # 红色警告文字则显示在最后一次点击的第二个方块上方一点
+            #（方块太大/太靠边时自动夹回窗口内，保证一定看得见，见下面）。
             if rope_editor_active and rope_mode == "connecting":
                 hint_text = (config.ROPE_CONNECT_FIRST_HINT_TEXT
                              if first_rope_ball is None
@@ -4512,6 +4532,30 @@ def main():
                 else:
                     warning_screen_x = 窗口尺寸[0] / 2
                     warning_screen_y = 84
+                # 提示文字默认画在"刚点的那个方块"上方一点。但方块又大又靠边时
+                # （例如 250 像素高的靶子贴着上墙），这个位置会跑到窗口外面，
+                # 玩家什么都看不见、只看到"请点击第 1 个方块"，像是游戏没提示。
+                # 所以这里先用 ptext.layout 量出文字的**真实大小**（字号/描边都算进去，
+                # 参数必须和下面真正画文字时一模一样），再把绘制中心夹进窗口内：
+                # 上下不能顶出窗口，也不能盖住窗口上方那行"请点击第 x 个方块"的提示
+                #（最多顶到 config.ROPE_WARNING_TOP_Y）。
+                # 小坑：ptext.layout 要求 align / shadow 显式传。
+                warning_layout = ptext.layout(
+                    rope_warning_text, pos=(0, 0), align=0, shadow=None,
+                    fontsize=config.ROPE_WARNING_FONT_SIZE,
+                    bold=True, owidth=2, ocolor=(255, 255, 255))
+                warning_text_width = max(r.right for _, r, _ in warning_layout)
+                warning_text_height = max(r.bottom for _, r, _ in warning_layout)
+                warning_half_width = warning_text_width / 2.0
+                warning_half_height = warning_text_height / 2.0
+                # 文字左/上边最少留 warning_half_* + 边距；窗口特别小时至少保证不变成负数
+                warning_min_x = warning_half_width + config.ROPE_WARNING_EDGE_MARGIN
+                warning_min_y = max(warning_half_height + config.ROPE_WARNING_EDGE_MARGIN,
+                                    warning_half_height + config.ROPE_WARNING_TOP_Y)
+                warning_max_x = max(warning_min_x, 窗口尺寸[0] - warning_min_x)
+                warning_max_y = max(warning_min_y, 窗口尺寸[1] - warning_min_y)
+                warning_screen_x = min(max(warning_screen_x, warning_min_x), warning_max_x)
+                warning_screen_y = min(max(warning_screen_y, warning_min_y), warning_max_y)
                 ptext.draw(rope_warning_text,
                            center=(warning_screen_x, warning_screen_y),
                            surf=screen,

@@ -592,10 +592,10 @@ ROPE_OPEN_BUTTON_BORDER_COLOR = (50, 80, 60)      # 按钮四周的深色边框�
 ROPE_OPEN_BUTTON_TEXT_COLOR = (20, 40, 25)        # 按钮文字的颜色
 
 # 绳子选择界面 / 连接状态界面的提示文字与颜色
-ROPE_EDITOR_HINT_TEXT = "点击一种绳子，然后依次点击 2 个同阵营方块连接"  # 绳子选择界面底部提示
+ROPE_EDITOR_HINT_TEXT = "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）"  # 绳子选择界面底部提示
 ROPE_SELECT_HINT_TEXT = "请点击选择一种绳子"        # 选择绳子阶段的提示
 ROPE_CONNECT_FIRST_HINT_TEXT = "正在连接：请点击第 1 个方块"  # 连接状态：选第 1 个方块
-ROPE_CONNECT_SECOND_HINT_TEXT = "正在连接：请点击第 2 个方块（需与第 1 个同阵营）"  # 选第 2 个方块
+ROPE_CONNECT_SECOND_HINT_TEXT = "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）"  # 选第 2 个方块
 ROPE_HINT_FONT_SIZE = 18              # 绳子界面提示文字的字号
 ROPE_HINT_COLOR = (40, 70, 50)         # 绳子界面提示文字的颜色
 ROPE_CONNECT_BG_COLOR = (225, 240, 225)  # 连接状态下面板提示条的颜色（浅绿，视觉提示）
@@ -615,6 +615,15 @@ ROPE_DUPLICATE_WARNING_TEXT = "不要重复添加绳子！"  # 重复连接同�
 ROPE_WARNING_COLOR = (220, 40, 40)             # 提示文字颜色（红色）
 ROPE_WARNING_FONT_SIZE = 22                    # 提示文字字号
 ROPE_WARNING_DURATION = 2.0                    # 提示文字停留秒数
+ROPE_WARNING_EDGE_MARGIN = 6                   # 提示文字离窗口四边至少留多少像素：
+                                               # 方块又大又靠边时（例如 250 像素高的靶子贴着上墙），
+                                               # 文字本来会被顶到窗口外面、看起来像"游戏没提示"，
+                                               # 程序会自动把它夹回窗口内，保证一定看得见。
+                                               # 想让文字离边框远一点就调大（一般不用改）。
+ROPE_WARNING_TOP_Y = 60                        # 警告文字最多往上顶到窗口的哪个高度（像素）：
+                                               # 窗口上方 32 附近还有一行"正在连接：请点击第 x 个方块"
+                                               # 的提示，警告文字不盖住它、停在它下面一点。
+                                               # 想让警告更靠上就调小（一般不用改）。
 
 # ---------- 拖动设置 ----------
 # 时间还没点"开始游戏"时，按住方块朝鼠标拖动（像素/秒）
