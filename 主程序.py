@@ -2397,6 +2397,19 @@ def main():
                     ball["connection_status"].append(other["display_name"])
             # 绳子关系变了，间接连接状态也要重新计算。
             update_indirect_connections()
+            # ---- 导线新特性①：连上以后，没阵营的一方跟着"有阵营的一方"走 ----
+            # 规则（方向是写死的）：
+            #   · 新建的是"导线"，而且**先点的那个方块有阵营、后点的那个方块没阵营**
+            #     → 后点的方块加入先点方块的阵营；
+            #   · 反过来（先点的没阵营、后点的有阵营）不做任何事；
+            #   · 两边都有阵营（能连上就说明阵营相同）或都没阵营 → 没什么可改的。
+            # 阵营一变，整条导线链（直接 + 间接）会一起同步成"先点方块的阵营"，
+            # 所以这里调一次 sync 就够了（新导线已经加进 rope_list，
+            # 所以"后点的方块"和它后面挂着的方块都在同一条链上）。
+            # 普通绳子（默认绳子0/1）没有这个特性，只管拉拽位移。
+            if rope_id == "wire":
+                if ball_a["team"] is not None and ball_b["team"] is None:
+                    sync_team_along_wires(ball_a)
 
         def apply_rope_physics(dt):
             """
@@ -2775,22 +2788,92 @@ def main():
                 surviving_balls.append(cb)
             charge_ball_list[:] = surviving_balls
 
+        def apply_team_value(ball, team_value):
+            """
+            把一个方块直接设成某个"阵营值"，并同步更新它的队伍边框。
+            这是"只改这一个方块"的低层函数，不做任何同步——把阵营同步给
+            整条导线链由 sync_team_along_wires 负责。
+
+            team_value 可能是三种东西：
+                "A"/"B"/"C"/"D"                    → 正常队伍，画队伍色边框；
+                "电极A电极阵营#123"（隐藏电极阵营） → 不画边框（隐藏阵营不显示边框）；
+                None                                → 没有阵营，不画边框。
+            """
+            ball["team"] = team_value
+            if team_value in config.TEAM_COLORS:
+                ball["team_ring"] = make_team_ring(ball, superscale)
+            else:
+                # 隐藏电极阵营和"没阵营"都不画队伍边框
+                ball["team_ring"] = None
+
+        def wire_connected_group(start_ball):
+            """
+            找出和 start_ball 用"导线"连成一串的所有方块（含它自己）：
+            直接连着的、隔着一个方块间接连着的、再隔一个的……全都算，
+            但一路上必须都是"导线"（ROPE_DEFS 里 id = "wire" 的绳子）。
+            普通绳子（默认绳子0/1）不算——它们只管拉拽位移，不参与阵营同步。
+
+            参数：start_ball —— 从哪个方块开始找
+            返回：列表，第一个元素就是 start_ball 自己。
+            """
+            group = [start_ball]
+            visited = {id(start_ball)}   # 方块是字典不能放进集合，统一用 id(球) 当编号
+            queue = [start_ball]
+            while queue:
+                current = queue.pop(0)
+                for rope in rope_list:
+                    if rope["id"] != "wire":
+                        continue        # 不是导线：跳过（阵营同步只认导线）
+                    if rope["ball_a"] is current:
+                        neighbor = rope["ball_b"]
+                    elif rope["ball_b"] is current:
+                        neighbor = rope["ball_a"]
+                    else:
+                        continue        # 这条导线不挨着 current
+                    if id(neighbor) in visited or neighbor not in 小球列表:
+                        continue        # 已经数过了 / 已经不在场上了
+                    visited.add(id(neighbor))
+                    group.append(neighbor)
+                    queue.append(neighbor)
+            return group
+
+        def sync_team_along_wires(source_ball):
+            """
+            导线新特性②：把 source_ball 当前的阵营同步给它所在的**整条导线链**
+            （用导线直接连接 + 用导线间接连接的所有方块），让整条链阵营一致。
+
+            什么时候调用：
+                · 任何一个方块的阵营发生变化时（按 A/B/C/D 编队、按 Q 离队等，
+                  统一在 set_ball_team 的末尾调用）；
+                · 新建一条导线、把"有阵营的方块"和"没阵营的方块"连起来时
+                  （见 create_rope，那时整条链要一起统一成先点方块的阵营）。
+
+            注意：链上每个方块都是"直接被设成目标阵营"，所以不存在
+            A 同步给 B、B 又同步回 A 的死循环。
+            """
+            target_team = source_ball["team"]
+            for ball in wire_connected_group(source_ball):
+                if ball["team"] == target_team:
+                    continue    # 已经是这个阵营了，不用动
+                apply_team_value(ball, target_team)
+
         def set_ball_team(ball, team):
             """
-            把一个方块设置成指定队伍。
+            把一个方块设置成指定队伍，并让它所在的整条导线链一起同步
+            （导线新特性②：链上任意一个方块的阵营变了，全链一起变）。
+
             team = "A"/"B"/"C"/"D"：正常队伍，显示队伍边框；
             team = None：如果是电极正/负极方块，就回到它自己的隐藏阵营
             （"xx电极阵营"）；普通方块则变成无队伍。
             """
             if team in config.TEAM_COLORS:
-                ball["team"] = team
-                ball["team_ring"] = make_team_ring(ball, superscale)
+                apply_team_value(ball, team)
             elif team is None and ball.get("electrode_faction"):
-                ball["team"] = ball["electrode_faction"]
-                ball["team_ring"] = None
+                apply_team_value(ball, ball["electrode_faction"])
             else:
-                ball["team"] = None
-                ball["team_ring"] = None
+                apply_team_value(ball, None)
+            # 阵营变了 → 把新阵营同步给所有"用导线直接/间接相连"的方块
+            sync_team_along_wires(ball)
 
         def apply_team_to_electrode_pair(ball, team):
             """
@@ -2819,7 +2902,15 @@ def main():
                         return ball["electrode_parent_name"]
                     if ball.get("electrode_faction_name"):
                         return ball["electrode_faction_name"]
-            return team
+            # 兜底：带着这个隐藏阵营的方块都不在场上了（比如只有"被导线同步进来"
+            # 的普通方块还活着），就从阵营 id 里还原可读名字：
+            # "电极A电极阵营#12345" → 去掉 # 编号、再去掉"电极阵营"后缀 → "电极A"。
+            # 这样胜利文字不会出现带 # 号的内部编号、也不会太长。
+            readable = str(team).split("#")[0]
+            suffix = config.ELECTRODE_FACTION_SUFFIX
+            if suffix and readable.endswith(suffix):
+                readable = readable[:-len(suffix)]
+            return readable
 
         def connect_electrode_wires():
             """
