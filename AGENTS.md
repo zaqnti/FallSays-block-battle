@@ -141,6 +141,20 @@
 - `reset_game()` 会清空 `electric_ball_list`，重开一局后正在飞的电球和所有充能加成都不复存在。
 - **已知限制**：`CHARGE_BALL_INTERVAL`（2.0 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
 
+### 正极方块"长大分裂"约定
+
+- 数值全在 `config.py` 的"正极方块长大分裂设置"一节（`POSITIVE_GROW_CHANCE` / `POSITIVE_GROW_AMOUNT` / `POSITIVE_GROW_TIMES` / `POSITIVE_CHILD_SPEED_BONUS` / `POSITIVE_CHILD_SPEED_DECAY`），主程序不用动。
+- **判定入口**：`update_charge_system` 里，正极方块每"产出一次充能球"就把自己记进 `grow_balls`，等**遍历 `小球列表` 的循环走完**再统一调 `try_positive_growth(球)`——因为分裂会往 `小球列表` 里加新方块，不能在遍历它的过程中加。**一次产出不管发了几颗球都只记一次**（用户明确要求：同时连两条导线也只算一次机会）。
+- `try_positive_growth` 只做三件事：掷 `POSITIVE_GROW_CHANCE` 的硬币 → 中了就长大一档（`apply_ball_size(球, 球["hitbox_size"] + POSITIVE_GROW_AMOUNT)`）→ 长满 `POSITIVE_GROW_TIMES` 时先 `apply_ball_size(球, 球["数据"]["size"])`（**尺寸按图鉴初始值复原**，不是减回去）、`grow_count` 清零，再 `spawn_positive_clone(球)`。
+- **`apply_ball_size(球, 新尺寸)`**：以**方块中心**为基准改尺寸（中心不动，看起来从中心往外长），要一起重算的东西：碰撞箱（`hitbox_size` / `width` / `height`）、贴图（从图鉴 `texture` 路径重新加载原图再拉伸）、两张冰染色贴图、烈焰贴图变体、buff栏格子与图标、队伍边框，最后把位置夹回 `活动范围` 内。**血量 / 攻击力 / 质量等其它属性一律不动。**
+- **`build_buff_icons(方块宽度)`**：buff栏"格子边长 + 图标缩放"的算法已抽成这个公用函数，`创建球` 与 `apply_ball_size` 共用一份——以后改格子算法只改它一处，不要在两处各写一遍。
+- **`spawn_positive_clone(母体)`**：先 `find_free_spawn_position`（随机试若干次，找一个不压墙、不和任何方块外接正方形重叠的位置；找不到就返回 None、这次不生成），再走 `创建球(..., "block_positive")` 建新方块。新方块**除阵营外全部是图鉴初始值**。
+  - **阵营**：母体有阵营 → 新方块 `apply_team_value` 成同一个；母体**没有阵营** → 现造一个新隐藏阵营（名字 = 电极名 + `ELECTRODE_FACTION_SUFFIX`，唯一 id 用新方块的 `id()` 当后缀），**母体和新方块都要进这个阵营**（母体用 `apply_team_value` + `sync_team_along_wires`，让整条导线链一起跟上、一对正负极不被拆散；新方块刚出生没导线、同步扫不到它，必须**单独再赋值一次**——这里漏过一次，实测才发现新方块停在"没阵营"）。
+  - **名字**：`电极名 + "正极" + 全局递增编号`（`clone_index`，例如"电极A正极2"）。**必须保证不重名**——绳子的 `connection_status` / `indirect_connection_status` 是按显示名字记的，重名会让连接判断出错。
+  - **冲刺速度**：新方块 `speed_bonus_left = POSITIVE_CHILD_SPEED_BONUS`，初速度大小 = `speed + 冲刺`、方向随机（照 `start_battle` 那样再来一次 `nudge_axis_aligned_direction`）。
+- **冲刺速度的衰减**：`球["speed_bonus_left"]` 每物理步减 `POSITIVE_CHILD_SPEED_DECAY * dt`（减到 0 为止），这一段写在 step_physics"速度回归"段的**状态判断之前**（冻住时也照样走表）；同时把 `speed_bonus_left` **加到巡航速度上**，所以它是靠现有的速度回归自然减速的，不要另写一套"手动改速度"的逻辑。
+- 方块字典里为此新增两个字段：`grow_count`（长大次数，只有正极方块会用到）和 `speed_bonus_left`（剩余冲刺速度，其它方块恒为 0）。
+
 ### buff栏（状态图标栏）约定
 
 - buff栏 = 显示在方块最下端的透明区域，**背景完全透明、不画格子**，只在格位正中间画不透明的状态图标；前 `BUFFBAR_ROWS_IN_BLOCK` 排贴着方块最下边画在方块内，多出来的排向下画在方块正下方（方块下边的空地）。
@@ -191,6 +205,7 @@
   - **特性②（写在 `set_ball_team` 末尾）**：任何一次阵营变化（按 A/B/C/D 编队、按 Q 离队、特性①拉进阵营）都要调 `sync_team_along_wires(源方块)`，把源方块当前的阵营同步给**整条导线链**。链上每个方块都是被直接设值，不存在 A 同步给 B、B 又同步回 A 的死循环。
   - **三个函数分工固定**：`apply_team_value(球, 阵营值)` = 只改这一个方块（含队伍边框，正常队伍画边框、隐藏电极阵营和 None 都不画）；`wire_connected_group(球)` = 沿导线做 BFS 找出整条链（直接 + 间接，含它自己）；`sync_team_along_wires(球)` = 把整条链统一成该方块的阵营。**方块阵营只能通过 `set_ball_team` 改**，不要在其他地方直接写 `球["team"] = ...`（`创建球` 里给电极正/负极初始化隐藏阵营那两处是唯一例外，那时还没有绳子）。
   - **胜利文字兜底**：`faction_display_name` 在"场上已经没有带着该隐藏阵营的方块"时，会从阵营 id 还原可读名字（去掉 `#` 唯一编号、再去掉 `config.ELECTRODE_FACTION_SUFFIX` 后缀，例如 `电极A电极阵营#12345` → `电极A`）——因为被导线同步进隐藏阵营的可能是普通方块（它没有 `electrode_parent_name`），万一它活到最后，胜利文字不能显示带 `#` 的内部编号。
+- **电极方块自动接线（新机制）**：`auto_connect_electrode_wires()`（数值见 config 的"电极方块自动接线设置" `ELECTRODE_AUTO_WIRE_RANGE`，默认 200 像素）——同阵营的电极方块（`block_positive` / `block_negative`）之间，如果**既没直接连接、也没间接连接**（各自在互不相通的绳子网络里），而且两个方块**中心的距离**小于触发距离，就自动 `create_rope("wire", a, b)` 连一条导线。判定顺序是"先挑出有阵营的电极方块 → 比阵营 → 比中心距离（最便宜先做）→ 查 `connection_status` / `indirect_connection_status` → 连"。两个都"没阵营"的方块各自算一个势力、不算同阵营，所以不连。调用点在 `step_physics` 里、`update_charge_system(dt)` **之前**（这一小步刚连上的导线同一步就能被充能机制用上），因此**只在开打之后生效**，开局前摆放方块时不会偷偷连线。用途：让正极方块分裂出的新正极方块凑近电极网络时自动接上导线（接上负极就能自己发球）。
 - **方向自动变化（重要，但尽量少干预）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长、或绕着绳子转圈时，不能再只改位置不改速度，否则会原地不动/一直转圈；但也不能强制所有方块朝同一个方向走，否则每组方块全部同方向、太无聊。`apply_rope_physics` 每步只消掉"向外拉长"的速度，并用每条绳子的 `stuck_time` 记录僵持时间；**只有两个方块确实在“原地转圈”或“整体几乎没动”时**才累计僵持时间，超过 `config.ROPE_DIRECTION_CHANGE_INTERVAL` 后，在各自原有方向附近做小角度偏转（按 `ROPE_DIRECTION_CHANGE_RATIO` 控制最大偏转角度），而不是强制同方向。两个方块整体正在匀速移动时不能触发方向变化。修改绳子物理时务必保留这个"少干预、只破僵局、不打断匀速运动"的方向。
 
 ### 碰撞系统约定
