@@ -120,13 +120,22 @@
 
 ### 充能（电极正/负极方块专属）约定
 
-- 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `CHARGE_NUM_*`），主程序不用动。
-- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（每颗球记录 `rope` / `from_ball` / `to_ball` / `progress`）。
-- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着一个还在场上的负极方块，就每 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）沿**每一条这样的导线**生成一颗蓝色充能球（同时连几个负极就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。
-- **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿“起点正极中心 ↔ 终点负极中心”的直线推进（`progress` 从 0 到 1，速度按当前中心距离换算，导线拉长也保持画面速度）；导线被删、任一端方块死亡，球自动消失。
-- **到达**：球消失，终点负极方块 `charge_count` +1；`charge_count` 达到 `charge_max` 时立刻归 0，并触发充满效果（当前设计 = 回复 `CHARGE_HEAL` 点生命、不超过最大生命；回血数字由 step_physics 的“自动检测回血”统一弹出）。
-- **显示**：`charge_count > 0` 时在方块正中间用 `CHARGE_NUM_COLOR` 蓝色数字显示次数（带 `CHARGE_NUM_OUTLINE_*` 深色描边；字号 = 方块宽 × `CHARGE_NUM_FONT_RATIO`，多位数用 `ptext.layout` 实测后自动缩小，保证不溢出方块）。
+- 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `POSITIVE_FULL_BALL_*` / `CHARGE_NUM_*`），主程序不用动。
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（每颗球记录 `rope` / `from_ball` / `to_ball` / `progress`）；正极方块"充满连发"还没发出去的那几颗球放在 `pending_charge_bursts` 里（每项 `rope` / `from_ball` / `delay`）。
+- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着还在场上的**正极或负极方块**，就每 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）沿**每一条这样的导线**生成一颗充能球（同时连几个就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。"哪些导线能发球"统一走 `charge_target_ropes(球)`（另一头必须是还在场上的 `block_positive` / `block_negative`），"真的发一颗"统一走 `spawn_charge_ball(发球方, 导线)`——**不要在别处再手写一遍这两段**。
+- **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给别的方块（负极）→ 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
+- **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿“起点方块中心 ↔ 终点方块中心”的直线推进（`progress` 从 0 到 1，速度按当前中心距离换算，导线拉长也保持画面速度）；导线被删、任一端方块死亡，球自动消失。
+- **到达**：球消失，终点方块（正极或负极）`charge_count` +1；`charge_count` 达到 `charge_max` 时立刻归 0，并按**方块类型**分叉触发充满效果：
+  - **正极方块** = 朝**随机一根**相连导线“快速连发”`POSITIVE_FULL_BALL_COUNT`（默认 2）颗球（见 `send_positive_burst`）。球不是一次全发出去，而是排进 `pending_charge_bursts`，每步 `delay -= dt`、到点才 `spawn_charge_ball`——**这样两颗球一前一后窜出去，看得见是两颗**（同时发会叠成一颗、看不出来）。
+  - **负极方块** = 回复 `CHARGE_HEAL` 点生命、不超过最大生命；回血数字由 step_physics 的“自动检测回血”统一弹出。
+- **正极方块收到球后的"再传一站"**：在到达分支的 `elif to_ball["id"] == "block_positive"` 里，按 `POSITIVE_TRIGGER_CHANCE`（默认 0.5）掷硬币，中了就沿 `charge_target_ropes` 的每条导线各发一颗，但**必须跳过这颗球来的那条导线**（`if rope is cb["rope"]: continue`）——这就是用户要的"A 让 B 触发一次生成，B 不会向 A 发新球"。只有**真的发出去了至少一颗**才把它记进 `grow_balls`（要参与"长大分裂"的产出判定）。
+- **充满效果也要参与"长大分裂"的产出判定**：第 1 段（定时产出）和第 2 段（收到球触发产出）都往**同一个 `grow_balls` 列表**里记，并把这个循环**搬到 `update_charge_system` 的最后**统一 `try_positive_growth`——因为分裂会往 `小球列表` 里加新方块，不能在遍历 `小球列表`（第 1 段）或遍历充能球（第 2 段）的中途加。**漏记就会"发了球却不长大"**。
+- **冰冻规则（和上面"正负面"一节的对应关系）**：
+  - 正极方块被冻住 → 发球倒计时暂停（照旧）；**收到球时的"再传一站"是正面效果 → 直接不做，解冻也不补做**（和负极冻住时不发电球同一种处理）；
+  - **冻住期间真的充满了** → 正极的"连发"记在 `球["pending_burst_count"]`（+1），负极的回血记 `pending_effects` 里的 `"charge_heal"`；两者的补做都在 step_physics 的解冻分支里、**必须在 `remove_status(球, "frozen")` 之后**：回血照旧由 `flush_pending_effects` 的返回值决定，连发用 `while 球["pending_burst_count"] > 0: 减 1 并 send_positive_burst(球)` 逐次补发。
+- **显示**：`charge_count > 0` 时在方块正中间用 `CHARGE_NUM_COLOR` 蓝色数字显示次数（带 `CHARGE_NUM_OUTLINE_*` 深色描边；字号 = 方块宽 × `CHARGE_NUM_FONT_RATIO`，多位数用 `ptext.layout` 实测后自动缩小，保证不溢出方块）。球色只影响球本身，次数数字不分正负、都是蓝色。
 - 充能球画在方块之上、墙壁之下（战斗效果裁切区内）；充能次数数字和冰冻数字一样走 `screen_text_queue` 直接画在实际窗口上。
+- **测试这条机制的坑（实测踩过）**：把参战的双方**编成同一队**去测充能，会让"场上只剩 1 个势力"立刻成立 → 3 秒后胜利文字出现、**整局逻辑冻住**，现场表现为"球不发、次数不动"，很容易误判成充能坏了。测这类机制要用**两个敌对势力**，并且把双方血量临时拉高（例如 `hp = max_hp = 100000`）避免半路被打死。
 - `reset_game()` 会清空 `charge_ball_list`，重开一局后所有方块的充能次数从 0 开始。
 
 ### 电球（电极负极方块专属）约定
