@@ -1011,6 +1011,50 @@ def main():
         贴图文件夹 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "textures")
         小球列表 = []
 
+        def build_buff_icons(block_width):
+            """
+            按"方块宽度"算好 buff栏的格子边长，并把状态图鉴里配了图标的那些状态，
+            提前缩放到"格子大小 × 超采样倍数"存好（画 buff栏时直接贴，不用每帧现缩）。
+            创建方块（创建球）和"方块尺寸发生变化"（apply_ball_size）都用这一份算法。
+
+            格子算法（数值见 config.py 的"buff栏（状态图标栏）设置"）：
+                格子边长 = 方块宽度 ÷ 每排格子数（BUFFBAR_COLUMNS）；
+                小方块算出来的格子可能太小、图标看不清 → 用 BUFFBAR_TILE_MIN_SIZE 兜底
+                （算出来比它还小就直接用这个最小值）；
+                大方块算出的格子太大、会盖住整个方块 → 用 BUFFBAR_TILE_MAX_SIZE 封顶
+                （算出来比它还大就直接用这个最大值；写 0 = 不封顶）。
+                没有图标的（icon = None）不加载，画 buff栏时自动跳过、不占格子。
+
+            参数：block_width —— 方块的"碰撞箱外接正方形宽度"
+            返回：(格子边长, 图标字典)；图标字典的键 = 状态 id，值 = 缩放好的图标图片。
+            """
+            tile_side = max(block_width / config.BUFFBAR_COLUMNS,
+                            config.BUFFBAR_TILE_MIN_SIZE)
+            if config.BUFFBAR_TILE_MAX_SIZE > 0:  # 0 = 不设上限（完全跟着方块成比例）
+                tile_side = min(tile_side, config.BUFFBAR_TILE_MAX_SIZE)
+            icons = {}
+            if not config.BUFFBAR_ENABLED:   # 整个 buff栏关掉时不用加载任何图标
+                return tile_side, icons
+            for sid, sdef in config.STATUS_DEFS.items():
+                icon_path = sdef.get("icon")
+                if not icon_path:
+                    continue
+                try:
+                    icon_raw = pygame.image.load(os.path.join(贴图文件夹, icon_path))
+                    # 图标默认缩放到"正好填满一个 buff栏格子"那么大；烧伤图标特殊：
+                    # 它（以及压在它上面的等级/层数小数字）想更醒目，用放大比例
+                    # config.BURN_ICON_GRID_RATIO 让它占得比格子更大（默认 1.4 倍）。
+                    icon_px = max(1, int(round(tile_side * superscale)))
+                    if sid == "burn":
+                        icon_px = max(1, int(round(
+                            tile_side * superscale * config.BURN_ICON_GRID_RATIO)))
+                    icons[sid] = pygame.transform.scale(icon_raw, (icon_px, icon_px))
+                except Exception as e:
+                    # 图标文件损坏/缺失只影响显示，不影响游戏本身
+                    print("警告：状态 {} 的 buff栏图标加载失败（{}），"
+                          "该状态不会出现在 buff栏。".format(sid, e))
+            return tile_side, icons
+
         def 创建球(显示名字, 坐标x, 坐标y, 球id):
             """
             按图鉴属性在指定位置新建一个方块，并放进 小球列表。
@@ -1160,40 +1204,9 @@ def main():
             # ---- buff栏：提前算好"这个方块 buff栏一个格子的大小"，
             # 并把状态图鉴里登记了图标的那些状态的图标贴图，提前缩放到
             # "格子大小 × 超采样倍数"存好（画 buff栏时直接贴，不用每帧现缩）。
-            # 格子大小 = 方块宽度 ÷ 每排格子数（config 里 BUFFBAR_COLUMNS 默认 3，
-            # 所以格子边长 = 方块宽 ÷ 3）。小方块算出来的格子可能太小、
-            # 图标和烧伤等级/层数数字看不清，所以再用 config 的
-            # BUFFBAR_TILE_MIN_SIZE 兜底：算出来比它还小就直接用这个最小值；
-            # 反过来，大方块算出的格子太大、图标会把方块整个盖住，所以再用
-            # config 的 BUFFBAR_TILE_MAX_SIZE 封顶：算出来比它还大就直接用这个
-            # 最大值（想不封顶就把 config 里的最大边长写成 0）。
-            # 没有图标的（icon = None）不加载，画 buff栏时自动跳过、不占格子。
-            buffbar_tile_side = max(hitbox_width / config.BUFFBAR_COLUMNS,
-                                    config.BUFFBAR_TILE_MIN_SIZE)
-            if config.BUFFBAR_TILE_MAX_SIZE > 0:  # 0 = 不设上限（完全跟着方块成比例）
-                buffbar_tile_side = min(buffbar_tile_side,
-                                        config.BUFFBAR_TILE_MAX_SIZE)
-            buff_icons = {}
-            if config.BUFFBAR_ENABLED:
-                for sid, sdef in config.STATUS_DEFS.items():
-                    icon_path = sdef.get("icon")
-                    if not icon_path:
-                        continue
-                    try:
-                        icon_raw = pygame.image.load(os.path.join(贴图文件夹, icon_path))
-                        # 图标默认缩放到"正好填满一个 buff栏格子"那么大；烧伤图标特殊：
-                        # 它（以及压在它上面的等级/层数小数字）想更醒目，用放大比例
-                        # config.BURN_ICON_GRID_RATIO 让它占得比格子更大（默认 1.4 倍）。
-                        icon_px = max(1, int(round(buffbar_tile_side * superscale)))
-                        if sid == "burn":
-                            icon_px = max(1, int(round(
-                                buffbar_tile_side * superscale * config.BURN_ICON_GRID_RATIO)))
-                        buff_icons[sid] = pygame.transform.scale(
-                            icon_raw, (icon_px, icon_px))
-                    except Exception as e:
-                        # 图标文件损坏/缺失只影响显示，不影响游戏本身
-                        print("警告：状态 {} 的 buff栏图标加载失败（{}），"
-                              "该状态不会出现在 buff栏。".format(sid, e))
+            # 具体算法（格子边长怎么算、哪些图标要加载）写在 build_buff_icons 里，
+            # 创建方块和"方块尺寸变化"（apply_ball_size）共用同一份，不会两处走样。
+            buffbar_tile_side, buff_icons = build_buff_icons(hitbox_width)
             小球列表.append({
                 "display_name": 显示名字,              # 参战名单里写的显示名字（结局显示"xx胜利了！"用）
                 "id": 球id,                              # 图鉴里的英文名字
@@ -1269,6 +1282,12 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
+                # ---- 正极方块"长大分裂"（见 config 的"正极方块长大分裂设置"） ----
+                "grow_count": 0,          # 已经"长大"了几次（0 ~ POSITIVE_GROW_TIMES-1）；
+                                          # 只有正极方块会用到，长满就复原并分裂出新方块
+                "speed_bonus_left": 0.0,  # 还剩多少"冲刺速度"（像素/秒）：新分裂出来的
+                                          # 正极方块出生时带着它，每秒递减，减到 0 就恢复正常速度；
+                                          # 其它方块永远是 0（见 step_physics 的"速度回归"段）
                 # ---- "延迟生效"效果的记账本（见 config 的"冰冻时暂停"说明） ----
                 # pending_effects = 因为被冻住而"没做成、要等解冻补做一次"的效果名单
                 #   （记的是效果名，比如 "charge_heal"=充满回血、"flame_upgrade"=烈焰升级）；
@@ -1281,6 +1300,183 @@ def main():
             })
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
+
+        def apply_ball_size(ball, new_size):
+            """
+            把一个方块改成新的尺寸，并把所有"跟尺寸有关"的东西一起重算：
+            碰撞箱、贴图、两张状态染色贴图、buff栏格子与图标、队伍边框。
+
+            改尺寸以"方块中心"为基准：不管变大还是变小，方块中心点都不动
+            （看起来是从中心往外长 / 往里缩），最后再把它夹回战斗场景内，
+            保证不会因为长大而卡进墙里。
+            注意：只改尺寸（和尺寸直接相关的东西），血量、攻击力、质量等
+            其它属性一律不动。
+
+            参数：ball —— 要改尺寸的方块；new_size —— 新的尺寸
+                  （正方形碰撞箱 = 边长；圆形碰撞箱 = 半径）
+            """
+            # 记下旧尺寸下的中心点（改完尺寸后按这个中心把方块摆回去）
+            center_x = ball["x"] + ball["hitbox_width"] / 2.0
+            center_y = ball["y"] + ball["hitbox_height"] / 2.0
+            # 新的尺寸与碰撞箱外接正方形（正方形：宽高 = 边长；圆形：宽高 = 半径 × 2）
+            ball["hitbox_size"] = new_size
+            if ball["hitbox_type"] == "square":
+                new_w = new_h = new_size
+            else:
+                new_w = new_h = new_size * 2
+            ball["hitbox_width"] = new_w
+            ball["hitbox_height"] = new_h
+            # 贴图：从图鉴登记的图片路径重新加载原图，再拉伸到"新尺寸 × 超采样倍数"
+            #（和 创建球 里一样，尺寸参数一律 int(round(...))，画面才不发虚）
+            raw_texture = pygame.image.load(
+                os.path.join(贴图文件夹, ball["数据"]["texture"]))
+            texture = pygame.transform.scale(
+                raw_texture, (int(round(new_w * superscale)),
+                              int(round(new_h * superscale))))
+            ball["texture"] = texture
+            ball["texture_chilled"] = make_ice_tint(
+                texture, config.STATUS_DEFS["ice_slow"]["tint_ratio"])
+            ball["texture_frozen"] = make_ice_tint(
+                texture, config.STATUS_DEFS["frozen"]["tint_ratio"])
+            # 烈焰升级的贴图变体（只有火焰方块有；这里照同一条规矩重做一份，
+            # 免得以后别的方块也长大时忘了它）
+            flame_textures = []
+            if ball["id"] == "block_fire":
+                for flame_up in config.FLAME_UPGRADE:
+                    flame_textures.append(make_flame_glow_texture(
+                        texture,
+                        flame_up.get("glow_radius", 0.0),
+                        flame_up.get("glow_strength", 0.0)))
+            ball["flame_textures"] = flame_textures
+            # buff栏格子大小和图标（和 创建球 共用 build_buff_icons 一份算法）
+            tile_side, icons = build_buff_icons(new_w)
+            ball["buffbar_tile_side"] = tile_side
+            ball["buff_icons"] = icons
+            # 队伍边框：编了 A/B/C/D 队的方块要按新尺寸重画一圈边框
+            #（隐藏电极阵营和没阵营的方块本来就不画边框，make_team_ring 会返回 None）
+            ball["team_ring"] = make_team_ring(ball, superscale)
+            # 位置：按旧中心点摆回新尺寸的方块，再夹回战斗场景（不压墙）
+            ball["x"] = center_x - new_w / 2.0
+            ball["y"] = center_y - new_h / 2.0
+            ball["x"] = max(活动范围.left,
+                            min(活动范围.right - new_w, ball["x"]))
+            ball["y"] = max(活动范围.top,
+                            min(活动范围.bottom - new_h, ball["y"]))
+
+        def find_free_spawn_position(width, height, tries=200):
+            """
+            在战斗场景里随机找一个"放得下"的位置：不压四周的墙、
+            也不和场上任何方块（按外接正方形）重叠。
+
+            参数：width/height —— 要放的方块的外接正方形宽高
+                  tries —— 最多随机试多少次
+            返回：(x, y)（碰撞箱左上角）；试满还没找到就返回 None（这次就不生成）。
+            """
+            if width > 活动范围.width or height > 活动范围.height:
+                return None      # 方块比整个场地还大，怎么放都放不下
+            for _ in range(tries):
+                x = random.uniform(活动范围.left, 活动范围.right - width)
+                y = random.uniform(活动范围.top, 活动范围.bottom - height)
+                new_rect = pygame.Rect(int(x), int(y), int(width), int(height))
+                blocked = False
+                for ball in 小球列表:
+                    if new_rect.colliderect(pygame.Rect(
+                            int(ball["x"]), int(ball["y"]),
+                            int(ball["hitbox_width"]), int(ball["hitbox_height"]))):
+                        blocked = True
+                        break
+                if not blocked:
+                    return (x, y)
+            return None
+
+        def spawn_positive_clone(parent):
+            """
+            正极方块"长大满若干次"后调用：在场上随机找个放得下的位置，
+            生成一个全新的正极方块（"长大分裂"机制，见 config 的设置一节）。
+
+            新方块：
+                · 除阵营外所有属性都是图鉴初始值（尺寸、血量、攻击力、速度……）；
+                · 阵营跟母体一样；
+                · 母体"没有阵营"时：现造一个只属于它们俩的隐藏电极阵营
+                  （名字 = 母体的电极名 + 电极阵营后缀），母体和它一起进这个阵营；
+                · 出生时带一段"冲刺速度"（比正常速度快一截，之后逐渐恢复正常）。
+
+            参数：parent —— 分裂出它的那个正极方块
+            返回：新生成的正极方块；场上实在找不到空位时返回 None（这次不生成）。
+            """
+            nonlocal clone_index
+            # 新方块按图鉴初始尺寸占位置（"除阵营外所有属性都为初始值"）
+            初始尺寸 = config.小球图鉴["block_positive"]["size"]
+            if config.小球图鉴["block_positive"]["hitbox_type"] == "square":
+                初始宽 = 初始高 = 初始尺寸
+            else:
+                初始宽 = 初始高 = 初始尺寸 * 2
+            position = find_free_spawn_position(初始宽, 初始高)
+            if position is None:
+                return None      # 场上挤满了，这次就不生成（母体照样已经复原）
+            # 显示名字 = 电极名 + "正极" + 编号。编号是全游戏递增的，保证不重名——
+            # 绳子的"连接状态"是按显示名字记的，重名会让连接判断出错。
+            clone_index += 1
+            base_name = parent.get("electrode_parent_name") or parent["display_name"]
+            clone = 创建球(base_name + "正极" + str(clone_index),
+                          position[0], position[1], "block_positive")
+            # 继承"来自哪个电极方块"的信息（隐藏阵营胜利时显示的名字要用它）
+            clone["electrode_parent_name"] = parent.get("electrode_parent_name")
+            if parent["team"] is None:
+                # 母体没有阵营：现造一个"只属于它们俩"的隐藏电极阵营。
+                # 唯一 id 用新方块的 id 当后缀（和 创建球 里生成一对极方块时同一套做法）。
+                faction_name = base_name + config.ELECTRODE_FACTION_SUFFIX
+                faction_key = faction_name + "#" + str(id(clone))
+                for ball in (parent, clone):
+                    ball["electrode_faction"] = faction_key
+                    ball["electrode_faction_name"] = faction_name
+                apply_team_value(parent, faction_key)
+                # 按"导线阵营同步"规则，母体所在的整条导线链一起跟上——
+                # 这样一对正/负极不会被拆到两个阵营里去。
+                sync_team_along_wires(parent)
+                # 新方块刚出生、还没连任何导线，上面的同步扫不到它，
+                # 所以它要单独进这个新阵营（它和母体就是这个阵营的全部成员）。
+                apply_team_value(clone, faction_key)
+            else:
+                # 母体有阵营：新方块直接加入母体所在的阵营
+                clone["electrode_faction"] = parent.get("electrode_faction")
+                clone["electrode_faction_name"] = parent.get("electrode_faction_name")
+                apply_team_value(clone, parent["team"])
+            # 出生冲刺：初速度 = 正常速度 + 冲刺速度，方向随机；
+            # 多出来的那一份由 step_physics 的"速度回归"段每秒递减，减到 0 就恢复正常。
+            clone["speed_bonus_left"] = config.POSITIVE_CHILD_SPEED_BONUS
+            dash_speed = clone["speed"] + config.POSITIVE_CHILD_SPEED_BONUS
+            angle = random.uniform(0, 2 * math.pi)
+            clone["vx"] = dash_speed * math.cos(angle)
+            clone["vy"] = dash_speed * math.sin(angle)
+            nudge_axis_aligned_direction(clone)   # 正好是正横/正竖时偏一点，防止直线来回
+            return clone
+
+        def try_positive_growth(ball):
+            """
+            正极方块"长大分裂"的判定（数值全在 config 的"正极方块长大分裂设置"里）：
+                1. 每"产出一次充能球"后调用一次：按 POSITIVE_GROW_CHANCE（默认 50%）
+                   掷一次硬币，没中就直接返回（什么都不做，体型保持原样）；
+                2. 中了就"长大一次"：尺寸 +POSITIVE_GROW_AMOUNT（碰撞箱、贴图一起
+                   变大，质量/血量/攻击力不变），长大次数 +1；
+                3. 长大次数满 POSITIVE_GROW_TIMES（默认 5）时：体型**立刻恢复成图鉴
+                   初始尺寸**，长大次数清零，并生成一个同阵营的新正极方块
+                   （见 spawn_positive_clone，找不到空位就不生成）。
+
+            参数：ball —— 刚产出过充能球的正极方块
+            """
+            if random.random() >= config.POSITIVE_GROW_CHANCE:
+                return          # 这次没中：不长大，保持原样
+            ball["grow_count"] += 1
+            if ball["grow_count"] >= config.POSITIVE_GROW_TIMES:
+                # 长满 5 次：体型复原（回到图鉴初始尺寸）+ 分裂出一个新正极方块
+                apply_ball_size(ball, ball["数据"]["size"])
+                ball["grow_count"] = 0
+                spawn_positive_clone(ball)
+            else:
+                # 还没满：往大里长一档
+                apply_ball_size(ball,
+                                ball["hitbox_size"] + config.POSITIVE_GROW_AMOUNT)
 
         # 根据参战名单把所有方块都做出来（每个方块装进一个"盒子"（Python 里叫字典））
         for 显示名字, 坐标, 球id in 参战名单:
@@ -2234,12 +2430,24 @@ def main():
             #（减速、冻住），这里跳过，不干扰状态效果。
             if 已开始:
                 for 球 in 小球列表:
+                    # 【冲刺速度】新分裂出来的正极方块，出生时带着一份"额外速度"
+                    #（config 的 POSITIVE_CHILD_SPEED_BONUS），这份额外速度每秒减少
+                    # POSITIVE_CHILD_SPEED_DECAY，减到 0 就"恢复正常速度"。
+                    # 放在状态判断之前：被冻住时也照样在走表，解冻后不会还留着一大截冲刺。
+                    if 球["speed_bonus_left"] > 0.0:
+                        球["speed_bonus_left"] = max(
+                            0.0,
+                            球["speed_bonus_left"]
+                            - config.POSITIVE_CHILD_SPEED_DECAY * dt)
                     if has_status(球, "ice_slow") or has_status(球, "frozen"):
                         continue   # 状态在管速度，不回归
                     当前速度 = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
                     if 当前速度 <= 0.001:
                         continue    # 已经静止（比如开局前），没什么可回归的
                     巡航速度 = 球["speed"]   # 本局航行速度（开局=图鉴 speed，烈焰升级会提升它）
+                    # 冲刺速度：新分裂的正极方块多出来的那一份（随时间递减到 0），
+                    # 加到巡航速度上，它就真的会先快后慢、最后回到正常速度。
+                    巡航速度 += 球["speed_bonus_left"]
                     # 充能加成（负极方块收到充能球后的 1.2 秒内）：巡航速度再 +10
                     # （加成数值在 config.STATUS_DEFS["charge_boost"] 里调）。
                     # 因为速度回归就是朝"巡航速度"收敛的，所以加了这 10 点之后，
@@ -2257,6 +2465,10 @@ def main():
 
             # --- 绳子：更新长度，并施加拉力 / 最大长度限制 / 断裂判定 ---
             apply_rope_physics(dt)
+
+            # --- 电极方块自动接线：同阵营的电极方块靠近到一定距离就自动连导线 ---
+            # 放在充能机制之前：这一小步刚连上的导线，同一步里就能被充能机制用上。
+            auto_connect_electrode_wires()
 
             # --- 充能机制：正极方块定期生成充能球，球沿导线飞向负极方块并充能 ---
             # 放在绳子物理之后：绳子刚刚更新完，球用的是这一小步最新的导线（实际是
@@ -2391,6 +2603,14 @@ def main():
         # 每颗电球记录：发射者的阵营（判断谁是敌人）、当前位置和方向、
         # 锁定的目标方块、还剩多少秒"锁定追踪"。
         electric_ball_list = []
+
+        # ---------- 第八点五九步：准备"正极方块长大分裂"机制 ----------
+        # 正极方块每产出一颗充能球后有概率长大（数值见 config 的"正极方块长大分裂设置"），
+        # 长满若干次就"体型复原 + 生成一个新正极方块"。这里只准备一个"新方块编号"：
+        # 每次分裂出来的新正极方块都按这个编号起名（"电极A正极2"、"电极A正极3"……），
+        # 编号全游戏递增，保证不会和别的方块重名——绳子的"连接状态"是按
+        # 显示名字记的，一旦重名，连接/间接连接的判断就会出错。
+        clone_index = 0
 
         def spawn_fire_zone(creator, center_x, center_y, from_wall):
             """
@@ -2909,6 +3129,56 @@ def main():
                 surviving_balls.append(eb)
             electric_ball_list[:] = surviving_balls
 
+        def auto_connect_electrode_wires():
+            """
+            电极方块"自动接线"（新机制，数值见 config 的"电极方块自动接线设置"）：
+
+            同阵营的电极方块（正极 block_positive / 负极 block_negative）之间，
+            如果两个方块"还没有直接连接、也没有间接连接"（也就是各自待在不同的
+            绳子网络里），而且它们**中心的距离**小于 config.ELECTRODE_AUTO_WIRE_RANGE
+            （默认 200 像素），就自动在它们之间连一条"导线"。
+
+            用途：正极方块分裂出来的新正极方块会在场上乱跑，一旦凑近同阵营的
+            电极方块，就会自动接上导线、并进电极网络（如果接上的是负极方块，
+            它以后也能自己发球了）。
+
+            判定细节：
+                · 只处理"有阵营"的电极方块：两个都"没阵营"的方块各自算一个势力，
+                  不算同阵营，不连（一边有一边没有更不连）；
+                · 已经直接连着 / 间接连着的两个方块会跳过，不会重复连线；
+                · 每次物理步都可能连成一条，连完的那一对下一步就"已经连着了"，
+                  所以不会反复连；
+                · 这个判定只在开打之后做（它由 step_physics 调用），
+                  开局前摆放方块时不会偷偷连线。
+            """
+            # 先把场上"有阵营的电极方块"挑出来（正极和负极都算）
+            poles = [b for b in 小球列表
+                     if b["id"] in ("block_positive", "block_negative")
+                     and b["team"] is not None]
+            if len(poles) < 2:
+                return           # 不到两个，没什么可连的
+            for i in range(len(poles)):
+                for j in range(i + 1, len(poles)):
+                    a = poles[i]
+                    b = poles[j]
+                    if a["team"] != b["team"]:
+                        continue                 # 阵营不同：不连
+                    # 先做最便宜的距离判定（中心距离），远了直接跳过
+                    a_cx = a["x"] + a["hitbox_width"] / 2.0
+                    a_cy = a["y"] + a["hitbox_height"] / 2.0
+                    b_cx = b["x"] + b["hitbox_width"] / 2.0
+                    b_cy = b["y"] + b["hitbox_height"] / 2.0
+                    if (math.hypot(b_cx - a_cx, b_cy - a_cy)
+                            > config.ELECTRODE_AUTO_WIRE_RANGE):
+                        continue                 # 还没靠近：不连
+                    # 已经直接连接 / 间接连接的，跳过（不重复连线）
+                    if (b["display_name"] in a["connection_status"]
+                            or b["display_name"] in a["indirect_connection_status"]):
+                        continue
+                    # 三个条件都满足：连一条导线
+                    #（create_rope 内部会重算连接状态、间接连接状态）
+                    create_rope("wire", a, b)
+
         def update_charge_system(dt):
             """
             充能机制的主逻辑（每个物理步调用一次，见 step_physics）：
@@ -2924,6 +3194,7 @@ def main():
                （回血数字由 step_physics 结尾的“自动检测回血”统一弹出）。
             """
             # ---- 1. 正极方块计时：到时间就沿每条“尽头是负极方块”的导线生成一颗球 ----
+            grow_balls = []   # 这一步"产出了充能球"的正极方块（等下统一掷长大判定）
             for ball in 小球列表:
                 # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
                 if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
@@ -2968,6 +3239,16 @@ def main():
                             "to_ball": other,    # 终点：负极方块
                             "progress": 0.0,     # 已经飞过的比例：0 = 起点，1 = 到达终点
                         })
+                    # 这一次"产出"没中/中了长大，等这一步的循环走完再统一判定：
+                    # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
+                    # 的过程中加（会打乱这一步的遍历）。
+                    # 注意：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
+                    # 同时连两条导线一次发两颗球时，也只算一次机会。
+                    grow_balls.append(ball)
+
+            # 这一步产出过充能球的正极方块，统一掷"长大"判定
+            for ball in grow_balls:
+                try_positive_growth(ball)
 
             # ---- 2. 充能球飞行：按速度沿导线推进；到终点就充能并消失 ----
             surviving_balls = []   # 这一步结束后还留在场上的球（到达的球不加进来 = 消失）
