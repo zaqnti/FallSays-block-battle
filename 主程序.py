@@ -1297,6 +1297,10 @@ def main():
                 # 解冻那一刻由 flush_pending_effects 一次性补做完并清空。
                 "pending_effects": [],
                 "pending_heal_hp": 0.0,
+                # 正极方块专属：被冻住期间"充满"欠下的"快速连发"次数。
+                # 冻住时充满一次就 +1，解冻那一刻由 step_physics 的解冻分支
+                # 一次性补发出去（和"充满回血"同一种"冻结结束后生效"处理）。
+                "pending_burst_count": 0,
             })
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
@@ -1992,6 +1996,13 @@ def main():
                             if 球["hp"] < 球["max_hp"]:
                                 球["hp"] = min(球["max_hp"],
                                                球["hp"] + config.CHARGE_HEAL)
+                        # 正极方块冻住期间"充满"欠下的"快速连发"：也在这里补发
+                        #（可能欠了不止一次，就一次一次补出来）。
+                        # 同样必须等"frozen 状态已经移除"之后再做，否则连发会被
+                        # 认为"还冻着"、又记回账上。
+                        while 球["pending_burst_count"] > 0:
+                            球["pending_burst_count"] -= 1
+                            send_positive_burst(球)
                     else:
                         # 还没解冻：撞飞获得的速度随时间衰减
                         # （每秒钟减 params["knock_decay_rate"]，减成 0 就停下）
@@ -2595,6 +2606,13 @@ def main():
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
 
+        # 正极方块"充满连发"的待发队列：正极方块次数攒满时，要朝随机一根导线
+        # 快速连发几颗充能球（见 config 的 POSITIVE_FULL_BALL_*）。第 2 颗及以后
+        # 先排进这个队列，每物理步倒计时，到点才真的发出去——
+        # 这样两颗球一前一后窜出去，画面上看得见是"两颗"而不是叠成一颗。
+        # 每项：{"rope": 从哪条导线发, "from_ball": 谁发, "delay": 还剩几秒发}
+        pending_charge_bursts = []
+
         # ---------- 第八点五八步：准备"电球"（电极负极方块专属机制） ----------
         # 电球 = 负极方块在"1.2 秒内第二次收到充能球"时，朝最近的敌方方块发射的
         # 一颗金色小球（负极方块唯一的攻击手段）。数值（速度 100、伤害 20、
@@ -3179,6 +3197,77 @@ def main():
                     #（create_rope 内部会重算连接状态、间接连接状态）
                     create_rope("wire", a, b)
 
+        def charge_target_ropes(ball):
+            """
+            找出某个正极方块现在"能往哪几条导线发球"：
+            一头是它自己、另一头是**还在场上的可充能方块**（正极或负极）的"导线"。
+            普通绳子（默认绳子0/1）不算；对面方块已经死了的导线也不算。
+            """
+            ropes = []
+            for rope in rope_list:
+                if rope["id"] != "wire":
+                    continue
+                if rope["ball_a"] is ball:
+                    other = rope["ball_b"]
+                elif rope["ball_b"] is ball:
+                    other = rope["ball_a"]
+                else:
+                    continue
+                if other["id"] not in ("block_positive", "block_negative"):
+                    continue        # 对面不是正/负极方块：这条导线不能用来充能
+                if other not in 小球列表:
+                    continue        # 对面已经不在场上了
+                ropes.append(rope)
+            return ropes
+
+        def spawn_charge_ball(from_ball, rope):
+            """
+            沿着一条导线，从 from_ball（正极方块）发一颗充能球出去。
+            球的"颜色"不用记在这里：画画面时看"球的终点是不是正极方块"来决定，
+            终点是正极方块就画成黄色、否则画成蓝色（见 config 的 CHARGE_BALL_POSITIVE_*）。
+            """
+            other = (rope["ball_b"] if rope["ball_a"] is from_ball
+                     else rope["ball_a"])
+            charge_ball_list.append({
+                "rope": rope,        # 沿着哪条导线飞（画图、判断球还在不在都用它）
+                "from_ball": from_ball,  # 起点：发球的正极方块
+                "to_ball": other,    # 终点：接球的正极/负极方块
+                "progress": 0.0,     # 已经飞过的比例：0 = 起点，1 = 到达终点
+            })
+
+        def send_positive_burst(ball):
+            """
+            正极方块"充满"（次数攒到上限）时要做的事：朝**随机一根**和它相连的
+            导线"快速连发"几颗充能球（颗数 / 间隔见 config 的 POSITIVE_FULL_BALL_*）。
+
+            球不是立刻全发出去，而是先排进 pending_charge_bursts 待发队列，
+            由 update_charge_system 每步倒计时、到点再真的发出去——这样两颗球
+            会一前一后窜出去，看得见是"两颗"，而不是叠在一起像一颗。
+            """
+            ropes = charge_target_ropes(ball)
+            if not ropes:
+                return          # 一根可用的导线都没有：没地方发
+            rope = random.choice(ropes)
+            for i in range(config.POSITIVE_FULL_BALL_COUNT):
+                pending_charge_bursts.append({
+                    "rope": rope,               # 从哪条导线发出去
+                    "from_ball": ball,          # 谁发的（正极方块）
+                    "delay": i * config.POSITIVE_FULL_BALL_GAP,  # 第几颗就等几个间隔
+                })
+
+        def trigger_positive_full_burst(ball):
+            """
+            正极方块"充满效果"的入口（次数攒到上限时调用）。
+
+            冰冻规则（"冰冻时暂停 / 冻结结束后生效"）：连发充能球是**正面效果**——
+            方块被冻住时先不做，但也不白费：在 球["pending_burst_count"] 上记一笔，
+            等解冻那一刻由 step_physics 的解冻分支补发（和"充满回血"同一种处理）。
+            """
+            if has_status(ball, "frozen"):
+                ball["pending_burst_count"] += 1
+                return
+            send_positive_burst(ball)
+
         def update_charge_system(dt):
             """
             充能机制的主逻辑（每个物理步调用一次，见 step_physics）：
@@ -3199,21 +3288,10 @@ def main():
                 # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
                 if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
                     continue
-                # 找出所有“一头是它自己、另一头是还在场上的负极方块”的导线。
-                # 只认 id = "wire" 的“导线”；普通绳子（默认绳子0/1）不算。
-                target_ropes = []
-                for rope in rope_list:
-                    if rope["id"] != "wire":
-                        continue
-                    if rope["ball_a"] is ball:
-                        other = rope["ball_b"]
-                    elif rope["ball_b"] is ball:
-                        other = rope["ball_a"]
-                    else:
-                        continue
-                    if other["id"] != "block_negative" or other not in 小球列表:
-                        continue
-                    target_ropes.append(rope)
+                # 找出所有"一头是它自己、另一头是还在场上的可充能方块
+                #（正极方块或负极方块）"的导线。只认 id = "wire" 的"导线"；
+                # 普通绳子（默认绳子0/1）不算。判定统一走 charge_target_ropes。
+                target_ropes = charge_target_ropes(ball)
                 if not target_ropes:
                     # 没有可用的导线：倒计时清零。以后重新连上导线时，
                     # 要重新等满一个完整间隔才会发出第一颗球。
@@ -3228,17 +3306,11 @@ def main():
                 ball["charge_timer"] += dt
                 if ball["charge_timer"] >= config.CHARGE_BALL_INTERVAL:
                     # 攒满一个间隔：倒计时减去一个间隔（多出来的零头保留），
-                    # 然后沿每一条目标导线各生成一颗充能球。
+                    # 然后沿每一条目标导线各生成一颗充能球
+                    #（球是蓝色还是黄色，看对面接球的是负极还是正极方块）。
                     ball["charge_timer"] -= config.CHARGE_BALL_INTERVAL
                     for rope in target_ropes:
-                        other = (rope["ball_b"] if rope["ball_a"] is ball
-                                 else rope["ball_a"])
-                        charge_ball_list.append({
-                            "rope": rope,        # 沿着哪条导线飞（画图、判断球还在不在都用它）
-                            "from_ball": ball,   # 起点：正极方块
-                            "to_ball": other,    # 终点：负极方块
-                            "progress": 0.0,     # 已经飞过的比例：0 = 起点，1 = 到达终点
-                        })
+                        spawn_charge_ball(ball, rope)
                     # 这一次"产出"没中/中了长大，等这一步的循环走完再统一判定：
                     # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
                     # 的过程中加（会打乱这一步的遍历）。
@@ -3246,9 +3318,21 @@ def main():
                     # 同时连两条导线一次发两颗球时，也只算一次机会。
                     grow_balls.append(ball)
 
-            # 这一步产出过充能球的正极方块，统一掷"长大"判定
-            for ball in grow_balls:
-                try_positive_growth(ball)
+            # ---- 1.5 "充满连发"的待发队列：到点就把排队的球真正发出去 ----
+            # 正极方块充满时是"快速连发几颗球"，第 2 颗及以后先排在这里等一会儿，
+            # 这样画面上能看见两颗球一前一后窜出去（同时发会叠成一颗、看不出来）。
+            still_pending = []   # 这一步结束后还要继续等的（发出去的、作废的都不加回来）
+            for item in pending_charge_bursts:
+                # 发球的方块死了 / 导线被删了 → 这颗球作废，不用再等了
+                if (item["from_ball"] not in 小球列表
+                        or item["rope"] not in rope_list):
+                    continue
+                item["delay"] -= dt
+                if item["delay"] <= 0:
+                    spawn_charge_ball(item["from_ball"], item["rope"])
+                else:
+                    still_pending.append(item)
+            pending_charge_bursts[:] = still_pending
 
             # ---- 2. 充能球飞行：按速度沿导线推进；到终点就充能并消失 ----
             surviving_balls = []   # 这一步结束后还留在场上的球（到达的球不加进来 = 消失）
@@ -3273,17 +3357,23 @@ def main():
                     # 导线被拉长时进度走得慢一些，球在画面上的速度保持不变。
                     cb["progress"] += config.CHARGE_BALL_SPEED * dt / dist
                 if cb["progress"] >= 1.0:
-                    # 到达负极方块：充能次数 +1
+                    # 到达对面的方块（正极或负极）：充能次数 +1
                     to_ball["charge_count"] += 1
                     if (to_ball["charge_max"] > 0
                             and to_ball["charge_count"] >= to_ball["charge_max"]):
                         # 达到上限：次数立刻归 0（从 0 重新数），并触发充满效果。
                         to_ball["charge_count"] = 0
-                        # 当前充满效果 = 回复生命（不会超过最大生命；满血时不回、不弹数字）
-                        # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被冻住时
-                        # 先不回，记在账上（pending_effects），解冻那一刻补做一次——
-                        # 所以"冻住时充满"不会白充，只是晚一点到手。
-                        if config.CHARGE_HEAL > 0:
+                        if to_ball["id"] == "block_positive":
+                            # 正极方块的充满效果 = 朝随机一根相连的导线"快速连发几颗球"
+                            #（冰冻规则：连发是正面效果，冻住时先记账、解冻再补发，
+                            #  见 trigger_positive_full_burst）
+                            trigger_positive_full_burst(to_ball)
+                        elif config.CHARGE_HEAL > 0:
+                            # 负极方块的充满效果 = 回复生命（不会超过最大生命；
+                            # 满血时不回、不弹数字）。
+                            # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被
+                            # 冻住时先不回，记在账上（pending_effects），解冻那一刻
+                            # 补做一次——所以"冻住时充满"不会白充，只是晚一点到手。
                             if has_status(to_ball, "frozen"):
                                 if "charge_heal" not in to_ball["pending_effects"]:
                                     to_ball["pending_effects"].append("charge_heal")
@@ -3297,7 +3387,6 @@ def main():
                     #   · 身上已经带着加成 → 说明这是"1.2 秒内第二次"收到球：
                     #     把加成的剩余时间重新数满（set_status 会覆盖成新的），
                     #     并朝最近的敌方方块发射一颗电球。
-                    # 只有负极方块有这套待遇（charge_ball 也只飞向负极方块）。
                     # 冰冻规则（"冰冻时暂停"）：下面的"充能加成 + 发电球"都是
                     # **正面效果**，负极方块被冻住时全部不生效——球被接住后直接
                     # 消失，什么也不发生（充能次数上面已经照常 +1 了）。
@@ -3309,9 +3398,39 @@ def main():
                                    config.NEGATIVE_BOOST_SECONDS)
                         if already_boosted:
                             fire_electric_ball(to_ball)
+                    elif to_ball["id"] == "block_positive":
+                        # ---- 正极方块收到充能球：有概率"立刻再生成一次充能球" ----
+                        # 这是新机制：正极方块被别的正极方块充能时，有
+                        # POSITIVE_TRIGGER_CHANCE（默认 50%）的概率当场再发一轮球，
+                        # 相当于"电顺着导线又往下传了一站"。
+                        # 唯一的限制：**不发回这颗球来的那条导线**——
+                        # A 让 B 触发一次生成，B 不会把新球发回给 A（免得两个正极
+                        # 方块你一发我一发、永远弹下去）。
+                        # 冰冻规则（"冰冻时暂停"）：这也是正面效果，冻住时不做
+                        #（和负极冻住时不发电球同一种处理，解冻也不补做）。
+                        if has_status(to_ball, "frozen"):
+                            continue
+                        if random.random() < config.POSITIVE_TRIGGER_CHANCE:
+                            triggered = False
+                            for rope in charge_target_ropes(to_ball):
+                                if rope is cb["rope"]:
+                                    continue    # 不发回"这颗球来的那条导线"
+                                spawn_charge_ball(to_ball, rope)
+                                triggered = True
+                            # 真的发出去了才算"产出一次"（要被记进长大判定）
+                            if triggered:
+                                grow_balls.append(to_ball)
                     continue    # 到达的球消失（不再加进 surviving_balls）
                 surviving_balls.append(cb)
             charge_ball_list[:] = surviving_balls
+
+            # ---- 3. 这一步"产出过充能球"的正极方块，统一掷"长大"判定 ----
+            # 放在整个函数的最后：因为"长满分裂"会往 小球列表 里加新方块，
+            # 不能在遍历 小球列表（第 1 段）或遍历充能球（第 2 段）的过程中加。
+            # 第 1 段的"定时产出"和第 2 段的"收到球触发产出"都记进 grow_balls，
+            # 在这里一起判定（同一步里既定时产出、又被触发时只算两次机会）。
+            for ball in grow_balls:
+                try_positive_growth(ball)
 
         def apply_team_value(ball, team_value):
             """
@@ -3915,6 +4034,7 @@ def main():
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
             fire_zone_list[:] = []    # 地面火焰区全部熄灭
             charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
+            pending_charge_bursts[:] = []  # 正极方块"充满连发"还没发出去的球也一起作废
             electric_ball_list[:] = []  # 正在飞的电球也全部清掉（负极方块的加成/电球重新开始）
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
@@ -4492,11 +4612,14 @@ def main():
                         color=config.CHARGE_NUM_COLOR,
                         owidth=config.CHARGE_NUM_OUTLINE_WIDTH,
                         ocolor=config.CHARGE_NUM_OUTLINE_COLOR)
-            # 3.1 画充能球：正极方块沿导线发出的蓝色充能球。
-            #     画在方块的上面一层，所以球从正极方块中心出来、一路飞到负极方块
-            #     中心的过程都看得见（到达后球消失并给负极方块充能 1 次）。
+            # 3.1 画充能球：正极方块沿导线发出的充能球。
+            #     画在方块的上面一层，所以球从正极方块中心出来、一路飞到对面方块
+            #     中心的过程都看得见（到达后球消失并给对方充能 1 次）。
             #     球的位置 = 起点和终点中心连线上按 progress（0~1）插值出来的点，
             #     和画导线用的是同一条线，看起来就是"沿着导线移动"。
+            #     颜色规则（只是做区分，规则完全一样）：
+            #       终点是**正极方块** → 画成黄色（CHARGE_BALL_POSITIVE_* 三个颜色）；
+            #       终点是别的方块（负极方块） → 画成默认的蓝色（CHARGE_BALL_* 三个颜色）。
             for cb in charge_ball_list:
                 from_ball = cb["from_ball"]
                 to_ball = cb["to_ball"]
@@ -4511,11 +4634,20 @@ def main():
                          * superscale)
                 to_cy = ((to_ball["y"] + to_ball["hitbox_height"] / 2.0)
                          * superscale)
-                t = cb["progress"]   # 0 = 在正极方块中心，1 = 在负极方块中心
+                t = cb["progress"]   # 0 = 在起点方块中心，1 = 在终点方块中心
                 ball_x = from_cx + (to_cx - from_cx) * t
                 ball_y = from_cy + (to_cy - from_cy) * t
-                # 由外到内画三层同心圆：浅蓝光晕 → 蓝色球体 → 接近白色的中心高光，
-                # 看起来就是一颗发蓝光的小球（画布坐标要 × superscale）。
+                # 按"这颗球要送给谁"挑颜色：送给正极方块用黄色，其余用蓝色
+                if to_ball["id"] == "block_positive":
+                    glow_color = config.CHARGE_BALL_POSITIVE_GLOW_COLOR
+                    body_color = config.CHARGE_BALL_POSITIVE_COLOR
+                    core_color = config.CHARGE_BALL_POSITIVE_CORE_COLOR
+                else:
+                    glow_color = config.CHARGE_BALL_GLOW_COLOR
+                    body_color = config.CHARGE_BALL_COLOR
+                    core_color = config.CHARGE_BALL_CORE_COLOR
+                # 由外到内画三层同心圆：外圈光晕 → 球体 → 接近白色的中心高光，
+                # 看起来就是一颗发光的小球（画布坐标要 × superscale）。
                 glow_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
                                                * superscale * 1.7)))
                 ball_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
@@ -4523,11 +4655,11 @@ def main():
                 core_radius = max(1, int(round(config.CHARGE_BALL_RADIUS
                                                * superscale * 0.45)))
                 ball_pos = (int(round(ball_x)), int(round(ball_y)))
-                pygame.draw.circle(internal_screen, config.CHARGE_BALL_GLOW_COLOR,
+                pygame.draw.circle(internal_screen, glow_color,
                                    ball_pos, glow_radius)
-                pygame.draw.circle(internal_screen, config.CHARGE_BALL_COLOR,
+                pygame.draw.circle(internal_screen, body_color,
                                    ball_pos, ball_radius)
-                pygame.draw.circle(internal_screen, config.CHARGE_BALL_CORE_COLOR,
+                pygame.draw.circle(internal_screen, core_color,
                                    ball_pos, core_radius)
             # 3.12 画电球：负极方块在"1.2 秒内第二次收到充能球"时发射的金色电球。
             #      画在方块的上面一层、墙壁的下面一层（和充能球同一层），
