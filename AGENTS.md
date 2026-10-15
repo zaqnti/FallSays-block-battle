@@ -121,13 +121,20 @@
 ### 充能（电极正/负极方块专属）约定
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `POSITIVE_FULL_BALL_*` / `CHARGE_NUM_*`），主程序不用动。
-- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（每颗球记录 `rope` / `from_ball` / `to_ball` / `progress`）；正极方块"充满连发"还没发出去的那几颗球放在 `pending_charge_bursts` 里（每项 `rope` / `from_ball` / `delay`）。
-- **生成**：正极方块只要通过 `ROPE_DEFS` 里 id = `"wire"` 的“导线”连着还在场上的**正极或负极方块**，就每 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）沿**每一条这样的导线**生成一颗充能球（同时连几个就一次生成几颗）；没有可用导线时倒计时清零，重新连上要等满一个完整间隔才发第一颗。"哪些导线能发球"统一走 `charge_target_ropes(球)`（另一头必须是还在场上的 `block_positive` / `block_negative`），"真的发一颗"统一走 `spawn_charge_ball(发球方, 导线)`——**不要在别处再手写一遍这两段**。
-- **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给别的方块（负极）→ 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
-- **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿“起点方块中心 ↔ 终点方块中心”的直线推进（`progress` 从 0 到 1，速度按当前中心距离换算，导线拉长也保持画面速度）；导线被删、任一端方块死亡，球自动消失。
-- **到达**：球消失，终点方块（正极或负极）`charge_count` +1；`charge_count` 达到 `charge_max` 时立刻归 0，并按**方块类型**分叉触发充满效果：
-  - **正极方块** = 朝**随机一根**相连导线“快速连发”`POSITIVE_FULL_BALL_COUNT`（默认 2）颗球（见 `send_positive_burst`）。球不是一次全发出去，而是排进 `pending_charge_bursts`，每步 `delay -= dt`、到点才 `spawn_charge_ball`——**这样两颗球一前一后窜出去，看得见是两颗**（同时发会叠成一颗、看不出来）。
-  - **负极方块** = 回复 `CHARGE_HEAL` 点生命、不超过最大生命；回血数字由 step_physics 的“自动检测回血”统一弹出。
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `from_ball` / `to_ball`）；正极方块"充满连发"还没发出去的那几颗球放在 `pending_charge_bursts` 里（每项 `from_ball` / `other_ball` / `delay`）。
+- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_rope=None)`（**不要在别处再手写一遍发球逻辑**）：
+  - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1）。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
+  - **黄球** = 给每个"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的正极方块**"各发一颗，**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
+  - 返回"真的发出去几颗球"；调用方用它决定要不要把方块记进 `pending_growth_checks`（长大分裂的产出判定）。
+- **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给负极 → 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
+- **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿**当前这一段的两个方块中心连线**推进（速度按当前段长度换算，导线拉长也保持画面速度）；路径上任何方块死亡、或任何一段导线被删，球立即作废消失。**画画面也要按 `path[hop]` / `path[hop+1]` 取当前段**，不要再用旧的 `cb["rope"]`。
+- **"穿过"与到达**：
+  - 飞完**中间**某一小段（`hop + 1 < len(ropes)`）时算"**穿过**"那个中间方块：按 `PASS_THROUGH_CHARGE_CHANCE`（默认 10%）调一次 `charge_ball_hit_once(那个方块)`，然后 `hop += 1`、`progress = 0` 接着飞下一段；
+  - 飞完**最后一段**才叫"到达"终点方块：先 `charge_ball_hit_once(终点)`，再调 `on_charge_ball_arrive(终点, ropes[0])`（`ropes[0]` = 球是从哪条导线出发的，给"再传一站"排除用）。
+- **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = 连发、负极 = 回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
+- **`on_charge_ball_arrive(终点, 来源导线)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_rope=来源导线)`，实现"B 不会把新球发回给 A"），真的发出去了才算一次产出（记进 `pending_growth_checks`）。
+- **充满连发**：`send_positive_burst` 朝**随机一根**相连导线连发 `POSITIVE_FULL_BALL_COUNT`（默认 2）颗球，第 2 颗起排进 `pending_charge_bursts` 每步 `delay -= dt`、到点再 `spawn_charge_ball`——**这样两颗球一前一后窜出去，看得见是两颗**（同时发会叠成一颗、看不出来）。
+- **`pending_growth_checks` 必须是 main() 级的列表**（不是 `update_charge_system` 的局部变量）：因为"定时产出"（第 1 段）和"收到球触发产出"（`on_charge_ball_arrive`，另一个函数）都要往同一个名单里记；`update_charge_system` 开头清空、末尾统一 `try_positive_growth`。
 - **正极方块收到球后的"再传一站"**：在到达分支的 `elif to_ball["id"] == "block_positive"` 里，按 `POSITIVE_TRIGGER_CHANCE`（默认 0.5）掷硬币，中了就沿 `charge_target_ropes` 的每条导线各发一颗，但**必须跳过这颗球来的那条导线**（`if rope is cb["rope"]: continue`）——这就是用户要的"A 让 B 触发一次生成，B 不会向 A 发新球"。只有**真的发出去了至少一颗**才把它记进 `grow_balls`（要参与"长大分裂"的产出判定）。
 - **充满效果也要参与"长大分裂"的产出判定**：第 1 段（定时产出）和第 2 段（收到球触发产出）都往**同一个 `grow_balls` 列表**里记，并把这个循环**搬到 `update_charge_system` 的最后**统一 `try_positive_growth`——因为分裂会往 `小球列表` 里加新方块，不能在遍历 `小球列表`（第 1 段）或遍历充能球（第 2 段）的中途加。**漏记就会"发了球却不长大"**。
 - **冰冻规则（和上面"正负面"一节的对应关系）**：
@@ -136,7 +143,24 @@
 - **显示**：`charge_count > 0` 时在方块正中间用 `CHARGE_NUM_COLOR` 蓝色数字显示次数（带 `CHARGE_NUM_OUTLINE_*` 深色描边；字号 = 方块宽 × `CHARGE_NUM_FONT_RATIO`，多位数用 `ptext.layout` 实测后自动缩小，保证不溢出方块）。球色只影响球本身，次数数字不分正负、都是蓝色。
 - 充能球画在方块之上、墙壁之下（战斗效果裁切区内）；充能次数数字和冰冻数字一样走 `screen_text_queue` 直接画在实际窗口上。
 - **测试这条机制的坑（实测踩过）**：把参战的双方**编成同一队**去测充能，会让"场上只剩 1 个势力"立刻成立 → 3 秒后胜利文字出现、**整局逻辑冻住**，现场表现为"球不发、次数不动"，很容易误判成充能坏了。测这类机制要用**两个敌对势力**，并且把双方血量临时拉高（例如 `hp = max_hp = 100000`）避免半路被打死。
-- `reset_game()` 会清空 `charge_ball_list`，重开一局后所有方块的充能次数从 0 开始。
+- `reset_game()` 会清空 `charge_ball_list`（正在飞的球）和 `pending_charge_bursts`（还没发的连发），重开一局后所有方块的充能次数从 0 开始。
+
+### 电荷 / 连接距离 / 电集团（电极方块的连接规则）约定
+
+- 数值全在 `config.py` 的"电荷 / 连接距离 / 电集团（电极方块的连接规则）设置"一节（`POLE_CHARGE` / `POSITIVE_MAX_DIRECT_NEGATIVES` / `POSITIVE_YELLOW_BALL_MAX_DISTANCE` / `PASS_THROUGH_CHARGE_CHANCE` / `NEGATIVE_NEG_CHARGE_LIMIT` / `GROUP_CHARGE_HIGH` / `GROUP_CHARGE_LOW` / `ELECTRODE_SHORTCUT_MIN_DISTANCE`），主程序不用动。
+- **两个"连接距离"地图**（都在 `update_connection_distances()` 里整体重算，**绳子和方块一变就重算，不要手动去增删某一条**）：
+  - `球["connection_distances"]` = 沿**所有绳子**算的连接距离（**这就是"连接距离"的本体**，原来的"直接连接" = 距离 1、"间接连接" = 距离 > 1）；
+  - `球["wire_distances"]` = **只沿导线**算的连接距离（**电集团内部的一切判断都用这份**：黄球飞多远、负极能不能连负极、抄近路、`wire_group_members`）。
+  - 两份都是 `{对方 id(球): 距离}`，查不到对方 = 两者之间没有路径。统一用 `connection_distance(球, 对方, only_wire=False)` 查，**不要再写 `display_name in 某个列表` 那种判断**。
+  - **旧字段 `connection_status` / `indirect_connection_status` 已删除**；唯一用到"直接连接"的地方（`effective_mass`）改成"遍历 `connection_distances` 里 `dist == 1` 的邻居"，用 `ball_by_id_lookup(id)` 找回方块对象。函数名也从 `update_indirect_connections` 改成 `update_connection_distances`。
+- **电荷**：`球["charge"]`，创建方块时按 `config.POLE_CHARGE` 抄（正极 +2、负极 −1），其它方块 0；升级/长大都不改它。
+- **电集团**：`wire_group_members(球)` 沿 `wire_distances` 走出整团（只认导线）；`wire_group_charge(成员列表)` = 成员电荷的代数和（被导线连进来的普通方块电荷是 0，不影响结果）。这个数只用于连接判定。
+- **自动接线规则**：全部集中在 `can_auto_connect_poles(a, b)`（`auto_connect_electrode_wires` 只负责"挑有阵营的电极方块 → 比物理距离 → 调它 → `create_rope`"）：
+  1. 已直接连着（`wire_distances` 里 == 1）→ False；
+  2. 在同一个电集团里（`wire_distances` 有值且 ≠ 1）→ 只有"距离 > `ELECTRODE_SHORTCUT_MIN_DISTANCE`（默认 2）"才 True（**抄近路，也是唯一允许正极-正极直连的情况**）；距离 ≤ 阈值一律 False；
+  3. 两者还没连上时，依次查：**集团电荷限制**（某集团电荷 ≥ `GROUP_CHARGE_HIGH` 就只能再收负电荷方块、≤ `GROUP_CHARGE_LOW` 就只能再收正电荷方块，两边都要过得去）→ **正极限制**（`direct_negative_count` ≥ `POSITIVE_MAX_DIRECT_NEGATIVES` 就不能再连负极；正极-正极直接 False）→ **负极连负极条件**（两边的 `negative_charge_within_two`（连接距离 ≤2 内其它方块的**负电荷**总数，正电荷不算）都要 ≤ `NEGATIVE_NEG_CHARGE_LIMIT`）。
+- **玩家手动连的导线不受这套规则约束**（用户明确要求）：绳子界面只走原来的 `rope_teams_compatible`（阵营规则），不要把这套电极规则塞进去。
+- 实测提醒：判断"能不能连"之前**先想清楚两个方块是不是已经在同一个集团里**（很容易忘掉中间隔着一个方块就把它们连成一团了）——同一集团走的是第 2 条（抄近路）而不是第 3 条。
 
 ### 电球（电极负极方块专属）约定
 
@@ -159,7 +183,7 @@
 - **`build_buff_icons(方块宽度)`**：buff栏"格子边长 + 图标缩放"的算法已抽成这个公用函数，`创建球` 与 `apply_ball_size` 共用一份——以后改格子算法只改它一处，不要在两处各写一遍。
 - **`spawn_positive_clone(母体)`**：先 `find_free_spawn_position`（随机试若干次，找一个不压墙、不和任何方块外接正方形重叠的位置；找不到就返回 None、这次不生成），再走 `创建球(..., "block_positive")` 建新方块。新方块**除阵营外全部是图鉴初始值**。
   - **阵营**：母体有阵营 → 新方块 `apply_team_value` 成同一个；母体**没有阵营** → 现造一个新隐藏阵营（名字 = 电极名 + `ELECTRODE_FACTION_SUFFIX`，唯一 id 用新方块的 `id()` 当后缀），**母体和新方块都要进这个阵营**（母体用 `apply_team_value` + `sync_team_along_wires`，让整条导线链一起跟上、一对正负极不被拆散；新方块刚出生没导线、同步扫不到它，必须**单独再赋值一次**——这里漏过一次，实测才发现新方块停在"没阵营"）。
-  - **名字**：`电极名 + "正极" + 全局递增编号`（`clone_index`，例如"电极A正极2"）。**必须保证不重名**——绳子的 `connection_status` / `indirect_connection_status` 是按显示名字记的，重名会让连接判断出错。
+  - **名字**：`电极名 + "正极" + 全局递增编号`（`clone_index`，例如"电极A正极2"）。**必须保证不重名**——显示名字仍然用于按名字查方块（`find_ball_by_display_name`、参战名单），重名会让查找出错。
   - **冲刺速度**：新方块 `speed_bonus_left = POSITIVE_CHILD_SPEED_BONUS`，初速度大小 = `speed + 冲刺`、方向随机（照 `start_battle` 那样再来一次 `nudge_axis_aligned_direction`）。
 - **冲刺速度的衰减**：`球["speed_bonus_left"]` 每物理步减 `POSITIVE_CHILD_SPEED_DECAY * dt`（减到 0 为止），这一段写在 step_physics"速度回归"段的**状态判断之前**（冻住时也照样走表）；同时把 `speed_bonus_left` **加到巡航速度上**，所以它是靠现有的速度回归自然减速的，不要另写一套"手动改速度"的逻辑。
 - 方块字典里为此新增两个字段：`grow_count`（长大次数，只有正极方块会用到）和 `speed_bonus_left`（剩余冲刺速度，其它方块恒为 0）。
@@ -206,15 +230,15 @@
 ### 绳子（Rope）机制约定
 
 - 绳子 = 连接两个方块的联系，只影响这两个方块的位移。配置在 `config.py` 的"绳子（Rope）机制配置"一节（`ROPE_DEFS`、`ROPE_PULL_COEF`、`ROPE_DIRECTION_CHANGE_RATIO`、`ROPE_DIRECTION_CHANGE_INTERVAL`），主程序的绳子物理统一在 `apply_rope_physics(dt)` 里实现。
-- 方块字典里用 `connection_status` 保存直接相连的方块显示名字列表，用 `indirect_connection_status` 保存间接连接（经过至少一个中间方块）的列表；`setup_initial_ropes_and_teams()` 在开局和重置时重建绳子和队伍。
+- 方块字典里用 `connection_distances`（沿所有绳子的连接距离）和 `wire_distances`（只沿导线的连接距离）保存"谁离我几根绳子"，两份地图统一由 `update_connection_distances()` 整体重算（详见上面"电荷 / 连接距离 / 电集团"一节）；`setup_initial_ropes_and_teams()` 在开局和重置时重建绳子和队伍。
 - 创建/删除绳子统一走 `create_rope(rope_id, ball_a, ball_b)` / `remove_rope(rope)`，删除一个方块时用 `remove_ropes_with_ball(ball)`。绳子创建界面在 main() 的 `rope_editor_active` / `rope_mode` 等状态里实现。
 - **连接规则（阵营）**：两个方块都有阵营（A/B/C/D 或电极隐藏阵营）时，必须阵营相同才能连绳子；**只要有一方没有阵营（`球["team"]` 为 None，例如靶子 bazi）就能和任何方块连接**——判定统一走主程序模块内的 `rope_teams_compatible(ball_a, ball_b)`，不要在别处再写一遍 `team == team`。初始阵容 `rope_setup` 不走这个判定（直接连）。连接失败的红字提示画在"刚点的那个方块"上方，方块又大又靠边（如 250 像素的靶子贴上墙）时这个位置会跑到窗口外看不见，所以画之前先用 `ptext.layout` 量出文字真实大小（参数必须与 `ptext.draw` 完全一致），再把绘制中心夹回窗口内：上边最多顶到 `config.ROPE_WARNING_TOP_Y`（不盖住上方那行"请点击第 x 个方块"的提示），四边至少留 `config.ROPE_WARNING_EDGE_MARGIN` 像素。
 - **导线阵营同步（两条新特性，只认导线）**：只有 `ROPE_DEFS` 里 id = `"wire"` 的导线参与阵营同步，普通绳子（默认绳子0/1）只管拉拽位移、不参与，"间接连接"也必须是"一路都是导线"才算同一条链。
-  - **特性①（写在 `create_rope` 末尾、`update_indirect_connections()` 之后）**：新建导线时，若 `ball_a`（先点的那个）有阵营、`ball_b`（后点的那个）没有阵营（`球["team"]` 为 None），就调一次 `sync_team_along_wires(ball_a)`，把后点的方块拉进先点方块的阵营；**反过来（先点无阵营、后点有阵营）不做任何事**——方向是刻意写死的（用户明确要求），不要"顺手"改成对称。两边都有阵营时不用管（连接规则已要求阵营相同）。
+  - **特性①（写在 `create_rope` 末尾、`update_connection_distances()` 之后）**：新建导线时，若 `ball_a`（先点的那个）有阵营、`ball_b`（后点的那个）没有阵营（`球["team"]` 为 None），就调一次 `sync_team_along_wires(ball_a)`，把后点的方块拉进先点方块的阵营；**反过来（先点无阵营、后点有阵营）不做任何事**——方向是刻意写死的（用户明确要求），不要"顺手"改成对称。两边都有阵营时不用管（连接规则已要求阵营相同）。
   - **特性②（写在 `set_ball_team` 末尾）**：任何一次阵营变化（按 A/B/C/D 编队、按 Q 离队、特性①拉进阵营）都要调 `sync_team_along_wires(源方块)`，把源方块当前的阵营同步给**整条导线链**。链上每个方块都是被直接设值，不存在 A 同步给 B、B 又同步回 A 的死循环。
   - **三个函数分工固定**：`apply_team_value(球, 阵营值)` = 只改这一个方块（含队伍边框，正常队伍画边框、隐藏电极阵营和 None 都不画）；`wire_connected_group(球)` = 沿导线做 BFS 找出整条链（直接 + 间接，含它自己）；`sync_team_along_wires(球)` = 把整条链统一成该方块的阵营。**方块阵营只能通过 `set_ball_team` 改**，不要在其他地方直接写 `球["team"] = ...`（`创建球` 里给电极正/负极初始化隐藏阵营那两处是唯一例外，那时还没有绳子）。
   - **胜利文字兜底**：`faction_display_name` 在"场上已经没有带着该隐藏阵营的方块"时，会从阵营 id 还原可读名字（去掉 `#` 唯一编号、再去掉 `config.ELECTRODE_FACTION_SUFFIX` 后缀，例如 `电极A电极阵营#12345` → `电极A`）——因为被导线同步进隐藏阵营的可能是普通方块（它没有 `electrode_parent_name`），万一它活到最后，胜利文字不能显示带 `#` 的内部编号。
-- **电极方块自动接线（新机制）**：`auto_connect_electrode_wires()`（数值见 config 的"电极方块自动接线设置" `ELECTRODE_AUTO_WIRE_RANGE`，默认 200 像素）——同阵营的电极方块（`block_positive` / `block_negative`）之间，如果**既没直接连接、也没间接连接**（各自在互不相通的绳子网络里），而且两个方块**中心的距离**小于触发距离，就自动 `create_rope("wire", a, b)` 连一条导线。判定顺序是"先挑出有阵营的电极方块 → 比阵营 → 比中心距离（最便宜先做）→ 查 `connection_status` / `indirect_connection_status` → 连"。两个都"没阵营"的方块各自算一个势力、不算同阵营，所以不连。调用点在 `step_physics` 里、`update_charge_system(dt)` **之前**（这一小步刚连上的导线同一步就能被充能机制用上），因此**只在开打之后生效**，开局前摆放方块时不会偷偷连线。用途：让正极方块分裂出的新正极方块凑近电极网络时自动接上导线（接上负极就能自己发球）。
+- **电极方块自动接线**：`auto_connect_electrode_wires()`（数值见 config 的"电极方块自动接线设置" `ELECTRODE_AUTO_WIRE_RANGE`，默认 200 像素）——同阵营的电极方块（`block_positive` / `block_negative`）之间，两个方块**中心的距离**小于触发距离时，再交给 `can_auto_connect_poles(a, b)` 判断"按连接距离/电荷/电集团那套规则能不能连"，能连才 `create_rope("wire", a, b)`。两个都"没阵营"的方块各自算一个势力、不算同阵营，所以不连。调用点在 `step_physics` 里、`update_charge_system(dt)` **之前**（这一小步刚连上的导线同一步就能被充能机制用上），因此**只在开打之后生效**，开局前摆放方块时不会偷偷连线。**具体规则见上面"电荷 / 连接距离 / 电集团"一节**，不要在这里再写一遍。
 - **方向自动变化（重要，但尽量少干预）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长、或绕着绳子转圈时，不能再只改位置不改速度，否则会原地不动/一直转圈；但也不能强制所有方块朝同一个方向走，否则每组方块全部同方向、太无聊。`apply_rope_physics` 每步只消掉"向外拉长"的速度，并用每条绳子的 `stuck_time` 记录僵持时间；**只有两个方块确实在“原地转圈”或“整体几乎没动”时**才累计僵持时间，超过 `config.ROPE_DIRECTION_CHANGE_INTERVAL` 后，在各自原有方向附近做小角度偏转（按 `ROPE_DIRECTION_CHANGE_RATIO` 控制最大偏转角度），而不是强制同方向。两个方块整体正在匀速移动时不能触发方向变化。修改绳子物理时务必保留这个"少干预、只破僵局、不打断匀速运动"的方向。
 
 ### 碰撞系统约定
