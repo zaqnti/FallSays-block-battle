@@ -1231,12 +1231,18 @@ def main():
                 # config.STATUS_DEFS（状态图鉴）里，时长由施加者写在
                 # config.SPECIAL_ABILITIES 里。
                 "statuses": {},
-                # 绳子连接状态：这个方块当前被哪些绳子连着。
-                # 值 = 与它相连的方块显示名字列表（“连接状态:xxx,xxx”里的 xxx 部分）。
-                "connection_status": [],
-                # 间接连接状态：通过至少一个中间方块间接连到的方块名字列表。
-                # 例如 A-B 连接且 B-C 连接时，A 和 C 的 indirect_connection_status 会包含对方。
-                "indirect_connection_status": [],
+                # ---- 连接距离（见 config 的"电荷 / 连接距离 / 电集团"一节） ----
+                # 键 = 对方方块的 id(球)，值 = 中间至少要经过几根绳子（取最短路径）；
+                # 查不到对方 = 两者之间没有任何绳子路径（= 没连接）。
+                # connection_distances 沿"所有绳子"算（这就是"连接距离"的本体，
+                # 原来的"直接连接"= 距离 1、"间接连接"= 距离 > 1）；
+                # wire_distances 只沿"导线"算（电集团内部判断用这套）。
+                "connection_distances": {},
+                "wire_distances": {},
+                # 电荷：具有正负性的整数，默认 0（= 无电荷）。
+                # 正极方块 / 负极方块按 config.POLE_CHARGE 带各自的电荷，
+                # 其它方块是 0；这个数字跟着方块走，升级、变大都不会改它。
+                "charge": config.POLE_CHARGE.get(球id, 0),
                 "team": None,               # 所属队伍（"A"/"B"/"C"/"D"；None = 没队伍）。
                                             # 还没开始游戏时把鼠标放到方块上按 A/B/C/D
                                             # 键编队，按 Q 键离队（见主循环的事件处理）。
@@ -2610,8 +2616,13 @@ def main():
         # 快速连发几颗充能球（见 config 的 POSITIVE_FULL_BALL_*）。第 2 颗及以后
         # 先排进这个队列，每物理步倒计时，到点才真的发出去——
         # 这样两颗球一前一后窜出去，画面上看得见是"两颗"而不是叠成一颗。
-        # 每项：{"rope": 从哪条导线发, "from_ball": 谁发, "delay": 还剩几秒发}
+        # 每项：{"from_ball": 谁发, "other_ball": 发给谁, "delay": 还剩几秒发}
         pending_charge_bursts = []
+
+        # 这一步"产出过充能球"的正极方块名单（等这一步走完统一掷"长大分裂"判定）。
+        # 用 main() 级别的列表而不是 update_charge_system 的局部变量，是因为
+        # "定时产出"和"收到球触发产出"分别写在两个函数里，两边都要往同一个名单里记。
+        pending_growth_checks = []
 
         # ---------- 第八点五八步：准备"电球"（电极负极方块专属机制） ----------
         # 电球 = 负极方块在"1.2 秒内第二次收到充能球"时，朝最近的敌方方块发射的
@@ -2748,71 +2759,112 @@ def main():
                     return ball
             return None
 
-        def update_indirect_connections():
+        def update_connection_distances():
             """
-            根据当前 rope_list 重新计算所有方块的“间接连接状态”。
+            根据当前 rope_list 重新计算所有方块的"连接距离"（见 config 的
+            "电荷 / 连接距离 / 电集团"一节）。每个方块身上记两份：
 
-            规则：假如 A-B 直接连接、B-C 直接连接，则 A 和 C 互为“间接连接”。
-            这里用图的广度优先搜索：与起点距离 ≥ 2 且可达的方块都算间接连接；
-            直接连接（距离 1）不算间接连接。
+                · 球["connection_distances"] —— 沿**所有绳子**算的连接距离；
+                  这就是"连接距离"的本体（原来的"直接连接" = 距离 1、
+                  "间接连接" = 距离 > 1），也是 effective_mass 等地方用的那份；
+                · 球["wire_distances"] —— **只沿导线**算的连接距离，
+                  电集团内部判断（黄球能飞多远、负极能不能连负极等）用这份。
+
+            两份都用广度优先搜索：从每个方块出发一层层往外走，
+            第一次走到某个方块时经过的绳子根数就是最短连接距离（多条路径取最小）。
+            方块是字典不能当集合元素，所以统一用 id(球) 当节点编号。
             """
-            # 先清空所有方块的间接连接状态。
-            for ball in 小球列表:
-                ball["indirect_connection_status"] = []
-            # 建立邻接表：只记录仍在场上的方块之间的直接绳子连接。
-            # 注意：方块是字典，不能直接当键/放入 set，所以统一用 id(ball) 作为节点编号。
             ball_by_id = {id(ball): ball for ball in 小球列表}
-            adjacency = {id(ball): [] for ball in 小球列表}
+            # 建两份邻接表：一份记所有绳子，一份只记导线（id == "wire"）
+            adjacency_all = {ball_id: [] for ball_id in ball_by_id}
+            adjacency_wire = {ball_id: [] for ball_id in ball_by_id}
             for rope in rope_list:
                 a_id = id(rope["ball_a"])
                 b_id = id(rope["ball_b"])
-                if a_id in adjacency and b_id in adjacency:
-                    adjacency[a_id].append(b_id)
-                    adjacency[b_id].append(a_id)
-            # 对每个方块做 BFS，记录距离 >= 2 的方块名字。
+                if a_id not in adjacency_all or b_id not in adjacency_all:
+                    continue        # 某一端已经不在场上了，这条绳子作废
+                adjacency_all[a_id].append(b_id)
+                adjacency_all[b_id].append(a_id)
+                if rope["id"] == "wire":
+                    adjacency_wire[a_id].append(b_id)
+                    adjacency_wire[b_id].append(a_id)
+            # 对每个方块各做一遍 BFS，把"到每个可达方块的最短连接距离"记下来
             for start in 小球列表:
                 start_id = id(start)
-                visited = {start_id}
-                queue = [(start_id, 0)]
-                while queue:
-                    current_id, dist = queue.pop(0)
-                    if dist >= 2:
-                        start["indirect_connection_status"].append(
-                            ball_by_id[current_id]["display_name"])
-                    for neighbor_id in adjacency.get(current_id, []):
-                        if neighbor_id not in visited:
-                            visited.add(neighbor_id)
-                            queue.append((neighbor_id, dist + 1))
-                start["indirect_connection_status"].sort()
+                start["connection_distances"] = _bfs_distances(
+                    start_id, adjacency_all)
+                start["wire_distances"] = _bfs_distances(
+                    start_id, adjacency_wire)
+
+        def _bfs_distances(start_id, adjacency):
+            """
+            update_connection_distances 用的小工具：
+            从 start_id 出发做广度优先搜索，返回 {对方 id: 最短连接距离}。
+            距离 = 经过的绳子根数（起点自己不算在里面，所以最小是 1）。
+            """
+            distances = {}
+            visited = {start_id}
+            queue = [(start_id, 0)]
+            while queue:
+                current_id, dist = queue.pop(0)
+                if dist > 0:
+                    distances[current_id] = dist
+                for neighbor_id in adjacency.get(current_id, []):
+                    if neighbor_id not in visited:
+                        visited.add(neighbor_id)
+                        queue.append((neighbor_id, dist + 1))
+            return distances
+
+        def connection_distance(ball, other, only_wire=False):
+            """
+            查两个方块之间的"连接距离"：中间至少要经过几根绳子。
+            返回整数（1 = 直接连接）；两者之间没有路径（= 没连接）时返回 None。
+
+            参数：ball / other —— 要查的两个方块
+                  only_wire  —— True = 只沿导线算（电集团内部用，见上面的说明）；
+                                False = 沿所有绳子算（"连接距离"本体）
+            """
+            table = ball["wire_distances"] if only_wire else ball["connection_distances"]
+            return table.get(id(other))
 
         def effective_mass(ball, other_ball):
             """
             计算某个方块在“和 other_ball 之间的绳子”中使用的有效质量。
 
             为了让 A 的质量通过中间方块 B 影响到 C：
-            取 B 自己和 B 的其它直接连接方块（不包括当前绳子的另一端 C）的质量平均值。
+            取 B 自己和 B 的其它**直接连接**（连接距离 1）方块（不包括当前绳子的另一端 C）
+            的质量平均值。
             这样在 B-C 绳子中，B 的有效质量 = (B + A) / 2，A 的质量就会间接影响 C。
             """
             masses = [球质量(ball)]
-            for name in ball["connection_status"]:
-                neighbor = find_ball_by_display_name(name)
+            # 直接相连的邻居 = 连接距离正好是 1 的那些方块（见 update_connection_distances）
+            for neighbor_id, dist in ball["connection_distances"].items():
+                if dist != 1:
+                    continue        # 距离 > 1 的是间接连接，不参与"直接连接"的质量平均
+                neighbor = ball_by_id_lookup(neighbor_id)
                 if neighbor is not None and neighbor is not other_ball:
                     masses.append(球质量(neighbor))
             return sum(masses) / len(masses)
 
+        def ball_by_id_lookup(ball_id):
+            """
+            按 id(球) 找回场上的方块（连接距离地图是用 id 当键存的）。
+            找不到（那个方块已经不在场上了）就返回 None。
+            """
+            for ball in 小球列表:
+                if id(ball) == ball_id:
+                    return ball
+            return None
+
         def remove_rope(rope):
             """
-            把一条绳子从场上移除，并同步清除它连接的两个方块的连接状态。
+            把一条绳子从场上移除。
+            连接关系变了，所有方块的"连接距离"会整体重算一遍
+            （距离地图是整体重算的，所以这里不用手动去删某一条记录）。
             """
             if rope in rope_list:
                 rope_list.remove(rope)
-            for ball, other in ((rope["ball_a"], rope["ball_b"]),
-                                (rope["ball_b"], rope["ball_a"])):
-                other_name = other["display_name"]
-                if other_name in ball["connection_status"]:
-                    ball["connection_status"].remove(other_name)
-            # 绳子关系变了，间接连接状态也要重新计算。
-            update_indirect_connections()
+            update_connection_distances()
 
         def remove_ropes_with_ball(ball):
             """
@@ -2855,12 +2907,10 @@ def main():
                 "stuck_time": 0.0,   # 已经僵持/转圈多少秒（用于偶尔随机换方向）
             }
             rope_list.append(rope)
-            # 给两个方块补上连接状态：xxx = 和它相连的方块显示名字。
-            for ball, other in ((ball_a, ball_b), (ball_b, ball_a)):
-                if other["display_name"] not in ball["connection_status"]:
-                    ball["connection_status"].append(other["display_name"])
-            # 绳子关系变了，间接连接状态也要重新计算。
-            update_indirect_connections()
+            # 绳子关系变了：所有方块的"连接距离"整体重算一遍
+            #（距离地图统一在 update_connection_distances 里维护，
+            #  这里不用手动去补某一条记录）。
+            update_connection_distances()
             # ---- 导线新特性①：连上以后，没阵营的一方跟着"有阵营的一方"走 ----
             # 规则（方向是写死的）：
             #   · 新建的是"导线"，而且**先点的那个方块有阵营、后点的那个方块没阵营**
@@ -3147,6 +3197,129 @@ def main():
                 surviving_balls.append(eb)
             electric_ball_list[:] = surviving_balls
 
+        def wire_group_members(ball):
+            """
+            找出和 ball 在**同一个电集团**里的所有电极方块（含它自己）。
+
+            "电集团" = 被导线（直接或间接）连在一起的一团电极方块——
+            所以这里只认"导线"，普通绳子不算（见 config 的
+            "电荷 / 连接距离 / 电集团"一节）。
+            返回：方块列表（第一个就是 ball 自己）。
+            """
+            members = [ball]
+            visited = {id(ball)}
+            queue = [ball]
+            while queue:
+                current = queue.pop(0)
+                # wire_distances 里记着"只沿导线"能走到的所有方块（键 = id(球)）
+                for other_id in current["wire_distances"]:
+                    if other_id in visited:
+                        continue
+                    other = ball_by_id_lookup(other_id)
+                    if other is None:
+                        continue
+                    visited.add(other_id)
+                    members.append(other)
+                    queue.append(other)
+            return members
+
+        def wire_group_charge(members):
+            """
+            算一个电集团的总电荷 = 集团里所有方块电荷的代数和（正负相抵）。
+            这个数只用来做连接判定，没有别的用途（见 config 的说明）。
+            """
+            return sum(ball["charge"] for ball in members)
+
+        def direct_negative_count(ball):
+            """
+            数一数 ball "直接连接"（连接距离 1）的方块里有几个是**负极方块**——
+            正极方块最多只能直连 POSITIVE_MAX_DIRECT_NEGATIVES 个负极。
+            """
+            count = 0
+            for other_id, dist in ball["wire_distances"].items():
+                if dist != 1:
+                    continue                # 只数"直接连接"的
+                other = ball_by_id_lookup(other_id)
+                if other is not None and other["id"] == "block_negative":
+                    count += 1
+            return count
+
+        def negative_charge_within_two(ball):
+            """
+            算 ball "连接距离 ≤2"以内其它方块身上的**负电荷总数**（只算负电荷，
+            正电荷一律不算）——这是"负极方块能不能再连一个负极"的条件，
+            上限见 config.NEGATIVE_NEG_CHARGE_LIMIT。
+            距离按"只沿导线"的那份算（电集团内部的规矩）。
+            """
+            total = 0
+            for other_id, dist in ball["wire_distances"].items():
+                if dist > 2:
+                    continue
+                other = ball_by_id_lookup(other_id)
+                if other is None:
+                    continue
+                if other["charge"] < 0:          # 只数负电荷，正电荷忽略
+                    total += -other["charge"]
+            return total
+
+        def can_auto_connect_poles(a, b):
+            """
+            判断两个"同阵营的电极方块"能不能**自动**接上一条导线。
+            （注意：玩家手动在"创建绳子"界面里连导线不受这套规则约束，
+              这里只管"方块自己蹭上去自动连"的情况。）
+
+            规则（数值都在 config 的"电荷 / 连接距离 / 电集团"一节里调）：
+
+            1. 已经直接连着（连接距离 1）→ 不用再连；
+            2. **同一个电集团**、而且两个方块的连接距离 > ELECTRODE_SHORTCUT_MIN_DISTANCE
+               （默认 2 → 也就是隔了 3 根以上导线）→ 允许补一根直连（抄近路）。
+               这是唯一允许"正极-正极直连"的情况；
+            3. 不同电集团之间（也就是还没连上）要同时满足下面三条：
+               a. 电集团电荷限制：某个集团的电荷 ≥ GROUP_CHARGE_HIGH（默认 4）
+                  → 它只能再连接"带负电荷"的方块；电荷 ≤ GROUP_CHARGE_LOW
+                  （默认 -2）→ 只能再连接"带正电荷"的方块；
+               b. 正极方块的限制：一个正极最多直接连接
+                  POSITIVE_MAX_DIRECT_NEGATIVES（默认 2）个负极，
+                  而且**正极之间不能直接连接**；
+               c. 负极连负极的条件：两边的"连接距离 ≤2 内负电荷总数"都不能超过
+                  NEGATIVE_NEG_CHARGE_LIMIT（默认 2）。
+            返回 True = 可以连，False = 不能连。
+            """
+            dist = a["wire_distances"].get(id(b))
+            if dist == 1:
+                return False                # 规则 1：已经直接连着
+            if dist is not None:
+                # 规则 2：在同一个电集团里（连接距离 ≥2）——只有"隔得远"才允许补直连
+                return dist > config.ELECTRODE_SHORTCUT_MIN_DISTANCE
+            # ---- 规则 3：两个方块目前还没连上（分属不同电集团 / 各自孤立） ----
+            a_is_positive = (a["id"] == "block_positive")
+            b_is_positive = (b["id"] == "block_positive")
+            # a. 电集团电荷限制：各自的集团 + 对方那块方块的电荷，两边都要过得去
+            charge_a = wire_group_charge(wire_group_members(a))
+            charge_b = wire_group_charge(wire_group_members(b))
+            if charge_a >= config.GROUP_CHARGE_HIGH and b["charge"] >= 0:
+                return False                # A 这边太"正"了，只能再收负电荷
+            if charge_b >= config.GROUP_CHARGE_HIGH and a["charge"] >= 0:
+                return False                # B 那边太"正"了，只能再收负电荷
+            if charge_a <= config.GROUP_CHARGE_LOW and b["charge"] <= 0:
+                return False                # A 这边太"负"了，只能再收正电荷
+            if charge_b <= config.GROUP_CHARGE_LOW and a["charge"] <= 0:
+                return False                # B 那边太"负"了，只能再收正电荷
+            # b. 正极方块的限制
+            if a_is_positive and b_is_positive:
+                return False                # 正极之间不能直接连接
+            if a_is_positive and direct_negative_count(a) >= config.POSITIVE_MAX_DIRECT_NEGATIVES:
+                return False                # 这个正极已经连满负极个数了
+            if b_is_positive and direct_negative_count(b) >= config.POSITIVE_MAX_DIRECT_NEGATIVES:
+                return False
+            # c. 负极连负极的条件（两边都要满足）
+            if not a_is_positive and not b_is_positive:
+                if negative_charge_within_two(a) > config.NEGATIVE_NEG_CHARGE_LIMIT:
+                    return False
+                if negative_charge_within_two(b) > config.NEGATIVE_NEG_CHARGE_LIMIT:
+                    return False
+            return True
+
         def auto_connect_electrode_wires():
             """
             电极方块"自动接线"（新机制，数值见 config 的"电极方块自动接线设置"）：
@@ -3189,19 +3362,22 @@ def main():
                     if (math.hypot(b_cx - a_cx, b_cy - a_cy)
                             > config.ELECTRODE_AUTO_WIRE_RANGE):
                         continue                 # 还没靠近：不连
-                    # 已经直接连接 / 间接连接的，跳过（不重复连线）
-                    if (b["display_name"] in a["connection_status"]
-                            or b["display_name"] in a["indirect_connection_status"]):
+                    # 连接规则全部交给 can_auto_connect_poles（连接距离、电荷、
+                    # 电集团、正极最多连几个负极、能不能抄近路……都在那里判）
+                    if not can_auto_connect_poles(a, b):
                         continue
-                    # 三个条件都满足：连一条导线
-                    #（create_rope 内部会重算连接状态、间接连接状态）
+                    # 条件都满足：连一条导线（create_rope 内部会重算连接距离）
                     create_rope("wire", a, b)
 
         def charge_target_ropes(ball):
             """
-            找出某个正极方块现在"能往哪几条导线发球"：
-            一头是它自己、另一头是**还在场上的可充能方块**（正极或负极）的"导线"。
+            找出某个正极方块身上"能用来发球的导线"：
+            一头是它自己、另一头是**还在场上的电极方块**（正极或负极）的"导线"。
             普通绳子（默认绳子0/1）不算；对面方块已经死了的导线也不算。
+
+            用途：① "充满连发"要随机挑一根导线（正极/负极都行）；
+                  ② 定时发蓝球时在这里面筛出"对面是负极"的那些
+                     （对面是正极的交给黄球那条路，见 produce_charge_balls）。
             """
             ropes = []
             for rope in rope_list:
@@ -3220,20 +3396,241 @@ def main():
                 ropes.append(rope)
             return ropes
 
-        def spawn_charge_ball(from_ball, rope):
+        def spawn_charge_ball(from_ball, path_blocks):
             """
-            沿着一条导线，从 from_ball（正极方块）发一颗充能球出去。
+            沿一条"路径"发一颗充能球。
+
+            参数：
+                from_ball   —— 发球的正极方块（= 路径的第一个方块）
+                path_blocks —— 依次要经过的方块列表：第 0 个是起点，
+                               最后一个是终点，中间的方块是"被穿过"的方块
+                               （例如 A-B-C-D 就是穿过 B、C）。
+
+            单段路径（[起点, 终点]）就是原来那种"点对点"的球（蓝球）；
+            黄球是发给"连接距离 ≤3 的正极方块"的，路径可能有好几段。
+
             球的"颜色"不用记在这里：画画面时看"球的终点是不是正极方块"来决定，
             终点是正极方块就画成黄色、否则画成蓝色（见 config 的 CHARGE_BALL_POSITIVE_*）。
             """
-            other = (rope["ball_b"] if rope["ball_a"] is from_ball
-                     else rope["ball_a"])
+            ropes = []
+            for i in range(len(path_blocks) - 1):
+                rope = find_wire_between(path_blocks[i], path_blocks[i + 1])
+                if rope is None:
+                    return False    # 路径中间断了（导线被删/方块没了）：这颗球就不发了
+                ropes.append(rope)
             charge_ball_list.append({
-                "rope": rope,        # 沿着哪条导线飞（画图、判断球还在不在都用它）
-                "from_ball": from_ball,  # 起点：发球的正极方块
-                "to_ball": other,    # 终点：接球的正极/负极方块
-                "progress": 0.0,     # 已经飞过的比例：0 = 起点，1 = 到达终点
+                "path": list(path_blocks),   # 依次经过的方块（画图、判断有效都用它）
+                "ropes": ropes,              # 相邻两个方块之间的导线（比方块少一段）
+                "hop": 0,                    # 当前飞在第几段（0 = 起点→第二个方块）
+                "progress": 0.0,             # 当前这一段飞过的比例：0 = 段首，1 = 段尾
+                "from_ball": path_blocks[0],  # 起点：发球的正极方块
+                "to_ball": path_blocks[-1],   # 终点：接球的正极/负极方块
             })
+            return True
+
+        def find_wire_between(a, b):
+            """
+            找出两个方块之间那条"导线"（没有就返回 None）。
+            黄球的路径、充满连发都要用它把"相邻两个方块"换算成一条导线。
+            """
+            for rope in rope_list:
+                if rope["id"] != "wire":
+                    continue
+                if ((rope["ball_a"] is a and rope["ball_b"] is b)
+                        or (rope["ball_a"] is b and rope["ball_b"] is a)):
+                    return rope
+            return None
+
+        def wire_adjacency():
+            """
+            把当前所有"导线"整理成邻接表：{方块 id: [相连的方块 id, ...]}，
+            只算两端都还在场上的导线。找路径（wire_path_between）用它。
+            """
+            adjacency = {id(ball): [] for ball in 小球列表}
+            for rope in rope_list:
+                if rope["id"] != "wire":
+                    continue
+                a_id = id(rope["ball_a"])
+                b_id = id(rope["ball_b"])
+                if a_id in adjacency and b_id in adjacency:
+                    adjacency[a_id].append(b_id)
+                    adjacency[b_id].append(a_id)
+            return adjacency
+
+        def wire_path_between(start_ball, target_ball):
+            """
+            在**只沿导线**的网络里，找一条从 start_ball 到 target_ball 的
+            **最短路径**，返回依次经过的方块列表（含起点和终点）；
+            走不到就返回 None。
+
+            黄球要"顺着判断这次连接距离的路径"飞，就是顺着这里找出来的路径飞；
+            列表里除了首尾，中间的方块就是"被穿过的方块"。
+            """
+            adjacency = wire_adjacency()
+            start_id = id(start_ball)
+            target_id = id(target_ball)
+            if start_id not in adjacency or target_id not in adjacency:
+                return None
+            # 广度优先搜索：parent 记下"这个方块是从哪个方块走过来的"
+            parent = {start_id: None}
+            queue = [start_id]
+            while queue:
+                current_id = queue.pop(0)
+                if current_id == target_id:
+                    break
+                for neighbor_id in adjacency.get(current_id, []):
+                    if neighbor_id not in parent:
+                        parent[neighbor_id] = current_id
+                        queue.append(neighbor_id)
+            if target_id not in parent:
+                return None         # 走不到
+            # 从终点顺着 parent 往回走，再倒过来就是"起点 → 终点"的路径
+            path_ids = []
+            current_id = target_id
+            while current_id is not None:
+                path_ids.append(current_id)
+                current_id = parent[current_id]
+            path_ids.reverse()
+            path = []
+            for ball_id in path_ids:
+                ball = ball_by_id_lookup(ball_id)
+                if ball is None:
+                    return None
+                path.append(ball)
+            return path
+
+        def positive_yellow_targets(ball):
+            """
+            找出这个正极方块现在能发**黄色充能球**的目标：
+            所有"连接距离（只沿导线）不超过 config.POSITIVE_YELLOW_BALL_MAX_DISTANCE
+            （默认 3）"的正极方块，以及到它们的最短路径。
+
+            返回：[(目标正极方块, 路径方块列表), ...]；连一个都没有就返回空列表。
+            """
+            targets = []
+            for other_id, dist in ball["wire_distances"].items():
+                if dist > config.POSITIVE_YELLOW_BALL_MAX_DISTANCE:
+                    continue            # 太远了，黄球送不到
+                other = ball_by_id_lookup(other_id)
+                if other is None or other["id"] != "block_positive":
+                    continue            # 黄球只送给正极方块
+                path = wire_path_between(ball, other)
+                if path is not None:
+                    targets.append((other, path))
+            return targets
+
+        def charge_has_any_target(ball):
+            """
+            这个正极方块现在有没有"可以发球的对象"：
+            只要有直接连着的负极方块、或者连接距离 ≤ 上限的正极方块，就算有。
+            （没有对象时发球倒计时会清零，所以要先问一句。）
+            """
+            for rope in charge_target_ropes(ball):
+                other = (rope["ball_b"] if rope["ball_a"] is ball
+                         else rope["ball_a"])
+                if other["id"] == "block_negative":
+                    return True
+            return bool(positive_yellow_targets(ball))
+
+        def produce_charge_balls(ball, exclude_rope=None):
+            """
+            让一个正极方块"生成一轮充能球"。定时产出、以及"收到球后再触发一次
+            产出"都走这里，保证两处的规则完全一样。
+
+            发两种球（颜色只是区分，规则一样）：
+                · **蓝色球**：沿每一条"直接连着负极方块"的导线各发一颗，
+                  点对点飞过去（连接距离 1）；
+                · **黄色球**：给每一个"连接距离（只沿导线）不超过
+                  config.POSITIVE_YELLOW_BALL_MAX_DISTANCE（默认 3）"的正极方块
+                  各发一颗，**顺着判断这次连接距离的那条最短路径**飞过去——
+                  路上"被穿过"的中间方块各有 PASS_THROUGH_CHARGE_CHANCE
+                  的概率被充能一次（见飞行那一段）。
+
+            参数：exclude_rope —— 给定时，**不发回"从这条导线出发"的那些球**
+                  （收到球触发产出时用它实现"B 不会把新球发回给 A"）。
+            返回：真的发出去几颗球（0 = 一颗都没发）。
+            """
+            count = 0
+            # ---- 蓝球：直接连接的负极方块 ----
+            for rope in charge_target_ropes(ball):
+                if rope is exclude_rope:
+                    continue
+                other = (rope["ball_b"] if rope["ball_a"] is ball
+                         else rope["ball_a"])
+                if other["id"] != "block_negative":
+                    continue    # 连到正极的导线不由这条路发球（下面黄球那条路会管）
+                if spawn_charge_ball(ball, [ball, other]):
+                    count += 1
+            # ---- 黄球：连接距离 ≤ 上限的正极方块（顺着最短路径飞） ----
+            for target, path in positive_yellow_targets(ball):
+                if exclude_rope is not None:
+                    if find_wire_between(path[0], path[1]) is exclude_rope:
+                        continue    # 这条路径的第一步就是"球来的那条导线"：不原路发回去
+                if spawn_charge_ball(ball, path):
+                    count += 1
+            return count
+
+        def charge_ball_hit_once(ball):
+            """
+            一颗充能球"落到某个方块身上、把它充能一次"：
+            充能次数 +1；次数攒满上限时立刻归 0，并触发这个方块的"充满效果"
+            （正极 = 朝随机一根导线快速连发；负极 = 回血，见 config.POSITIVE_FULL_* / CHARGE_HEAL）。
+
+            黄球"穿过"路径中间的方块时走的也是这里（只是外面套了一层
+            PASS_THROUGH_CHARGE_CHANCE 的概率）。
+            """
+            ball["charge_count"] += 1
+            if not (ball["charge_max"] > 0
+                    and ball["charge_count"] >= ball["charge_max"]):
+                return              # 还没攒满：到此为止
+            ball["charge_count"] = 0
+            if ball["id"] == "block_positive":
+                # 正极方块的充满效果 = 朝随机一根相连的导线"快速连发几颗球"
+                #（冰冻规则：连发是正面效果，冻住时先记账、解冻再补发）
+                trigger_positive_full_burst(ball)
+            elif config.CHARGE_HEAL > 0:
+                # 负极方块的充满效果 = 回复生命（不超过最大生命；满血时不回、不弹数字）。
+                # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被冻住时
+                # 先不回、记在账上，解冻那一刻补做一次，不会白充。
+                if has_status(ball, "frozen"):
+                    if "charge_heal" not in ball["pending_effects"]:
+                        ball["pending_effects"].append("charge_heal")
+                elif ball["hp"] < ball["max_hp"]:
+                    ball["hp"] = min(ball["max_hp"],
+                                     ball["hp"] + config.CHARGE_HEAL)
+
+        def on_charge_ball_arrive(to_ball, source_rope):
+            """
+            一颗充能球**真正到达终点方块**之后，除"充能一次"以外的接收效果
+            （"充能一次"由 charge_ball_hit_once 负责，调用处已经做过了）：
+
+                · 负极方块：获得"充能加成"；如果身上本来就带着加成
+                  （= 1.2 秒内第二次收到球）→ 朝最近的敌方方块发射一颗电球；
+                · 正极方块：按 POSITIVE_TRIGGER_CHANCE（默认 50%）当场
+                  "再生成一轮球"，但**不发回这颗球来的那条导线**。
+
+            参数：to_ball     —— 接到球的方块
+                  source_rope —— 这颗球飞的第一段导线（判断"球是从哪条导线来的"）
+            """
+            if to_ball["id"] == "block_negative":
+                # 冰冻规则（"冰冻时暂停"）：充能加成 + 发电球都是**正面效果**，
+                # 负极方块被冻住时全部不生效（充能次数上面已经照常 +1 了）。
+                if has_status(to_ball, "frozen"):
+                    return
+                already_boosted = has_status(to_ball, "charge_boost")
+                set_status(to_ball, "charge_boost", config.NEGATIVE_BOOST_SECONDS)
+                if already_boosted:
+                    fire_electric_ball(to_ball)
+            elif to_ball["id"] == "block_positive":
+                # 正极方块收到球：有概率"立刻再生成一轮球"，相当于电顺着导线
+                # 又往下传了一站；唯一的限制是不发回球来的那条导线。
+                # 冰冻规则（"冰冻时暂停"）：这也是正面效果，冻住时不做、解冻也不补做。
+                if has_status(to_ball, "frozen"):
+                    return
+                if random.random() < config.POSITIVE_TRIGGER_CHANCE:
+                    if produce_charge_balls(to_ball, exclude_rope=source_rope) > 0:
+                        # 真的发出去了才算"产出一次"（要参与长大分裂的判定）
+                        pending_growth_checks.append(to_ball)
 
         def send_positive_burst(ball):
             """
@@ -3248,10 +3645,11 @@ def main():
             if not ropes:
                 return          # 一根可用的导线都没有：没地方发
             rope = random.choice(ropes)
+            other = (rope["ball_b"] if rope["ball_a"] is ball else rope["ball_a"])
             for i in range(config.POSITIVE_FULL_BALL_COUNT):
                 pending_charge_bursts.append({
-                    "rope": rope,               # 从哪条导线发出去
                     "from_ball": ball,          # 谁发的（正极方块）
+                    "other_ball": other,        # 沿这条导线发给谁
                     "delay": i * config.POSITIVE_FULL_BALL_GAP,  # 第几颗就等几个间隔
                 })
 
@@ -3272,29 +3670,28 @@ def main():
             """
             充能机制的主逻辑（每个物理步调用一次，见 step_physics）：
 
-            1. 生成：正极方块（block_positive）只要通过“导线”（ROPE_DEFS 里
-               id = "wire" 的绳子）连着一个还在场上的负极方块（block_negative），
-               就每隔 config.CHARGE_BALL_INTERVAL 秒（默认 5 秒）沿着每一条这样的
-               导线生成一颗充能球；同时连着几个负极方块就一次生成几颗。
-            2. 飞行：每颗充能球以 config.CHARGE_BALL_SPEED 的速度，从正极方块中心
-               沿导线直线飞向负极方块中心（导线中途被删、某一端方块死亡，球自动消失）。
-            3. 到达：球消失，负极方块充能次数 +1；次数达到自己的上限时立刻归 0，
-               并触发“充满效果”——当前设计 = 回复 config.CHARGE_HEAL 点生命
-               （回血数字由 step_physics 结尾的“自动检测回血”统一弹出）。
+            1. 生成：正极方块（block_positive）每隔 config.CHARGE_BALL_INTERVAL 秒
+               "生成一轮充能球"（具体发几种、发给谁见 produce_charge_balls）：
+               沿每条"直接连着负极方块"的导线各发一颗**蓝球**，
+               再给每个"连接距离 ≤ POSITIVE_YELLOW_BALL_MAX_DISTANCE"的正极方块
+               各发一颗**黄球**（黄球顺着最短路径飞，会穿过中间的方块）。
+            2. 飞行：每颗充能球以 config.CHARGE_BALL_SPEED 的速度，沿路径一段一段飞；
+               路径/导线中途被删、路上任何方块死亡，球自动消失。
+               黄球飞到中间方块时算"穿过"：那个方块有 PASS_THROUGH_CHARGE_CHANCE
+               的概率被充能一次（充能次数 +1，攒满同样触发充满效果）。
+            3. 到达终点方块：充能次数 +1；攒满上限时立刻归 0 并触发"充满效果"
+               （正极 = 快速连发、负极 = 回血），另外负极还有充能加成/电球、
+               正极还有"按概率再生成一轮"（见 on_charge_ball_arrive）。
             """
-            # ---- 1. 正极方块计时：到时间就沿每条“尽头是负极方块”的导线生成一颗球 ----
-            grow_balls = []   # 这一步"产出了充能球"的正极方块（等下统一掷长大判定）
+            # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
+            pending_growth_checks[:] = []   # 本步"产出过充能球"的正极方块名单（末尾统一判定）
             for ball in 小球列表:
                 # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
                 if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
                     continue
-                # 找出所有"一头是它自己、另一头是还在场上的可充能方块
-                #（正极方块或负极方块）"的导线。只认 id = "wire" 的"导线"；
-                # 普通绳子（默认绳子0/1）不算。判定统一走 charge_target_ropes。
-                target_ropes = charge_target_ropes(ball)
-                if not target_ropes:
-                    # 没有可用的导线：倒计时清零。以后重新连上导线时，
-                    # 要重新等满一个完整间隔才会发出第一颗球。
+                # 有没有可发球的目标？没有任何目标时倒计时清零：以后重新连上导线时，
+                # 要重新等满一个完整间隔才会发出第一颗球。
+                if not charge_has_any_target(ball):
                     ball["charge_timer"] = 0.0
                     continue
                 # 冰冻规则（"冰冻时暂停"）：正极方块被冻住时，"每隔几秒生成
@@ -3306,44 +3703,59 @@ def main():
                 ball["charge_timer"] += dt
                 if ball["charge_timer"] >= config.CHARGE_BALL_INTERVAL:
                     # 攒满一个间隔：倒计时减去一个间隔（多出来的零头保留），
-                    # 然后沿每一条目标导线各生成一颗充能球
-                    #（球是蓝色还是黄色，看对面接球的是负极还是正极方块）。
+                    # 然后"生成一轮球"（蓝球送给直接连着的负极方块，
+                    # 黄球送给连接距离 ≤ 上限的正极方块，见 produce_charge_balls）。
                     ball["charge_timer"] -= config.CHARGE_BALL_INTERVAL
-                    for rope in target_ropes:
-                        spawn_charge_ball(ball, rope)
-                    # 这一次"产出"没中/中了长大，等这一步的循环走完再统一判定：
-                    # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
-                    # 的过程中加（会打乱这一步的遍历）。
-                    # 注意：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
-                    # 同时连两条导线一次发两颗球时，也只算一次机会。
-                    grow_balls.append(ball)
+                    if produce_charge_balls(ball) > 0:
+                        # 这一次"产出"要不要掷长大判定：等这一步的循环走完再统一判定，
+                        # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
+                        # 的过程中加（会打乱这一步的遍历）。
+                        # 注意：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
+                        # 同时连两条导线一次发两颗球时，也只算一次机会。
+                        pending_growth_checks.append(ball)
 
             # ---- 1.5 "充满连发"的待发队列：到点就把排队的球真正发出去 ----
             # 正极方块充满时是"快速连发几颗球"，第 2 颗及以后先排在这里等一会儿，
             # 这样画面上能看见两颗球一前一后窜出去（同时发会叠成一颗、看不出来）。
             still_pending = []   # 这一步结束后还要继续等的（发出去的、作废的都不加回来）
             for item in pending_charge_bursts:
-                # 发球的方块死了 / 导线被删了 → 这颗球作废，不用再等了
+                # 发球的方块死了 / 接球的方块没了 / 中间那条导线被删了
+                # → spawn_charge_ball 自己会返回失败，这里先做便宜的存活判断
                 if (item["from_ball"] not in 小球列表
-                        or item["rope"] not in rope_list):
+                        or item["other_ball"] not in 小球列表):
                     continue
                 item["delay"] -= dt
                 if item["delay"] <= 0:
-                    spawn_charge_ball(item["from_ball"], item["rope"])
+                    spawn_charge_ball(item["from_ball"],
+                                      [item["from_ball"], item["other_ball"]])
                 else:
                     still_pending.append(item)
             pending_charge_bursts[:] = still_pending
 
-            # ---- 2. 充能球飞行：按速度沿导线推进；到终点就充能并消失 ----
+            # ---- 2. 充能球飞行：按速度沿路径的每一段推进 ----
+            # 一颗球可能有好几段（黄球送给"连接距离 ≤3 的正极方块"时要穿过中间方块）：
+            # 飞完当前这一段就先"穿过"这一段的终点方块，再接着飞下一段，
+            # 直到最后一段飞完，才算"到达"终点方块、触发正常功能。
             surviving_balls = []   # 这一步结束后还留在场上的球（到达的球不加进来 = 消失）
             for cb in charge_ball_list:
-                rope = cb["rope"]
-                from_ball = cb["from_ball"]
-                to_ball = cb["to_ball"]
-                # 导线被删除 / 起点或终点方块已经不在场上 → 这颗球作废
-                if (rope not in rope_list or from_ball not in 小球列表
-                        or to_ball not in 小球列表):
+                path = cb["path"]
+                ropes = cb["ropes"]
+                # 路径上的方块或导线少了任何一个 → 这颗球作废
+                broken = False
+                for ball in path:
+                    if ball not in 小球列表:
+                        broken = True
+                        break
+                if not broken:
+                    for rope in ropes:
+                        if rope not in rope_list:
+                            broken = True
+                            break
+                if broken:
                     continue
+                hop = cb["hop"]
+                from_ball = path[hop]           # 这一段的起点
+                to_ball = path[hop + 1]         # 这一段的终点（可能只是"被穿过"的方块）
                 # 起点、终点的中心坐标（和画导线、画球用的是同一套坐标）
                 from_cx = from_ball["x"] + from_ball["hitbox_width"] / 2.0
                 from_cy = from_ball["y"] + from_ball["hitbox_height"] / 2.0
@@ -3351,86 +3763,39 @@ def main():
                 to_cy = to_ball["y"] + to_ball["hitbox_height"] / 2.0
                 dist = math.hypot(to_cx - from_cx, to_cy - from_cy)
                 if dist < 0.001:
-                    cb["progress"] = 1.0    # 两端几乎重叠：直接算到达
+                    cb["progress"] = 1.0    # 两端几乎重叠：直接算走到这一段末尾
                 else:
                     # 沿导线前进的距离 = 速度 × dt，换算成 0~1 的进度；
                     # 导线被拉长时进度走得慢一些，球在画面上的速度保持不变。
                     cb["progress"] += config.CHARGE_BALL_SPEED * dt / dist
-                if cb["progress"] >= 1.0:
-                    # 到达对面的方块（正极或负极）：充能次数 +1
-                    to_ball["charge_count"] += 1
-                    if (to_ball["charge_max"] > 0
-                            and to_ball["charge_count"] >= to_ball["charge_max"]):
-                        # 达到上限：次数立刻归 0（从 0 重新数），并触发充满效果。
-                        to_ball["charge_count"] = 0
-                        if to_ball["id"] == "block_positive":
-                            # 正极方块的充满效果 = 朝随机一根相连的导线"快速连发几颗球"
-                            #（冰冻规则：连发是正面效果，冻住时先记账、解冻再补发，
-                            #  见 trigger_positive_full_burst）
-                            trigger_positive_full_burst(to_ball)
-                        elif config.CHARGE_HEAL > 0:
-                            # 负极方块的充满效果 = 回复生命（不会超过最大生命；
-                            # 满血时不回、不弹数字）。
-                            # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被
-                            # 冻住时先不回，记在账上（pending_effects），解冻那一刻
-                            # 补做一次——所以"冻住时充满"不会白充，只是晚一点到手。
-                            if has_status(to_ball, "frozen"):
-                                if "charge_heal" not in to_ball["pending_effects"]:
-                                    to_ball["pending_effects"].append("charge_heal")
-                            elif to_ball["hp"] < to_ball["max_hp"]:
-                                to_ball["hp"] = min(to_ball["max_hp"],
-                                                    to_ball["hp"] + config.CHARGE_HEAL)
-                    # ---- 负极方块的"充能加成"和电球（见 config 的"电球设置"） ----
-                    # 每收到一颗充能球，负极方块就获得一次"充能加成"（移速 +10、
-                    # 攻击力 +2，效果数值在状态图鉴 STATUS_DEFS["charge_boost"] 里调）：
-                    #   · 身上本来没带着加成 → 就是"第一次"收到球，加成开始计时；
-                    #   · 身上已经带着加成 → 说明这是"1.2 秒内第二次"收到球：
-                    #     把加成的剩余时间重新数满（set_status 会覆盖成新的），
-                    #     并朝最近的敌方方块发射一颗电球。
-                    # 冰冻规则（"冰冻时暂停"）：下面的"充能加成 + 发电球"都是
-                    # **正面效果**，负极方块被冻住时全部不生效——球被接住后直接
-                    # 消失，什么也不发生（充能次数上面已经照常 +1 了）。
-                    if to_ball["id"] == "block_negative":
-                        if has_status(to_ball, "frozen"):
-                            continue    # 冻住了：正面加成不生效，球直接消失
-                        already_boosted = has_status(to_ball, "charge_boost")
-                        set_status(to_ball, "charge_boost",
-                                   config.NEGATIVE_BOOST_SECONDS)
-                        if already_boosted:
-                            fire_electric_ball(to_ball)
-                    elif to_ball["id"] == "block_positive":
-                        # ---- 正极方块收到充能球：有概率"立刻再生成一次充能球" ----
-                        # 这是新机制：正极方块被别的正极方块充能时，有
-                        # POSITIVE_TRIGGER_CHANCE（默认 50%）的概率当场再发一轮球，
-                        # 相当于"电顺着导线又往下传了一站"。
-                        # 唯一的限制：**不发回这颗球来的那条导线**——
-                        # A 让 B 触发一次生成，B 不会把新球发回给 A（免得两个正极
-                        # 方块你一发我一发、永远弹下去）。
-                        # 冰冻规则（"冰冻时暂停"）：这也是正面效果，冻住时不做
-                        #（和负极冻住时不发电球同一种处理，解冻也不补做）。
-                        if has_status(to_ball, "frozen"):
-                            continue
-                        if random.random() < config.POSITIVE_TRIGGER_CHANCE:
-                            triggered = False
-                            for rope in charge_target_ropes(to_ball):
-                                if rope is cb["rope"]:
-                                    continue    # 不发回"这颗球来的那条导线"
-                                spawn_charge_ball(to_ball, rope)
-                                triggered = True
-                            # 真的发出去了才算"产出一次"（要被记进长大判定）
-                            if triggered:
-                                grow_balls.append(to_ball)
-                    continue    # 到达的球消失（不再加进 surviving_balls）
-                surviving_balls.append(cb)
+                if cb["progress"] < 1.0:
+                    surviving_balls.append(cb)
+                    continue
+                # ---- 走到了这一段的末尾 ----
+                if hop + 1 < len(ropes):
+                    # 后面还有路：球只是"穿过"了 to_ball 这个中间方块。
+                    # 被穿过的方块有 PASS_THROUGH_CHARGE_CHANCE（默认 10%）的概率
+                    # 被充能一次（= 充能次数 +1；如果正好攒满，充满效果照常触发）。
+                    if random.random() < config.PASS_THROUGH_CHARGE_CHANCE:
+                        charge_ball_hit_once(to_ball)
+                    cb["hop"] += 1
+                    cb["progress"] = 0.0
+                    surviving_balls.append(cb)
+                    continue
+                # ---- 最后一段飞完：真的到达终点方块，触发正常的接收功能 ----
+                charge_ball_hit_once(to_ball)
+                on_charge_ball_arrive(to_ball, ropes[0])
+                continue    # 到达的球消失（不再加进 surviving_balls）
             charge_ball_list[:] = surviving_balls
 
             # ---- 3. 这一步"产出过充能球"的正极方块，统一掷"长大"判定 ----
             # 放在整个函数的最后：因为"长满分裂"会往 小球列表 里加新方块，
             # 不能在遍历 小球列表（第 1 段）或遍历充能球（第 2 段）的过程中加。
-            # 第 1 段的"定时产出"和第 2 段的"收到球触发产出"都记进 grow_balls，
-            # 在这里一起判定（同一步里既定时产出、又被触发时只算两次机会）。
-            for ball in grow_balls:
+            # 第 1 段的"定时产出"和第 2 段的"收到球触发产出"都记进
+            # pending_growth_checks，在这里一起判定。
+            for ball in pending_growth_checks:
                 try_positive_growth(ball)
+            pending_growth_checks[:] = []
 
         def apply_team_value(ball, team_value):
             """
@@ -3583,8 +3948,9 @@ def main():
             """
             rope_list[:] = []
             for ball in 小球列表:
-                ball["connection_status"] = []
-                ball["indirect_connection_status"] = []
+                # 绳子全部清空了，连接距离地图也先清空（下面 create_rope 会重算）
+                ball["connection_distances"] = {}
+                ball["wire_distances"] = {}
                 # 先按 initial_team_map 查这个方块自己的名字；
                 # 电极正/负极方块还能用"电极方块原名"查（例如 initial_team_map 里写"电极A"）。
                 team = initial_team_map.get(ball["display_name"])
@@ -3622,8 +3988,8 @@ def main():
                     create_rope(rope_id, a, b)
             # 电极方块生成的正/负极，自动用“导线”绳子连起来。
             connect_electrode_wires()
-            # 统一重算一次间接连接（create_rope 内部也会重算，这里兜底保证干净）。
-            update_indirect_connections()
+            # 统一重算一次连接距离（create_rope 内部也会重算，这里兜底保证干净）。
+            update_connection_distances()
 
         # ---------- 第八点六步：准备"鼠标拖动"用的辅助函数 ----------
         # 还没点"开始游戏"时，可以用鼠标按住方块，把它拖到喜欢的位置。
@@ -4621,11 +4987,20 @@ def main():
             #       终点是**正极方块** → 画成黄色（CHARGE_BALL_POSITIVE_* 三个颜色）；
             #       终点是别的方块（负极方块） → 画成默认的蓝色（CHARGE_BALL_* 三个颜色）。
             for cb in charge_ball_list:
-                from_ball = cb["from_ball"]
-                to_ball = cb["to_ball"]
-                # 某一端方块已经不在场上时跳过（这一帧恰好死亡；下一物理步会自动清掉这颗球）
-                if from_ball not in 小球列表 or to_ball not in 小球列表:
+                path = cb["path"]
+                # 路径上的方块有任何一个不在场上了就跳过这一帧
+                #（下一物理步会自动把这颗球清掉）
+                alive = True
+                for ball in path:
+                    if ball not in 小球列表:
+                        alive = False
+                        break
+                if not alive:
                     continue
+                # 球现在飞在第几段：段首 = path[hop]，段尾 = path[hop + 1]
+                hop = cb["hop"]
+                from_ball = path[hop]
+                to_ball = path[hop + 1]
                 from_cx = ((from_ball["x"] + from_ball["hitbox_width"] / 2.0)
                            * superscale)
                 from_cy = ((from_ball["y"] + from_ball["hitbox_height"] / 2.0)
@@ -4634,11 +5009,11 @@ def main():
                          * superscale)
                 to_cy = ((to_ball["y"] + to_ball["hitbox_height"] / 2.0)
                          * superscale)
-                t = cb["progress"]   # 0 = 在起点方块中心，1 = 在终点方块中心
+                t = cb["progress"]   # 0 = 在这一段的起点方块中心，1 = 在这一段的终点方块中心
                 ball_x = from_cx + (to_cx - from_cx) * t
                 ball_y = from_cy + (to_cy - from_cy) * t
-                # 按"这颗球要送给谁"挑颜色：送给正极方块用黄色，其余用蓝色
-                if to_ball["id"] == "block_positive":
+                # 按"这颗球最终要送给谁"挑颜色：送给正极方块用黄色，其余用蓝色
+                if cb["to_ball"]["id"] == "block_positive":
                     glow_color = config.CHARGE_BALL_POSITIVE_GLOW_COLOR
                     body_color = config.CHARGE_BALL_POSITIVE_COLOR
                     core_color = config.CHARGE_BALL_POSITIVE_CORE_COLOR
