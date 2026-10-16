@@ -214,6 +214,8 @@ import random       # random 模块：用来产生随机方向
 import math         # math 模块：用来算随机方向的三角函数
 import pygame       # pygame 模块：整个游戏都用它来画窗口和动画
 import ctypes       # ctypes 模块：用来调用 Windows 系统自带的"藏窗口"功能
+import datetime     # datetime 模块：用来给运行日志盖时间戳、按"启动时间"给日志文件起名
+import traceback    # traceback 模块：出错时把"哪一行出错、怎么一层层调用过去的"完整记进日志
 
 # 把"主程序所在文件夹"（也就是 config.py 所在的位置）加入搜索路径。
 # 不写这行的话，嵌入式 Python 会找不到旁边的 config.py。
@@ -259,6 +261,334 @@ IS_SELF_TEST = "--selftest" in sys.argv
 # 只有"启动游戏.bat"会传 --hide-console 这个词。
 # 手动用命令行运行程序时没有这个词，控制台窗口就正常保留，方便看报错。
 HIDE_CONSOLE = "--hide-console" in sys.argv
+
+
+# ---------- 运行日志（每次运行都留一份"黑匣子"） ----------
+# 每次启动游戏，都会在游戏文件夹里的"日志文件夹"（config.LOG_DIR_NAME，默认 logs）
+# 新建一个日志文件，**文件名 = 本次启动的精准时间**（精确到毫秒），例如：
+#     2026-02-14_15-30-05_237.log   ← 2026 年 2 月 14 日 15 时 30 分 05 秒、又 237 毫秒启动的那一次
+# 程序运行期间做过的每件事都会实时记进这个文件：
+#     1. 启动过程：Python / pygame 版本、窗口和画布大小、创建了哪些方块；
+#     2. 玩家操作：点开始、暂停、重置、拖动方块、编队、进/出编辑器、连绳子；
+#     3. 战斗事件：掉血 / 回血 / 获得状态 / 方块被消灭 / 胜负结局（可用 config 开关关掉）；
+#     4. 运行状态：每隔几秒一条（已运行多久、帧率、还剩几个方块）——顺便证明程序还活着；
+#     5. 出错信息：完整报错内容（哪一行出错、怎么一层层调用过去的）。
+# 每次启动还会数一遍日志文件个数：超过 config.LOG_MAX_FILES（默认 10）个，
+# 就从最旧的开始删，保证日志文件夹永远不会越攒越满。
+#
+# 三条重要设计（都是为了"记日志绝不能影响玩游戏"）：
+#   * 每写一行立刻存盘（flush）→ 程序突然崩溃、被强杀，日志内容也是完整的（这就是"实时"）；
+#   * 所有写文件动作都包在 try 里：磁盘满、文件夹没权限、文件被删……都只是"这次不记了"，
+#     游戏照常运行，绝不会因为记日志把游戏搞崩；
+#   * 关掉日志（config.LOG_ENABLED = False）时，所有记录动作直接跳过，连文件夹都不建。
+
+_LOG_START_DATETIME = datetime.datetime.now()   # 本次启动的精准时间（毫秒级），日志文件名用它
+_LOG_FILE = None        # 日志文件对象；None = 当前没在记日志（所有记录动作会自动跳过）
+_LOG_PATH = ""          # 本次日志文件的完整路径（写进日志内容里，方便对照）
+_LOG_LINE_COUNT = 0     # 本次已经写了多少行日志（退出时汇总用）
+
+
+def _log_now_text():
+    """返回当前时间的文字（例：15:30:05.237）。每一行日志的开头都盖这个时间戳。"""
+    # strftime 的 %f 是"微秒（6 位）"，用 [:-3] 砍掉后 3 位就是毫秒（3 位）
+    return datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+
+def log(message, tag="信息"):
+    """
+    往本次运行的日志文件里写一行（写完立刻存盘 = 实时记录）。
+
+    参数：
+        message —— 要记的内容（中文，写清楚"发生了什么"，比如 "比赛开始：4 个方块"）
+        tag     —— 这一行的分类标签，方便在日志里搜索。目前用到这些：
+                    "启动"（程序启动阶段）/ "操作"（玩家做了什么）/
+                    "战斗"（掉血回血、方块被消灭、胜负）/ "状态"（状态的获得与结束）/
+                    "运行状态"（每隔几秒的帧率汇报）/ "错误" / "退出"
+    用法：log("点了开始游戏")  或者  log("绳子连接成功", "操作")
+
+    注意：没开日志（config.LOG_ENABLED = False）、或者日志文件没建起来时，
+         这个函数什么都不做，绝不会因为"记日志"把游戏弄崩。
+    """
+    global _LOG_LINE_COUNT
+    if _LOG_FILE is None:
+        return                          # 没在记日志：直接返回（一行代码都不多做）
+    try:
+        _LOG_FILE.write("[{}] [{}] {}\n".format(_log_now_text(), tag, message))
+        _LOG_FILE.flush()               # 立刻存盘：程序意外崩溃时日志也不丢
+        _LOG_LINE_COUNT += 1
+    except Exception:
+        pass                            # 磁盘满 / 日志文件被删等意外：静默跳过，不影响游戏
+
+
+def log_exception(where=""):
+    """
+    把"刚刚发生的这个错误"的完整信息写进日志（含出错的文件、行号和一层层的调用过程）。
+    只能在 except 块里面调用（它记录的就是"正在处理的这个错误"）。
+
+    参数：where —— 出错的位置说明（中文，比如 "主程序运行过程中"），会写在这一段报错的最前面。
+    """
+    if _LOG_FILE is None:
+        return
+    if where:
+        log("发生错误（{}）：".format(where), "错误")
+    try:
+        detail = traceback.format_exc()
+    except Exception:
+        detail = "（拿不到错误详情）"
+    for line in detail.rstrip().splitlines():
+        log("    " + line, "错误")      # 每行前面加 4 个空格：一眼看出这是报错内容的续行
+
+
+def log_snapshot_balls(balls):
+    """
+    给场上每个方块拍一张"快照"，供"走完一步物理之后"对比（见 log_ball_changes）。
+    快照里存三样东西：
+        1. 方块自己 —— 一定要留着它，否则方块被消灭后它的"内存编号"会被新方块顶替，
+           对比就会张冠李戴；
+        2. 现在的生命值；
+        3. 现在身上的状态名单（状态 id → 状态名字）。
+    返回：字典，键 = 方块的编号，值 = 上面三样东西。
+    """
+    snapshot = {}
+    for ball in balls:
+        statuses = {sid: info.get("name", sid) for sid, info in ball["statuses"].items()}
+        snapshot[id(ball)] = (ball, ball["hp"], statuses)
+    return snapshot
+
+
+def log_ball_changes(snapshot, balls):
+    """
+    对比"走这一步物理之前"（snapshot）和"之后"（balls），把这一步里发生的事写进日志：
+        1. 掉血：谁掉了多少、还剩多少血；
+        2. 回血：谁回了多少、现在多少血；
+        3. 状态：谁刚获得什么状态（还剩几秒）、谁的状态刚结束；
+        4. 被消灭：谁的生命降到 0、从场上消失了。
+
+    为什么用"对比"而不是在每个扣血的地方都写一行记录：
+        碰撞、冰冻、烧伤、电球、解冻、烈焰升级……扣血/回血/上状态的代码散落在很多地方，
+        对比前后状态的办法能把它们（以及以后新增的任何机制）全部自动记下来，一处也不用改。
+
+    参数：
+        snapshot —— 这一步开始前拍的快照（见 log_snapshot_balls）
+        balls    —— 这一步结束后场上的方块名单（主程序里的 小球列表）
+    """
+    if _LOG_FILE is None:
+        return                          # 没在记日志：直接返回，不浪费一点时间
+    for ball in balls:
+        before = snapshot.get(id(ball))
+        if before is None:
+            # 这一步里刚出生的方块（比如正极方块分裂出来的新方块）：没有"变化"可以对比
+            continue
+        _, hp_before, statuses_before = before
+        name = ball["display_name"]
+        # ---- 1 / 2. 生命值变化 ----
+        if ball["hp"] < hp_before:
+            log("{} 掉血 {:.0f} 点（剩 {:.0f}/{:.0f}）".format(
+                name, hp_before - ball["hp"], ball["hp"], ball["max_hp"]), "战斗")
+        elif ball["hp"] > hp_before:
+            log("{} 回血 {:.0f} 点（现在 {:.0f}/{:.0f}）".format(
+                name, ball["hp"] - hp_before, ball["hp"], ball["max_hp"]), "战斗")
+        # ---- 3. 状态变化：先记"刚获得的"，再记"刚结束的" ----
+        statuses_now = ball["statuses"]
+        for status_id, info in statuses_now.items():
+            if status_id not in statuses_before:
+                # 剩余时间：像"烧伤"这种按层数算、不按时间的状态，time_left 是一个极大的数
+                #（等于"不限时"），这种就不写秒数，只写状态名，免得日志里出现一串夸张的数字。
+                time_left = info.get("time_left")
+                extra = ""
+                if time_left is not None and 0 < time_left < 999999:
+                    extra = "（剩余 {:.2f} 秒）".format(time_left)
+                log("{} 获得状态：{}{}".format(name, info.get("name", status_id), extra), "状态")
+        for status_id, status_name in statuses_before.items():
+            if status_id not in statuses_now:
+                log("{} 状态结束：{}".format(name, status_name), "状态")
+    # ---- 4. 被消灭：快照里有、现在的名单里没有 = 这一步里被打死了 ----
+    live_ids = {id(ball) for ball in balls}
+    for ball_id, (ball, hp_before, _) in snapshot.items():
+        if ball_id not in live_ids:
+            # 死亡时的生命值还能从方块自己身上读到（它只是不在场上了），
+            # 一起写出来就能看出"最后一击掉了多少血"。
+            log("{} 被消灭（生命 {:.0f} → {:.0f}，从场上消失）".format(
+                ball["display_name"], hp_before, ball["hp"]), "战斗")
+
+
+def _make_log_file_name(start_datetime, folder):
+    """
+    算出本次日志的文件名：**用"本次启动的精准时间"命名，精确到毫秒**。
+
+    例：2026-02-14_15-30-05_237.log
+        = 2026 年 2 月 14 日 15 时 30 分 05 秒又 237 毫秒启动的那一次。
+
+    为什么用这种写法：
+        · 时间里的 ":" 在 Windows 文件名里是非法的，所以换成 "-"；
+        · 日期和时间之间用 "_" 隔开，年月日、时分秒、毫秒三段清清楚楚；
+        · 这样起名后"按文件名排序"就等于"按启动时间排序"，谁新谁旧一眼就能看出来。
+
+    参数：start_datetime —— 本次启动的时间（datetime）
+          folder         —— 日志文件夹（用来检查有没有重名文件）
+    返回：文件名（只有名字，不含路径）。
+    """
+    # 毫秒 = 微秒的前 3 位（strftime 没有"毫秒"这种写法，所以自己拼）
+    base = start_datetime.strftime("%Y-%m-%d_%H-%M-%S_") + \
+        "{:03d}".format(start_datetime.microsecond // 1000)
+    file_name = base + ".log"
+    # 万一同一毫秒里有两次启动（现实中几乎不可能），就在后面补 _2、_3 区分，绝不覆盖旧日志
+    index = 2
+    while os.path.exists(os.path.join(folder, file_name)):
+        file_name = "{}_{}.log".format(base, index)
+        index += 1
+    return file_name
+
+
+def _clean_old_logs(folder, keep_count, current_name):
+    """
+    检查日志文件夹里的日志数量：超过上限就把最旧的删掉（"超过 10 个就删老日志"就是这里做的）。
+
+    参数：
+        folder       —— 日志文件夹路径
+        keep_count   —— 最多保留几个日志文件（config.LOG_MAX_FILES，默认 10）。
+                        本次正在写的这份也算在这 10 个里面。
+        current_name —— 本次正在写的日志文件名（永远不会被删掉）
+    返回：被删掉的文件名列表（写进日志，方便以后查看"哪几次的日志被清掉了"）。
+
+    排序规则："最后修改时间"早的排前面，时间一样再按文件名 —— 所以最旧的排最前、优先被删。
+    删不掉的文件（比如正被另一个窗口或另一次运行占用）会跳过，继续删下一个，不会报错。
+    """
+    deleted = []
+    if keep_count <= 0:
+        return deleted                  # 上限写成 0 或负数 = 不留旧日志（本次这份仍在写，不受影响）
+    try:
+        file_names = [name for name in os.listdir(folder) if name.lower().endswith(".log")]
+    except Exception:
+        return deleted                  # 文件夹读不了：不删任何东西
+
+    def _old_first_key(name):
+        """排序用的钥匙：先按修改时间，再按文件名（越旧越靠前）。"""
+        try:
+            modified = os.path.getmtime(os.path.join(folder, name))
+        except Exception:
+            modified = 0.0              # 读不到时间：当成最旧的（最早被删）
+        return (modified, name)
+
+    file_names.sort(key=_old_first_key)
+    for name in file_names:
+        if len(file_names) - len(deleted) <= keep_count:
+            break                       # 剩下的数量已经没超过上限：不用再删了
+        if name == current_name:
+            continue                    # 绝不删本次正在写的这份日志
+        try:
+            os.remove(os.path.join(folder, name))
+            deleted.append(name)
+        except Exception:
+            continue                    # 删不掉（被占用等）：跳过它，继续看下一个
+    return deleted
+
+
+def start_run_log():
+    """
+    开始记录本次运行的日志（程序一启动就调用，越早越好——这样连启动阶段出的问题也能记下来）。
+
+    按顺序做四件事：
+        1. 找到（不存在就创建）游戏文件夹里的日志文件夹：config.LOG_DIR_NAME，默认 logs；
+        2. 用"本次启动的精准时间"给日志文件起名（精确到毫秒）并新建文件；
+        3. 数一遍日志文件数量，超过 config.LOG_MAX_FILES 个就从最旧的开始删；
+        4. 写下开头几行"启动信息"（启动时间、运行模式、Python 和 pygame 版本、程序位置）。
+
+    返回：日志文件的完整路径；没开日志、或者日志建不起来时返回空文字
+         （此时所有记录动作都会自动跳过，游戏照常玩）。
+    """
+    global _LOG_FILE, _LOG_PATH, _LOG_LINE_COUNT
+    try:
+        if not config.LOG_ENABLED:
+            return ""                   # 用户把日志关掉了：什么都不做（连文件夹都不建）
+        log_dir_name = config.LOG_DIR_NAME
+        max_files = config.LOG_MAX_FILES
+    except AttributeError as error:
+        # config.py 的"运行日志设置"被删掉了某一行：给一句清楚的中文提示，
+        # 而不是抛出一堆看不懂的报错（这一行在 main() 之前执行，不处理会直接崩在启动阶段）
+        print("警告：config.py 里的\"运行日志设置\"不完整（{}），本次运行不会记录日志。".format(error))
+        return ""
+    game_folder = os.path.dirname(os.path.abspath(__file__))    # 游戏文件夹（主程序所在文件夹）
+    log_folder = os.path.join(game_folder, log_dir_name)
+    try:
+        os.makedirs(log_folder, exist_ok=True)                  # 文件夹已存在时什么都不做
+        file_name = _make_log_file_name(_LOG_START_DATETIME, log_folder)
+        _LOG_PATH = os.path.join(log_folder, file_name)
+        # 用 "w" 新建（文件名带毫秒时间戳，不会覆盖旧日志）；UTF-8 编码，中文不会乱码
+        _LOG_FILE = open(_LOG_PATH, "w", encoding="utf-8")
+    except Exception as error:
+        # 日志建不起来（比如文件夹没有写入权限、磁盘空间满）也必须能正常玩游戏：
+        # 提示一句就继续跑，后面的记录动作会自动全部跳过。
+        print("警告：无法创建运行日志（{}），本次运行不会记录日志。".format(error))
+        _LOG_FILE = None
+        _LOG_PATH = ""
+        return ""
+    _LOG_LINE_COUNT = 0
+    # ---- 开头几行：这份日志是"什么时候、用什么环境"跑起来的 ----
+    log("本次运行开始（日志文件：{}）".format(file_name), "启动")
+    log("启动时间：{}".format(_LOG_START_DATETIME.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]), "启动")
+    log("程序位置：{}".format(os.path.abspath(__file__)), "启动")
+    log("启动参数：{}".format(" ".join(sys.argv[1:]) if len(sys.argv) > 1 else "（无）"), "启动")
+    if IS_SELF_TEST:
+        log("运行模式：自动测试（--selftest，1 秒后自动关闭窗口）", "启动")
+    elif HIDE_CONSOLE:
+        log("运行模式：双击启动（启动后自动隐藏黑色控制台窗口）", "启动")
+    else:
+        log("运行模式：命令行启动（保留黑色控制台窗口，方便看报错）", "启动")
+    log("Python 版本：{}".format(sys.version.split()[0]), "启动")
+    log("pygame 版本：{}".format(pygame.version.ver), "启动")
+    # ---- 清理旧日志：最多保留 config.LOG_MAX_FILES 个（本次这份也算在内） ----
+    deleted = _clean_old_logs(log_folder, max_files, file_name)
+    if deleted:
+        log("旧日志清理：删掉了 {} 个最旧的日志（最多保留 {} 个）：{}".format(
+            len(deleted), max_files, "；".join(deleted)), "启动")
+    else:
+        log("旧日志清理：日志数量还没超过上限（最多保留 {} 个），这次没有删除。".format(
+            max_files), "启动")
+    return _LOG_PATH
+
+
+def finish_run_log(reason):
+    """
+    结束本次运行的日志记录：写一行总结（退出原因 + 共写了多少行），然后把文件关掉。
+
+    参数：reason —— 退出原因（中文，比如 "用户关闭窗口" / "运行出错退出"）
+    """
+    global _LOG_FILE
+    if _LOG_FILE is None:
+        return
+    log("本次运行结束：{}（共记录 {} 行日志）".format(reason, _LOG_LINE_COUNT), "退出")
+    try:
+        _LOG_FILE.close()
+    except Exception:
+        pass
+    _LOG_FILE = None                    # 关掉后所有记录动作自动跳过（防止再往已关闭的文件里写）
+
+
+def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
+    """
+    程序在最外层崩掉（错误没有被任何地方接住）时，把完整报错记进日志。
+
+    安装方式见本段最后一行：sys.excepthook = _log_uncaught_exception。
+    记完以后再交给 Python 原本的处理方式（照常把错误打印到控制台），所以对用户来说行为没变，
+    只是多了一份"写进文件、不会随窗口关闭而消失"的记录。
+    """
+    if _LOG_FILE is not None:
+        log("程序出现没有人接住的错误：{}".format(exc_value), "错误")
+        try:
+            for text in traceback.format_exception(exc_type, exc_value, exc_traceback):
+                for line in text.rstrip().splitlines():
+                    log("    " + line, "错误")
+        except Exception:
+            pass
+        finish_run_log("程序因未处理的错误退出")
+    sys.__excepthook__(exc_type, exc_value, exc_traceback)      # Python 原本的报错处理，保持不变
+
+
+# 程序一启动就开始记日志（这一行在模块加载时执行，比 main() 还早），
+# 并把"没人接住的错误"也接到日志里。
+start_run_log()
+sys.excepthook = _log_uncaught_exception
 
 
 def 显示或隐藏控制台(要显示):
@@ -812,6 +1142,7 @@ def main():
 
         # ---------- 第一步：初始化 pygame ----------
         pygame.init()   # 打开 pygame，准备画图
+        log("第一步：pygame 初始化完成", "启动")
 
         # ---------- 第二步：创建游戏窗口（战斗场景 + 下方面板） ----------
         # 窗口被分成上下两部分：
@@ -918,6 +1249,17 @@ def main():
             internal_screen = pygame.Surface(
                 (round(window_size[0] * superscale),
                  round(window_size[1] * superscale)))
+
+        # 运行日志：把"窗口和画布是怎么算出来的"记下来。
+        # 万一以后出现"字糊了 / 窗口太大出屏幕"这类显示问题，看这几行就能知道当时的实际数值。
+        if 桌面信息.current_w > 0 and 桌面信息.current_h > 0:
+            屏幕尺寸文字 = "{}×{}".format(桌面信息.current_w, 桌面信息.current_h)
+        else:
+            屏幕尺寸文字 = "查不到（按不缩放处理）"
+        log("第二步：游戏窗口创建完成——屏幕 {}，窗口 {}×{}，逻辑画面 {}×{}，"
+            "屏幕缩放比 {:.3f}，超采样倍数 {:.3f}".format(
+                屏幕尺寸文字, 实际窗口宽, 实际窗口高,
+                window_size[0], window_size[1], 窗口缩放比, superscale), "启动")
 
         # ---------- 第三步：准备一个时钟 ----------
         # 时钟用来控制画面刷新速度（每秒 60 帧，动画才流畅）
@@ -1164,6 +1506,11 @@ def main():
                 y = 活动范围.top                     # 挪到贴住上墙内侧
             elif y + hitbox_height > 活动范围.bottom:# 出生位置太靠下，压在下墙上
                 y = 活动范围.bottom - hitbox_height  # 挪到贴住下墙内侧
+
+            # 运行日志：每真正上场一个方块就记一笔（电极方块走的是上面那条分支——
+            # 它自己不登场，而是拆成正极/负极两个方块各记一笔）。
+            log("创建方块：{}（图鉴 {}，出生位置 ({:.0f}, {:.0f})，生命 {}/{}）".format(
+                显示名字, 球id, x, y, 数据["hp"], 数据["max_hp"]), "操作")
 
             # 组装一个方块：位置、速度、id、图鉴属性、碰撞箱信息、贴图
             # 贴图会被自动拉伸到"碰撞箱外接正方形 × 超采样倍数"的大小：
@@ -4324,6 +4671,8 @@ def main():
             wall_touch_state.pop(id(ball), None)
             伤害数字列表[:] = [d for d in 伤害数字列表 if d["ball"] is not ball]
             回血数字列表[:] = [d for d in 回血数字列表 if d["ball"] is not ball]
+            # 运行日志：这一个方块是被"回收"掉的（不是被打死的），记下来好和战死区分开
+            log("回收方块：{} 被拖进面板、从战场上消失".format(ball["display_name"]), "操作")
 
         def handle_drag_release(鼠标位置=None):
             """
@@ -4343,6 +4692,8 @@ def main():
                          else 逻辑鼠标位置())
             if editor_mode and drag_template is not None:
                 if 鼠标y < battle_height:   # 落点在战斗场景里 → 生成新方块
+                    log("从图鉴拖出新方块「{}」，落点 ({:.0f}, {:.0f})".format(
+                        drag_template["id"], 鼠标x, 鼠标y), "操作")
                     spawn_from_template(drag_template, 鼠标x, 鼠标y)
                 drag_template = None        # 不管生成没生成，拖动都结束
             elif 被拖动的球 is not None and editor_mode:
@@ -4350,6 +4701,11 @@ def main():
                     retire_ball(被拖动的球)  # 拖进面板 = 从场上回收
                 被拖动的球 = None
             else:
+                # 普通拖动：松手就停。日志里记下最终位置（方便把坐标抄进 config.py 的参战名单）
+                if 被拖动的球 is not None:
+                    log("拖动结束：{} 停在 ({:.0f}, {:.0f})".format(
+                        被拖动的球["display_name"],
+                        被拖动的球["x"], 被拖动的球["y"]), "操作")
                 被拖动的球 = None           # 普通拖动：松手就停
 
         def reset_game():
@@ -4413,6 +4769,11 @@ def main():
             rope_warning_ball = None
             rope_warning_timer = 0.0
 
+            # 运行日志：重置完成（上面那几行"创建方块"就是按参战名单重建出来的新阵容）
+            log("整局重置完成：重新创建了 {} 个方块，"
+                "战场遗留物（火焰区、伤害/回血数字、充能球、电球）已全部清空".format(
+                    len(小球列表)), "操作")
+
         def start_battle():
             """
             点"开始游戏"那一刻做的事（普通界面和图鉴编辑器里都一样）：
@@ -4444,9 +4805,25 @@ def main():
                 # 开局方向如果正好是正横/正竖，也立刻随机偏转 0.5~2 度，
                 # 防止一开始就沿直线反复来回。
                 nudge_axis_aligned_direction(球)
+            # 运行日志：记下"比赛开始"这一刻（谁参战、都是什么队伍、每个人多少血）。
+            # 比赛计时器（面板右上角那个）也从这一刻开始走。
+            log("比赛开始：{} 个方块开始运动——{}".format(
+                len(小球列表),
+                "、".join("{}[{}]{:.0f}血".format(
+                    球["display_name"], 球["team"] or "无队", 球["hp"])
+                    for 球 in 小球列表)), "操作")
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
+
+        # 运行日志：把"开局前的阵容"记下来（每个方块叫什么、什么图鉴、在哪个队），
+        # 以后翻日志时，看到战斗里某个方块的名字就能马上知道它是谁。
+        log("开局阵容：场上 {} 个方块、{} 条绳子".format(len(小球列表), len(rope_list)), "启动")
+        for 球 in 小球列表:
+            log("    {}（图鉴 {}，{}，位置 ({:.0f}, {:.0f})，生命 {:.0f}/{:.0f}）".format(
+                球["display_name"], 球["id"],
+                "队伍 " + str(球["team"]) if 球["team"] is not None else "无队伍",
+                球["x"], 球["y"], 球["hp"], 球["max_hp"]), "启动")
 
         # ---------- 方案A：文字统一放到"实际窗口"上直接绘制 ----------
         # 原理：先把非文字画面（方块、血条底、按钮底等）画在超采样画布上，
@@ -4497,6 +4874,18 @@ def main():
         #   2. 让所有方块按固定步长移动、撞墙反弹
 #   3. 画画面
         running = True      # running 为 True 表示游戏还在运行
+
+        # 运行日志：正式开始跑主循环了，顺便准备几个"统计用"的小计数器：
+        #   log_frame_total      —— 从进主循环到现在一共画了多少帧（退出时汇总平均帧率）
+        #   log_heartbeat_timer  —— 距离上一次写"运行状态"过了多少秒
+        #   log_heartbeat_frames —— 距离上一次写"运行状态"画了多少帧（用来算这一段的实际帧率）
+        #   log_snapshot         —— 上一个物理步之前的方块快照（战斗日志靠它对比出掉血/死亡）
+        log_frame_total = 0
+        log_heartbeat_timer = 0.0
+        log_heartbeat_frames = 0
+        log_snapshot = None
+        log("进入主循环：目标 {} FPS，物理步长 {:.4f} 秒，等待玩家点\"开始游戏\"".format(
+            FPS, fixed_dt), "启动")
         while running:
             # 记录这一帧实际花了多少毫秒（clock.tick 顺便把画面锁在 FPS 帧率）。
             # 注意：物理不再直接用它，而是拿它去"攒时间"，攒够一步才走一步。
@@ -4534,8 +4923,10 @@ def main():
                                  event.pos[1] * 鼠标比例y)
                 if event.type == pygame.QUIT:   # 用户点了窗口的叉号
                     running = False             # 退出主循环
+                    log("玩家点了窗口右上角的叉号，准备退出", "操作")
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     running = False             # 按 ESC 键也能退出
+                    log("玩家按了 ESC 键，准备退出", "操作")
                 elif event.type == pygame.KEYDOWN:
                     # 还没开始游戏时：鼠标放到某个方块上，
                     #   按 A/B/C/D 键 → 把它编入 A/B/C/D 队（贴图边缘出现
@@ -4552,12 +4943,16 @@ def main():
                                         hover_ball, team_key_map[event.key])
                                 else:
                                     set_ball_team(hover_ball, team_key_map[event.key])
+                                log("编队：{} 加入 {} 队".format(
+                                    hover_ball["display_name"], team_key_map[event.key]), "操作")
                             elif event.key == pygame.K_q:
                                 # 电极正/负极方块按 Q 离队时，一对一起回到隐藏电极阵营
                                 if hover_ball.get("electrode_partner") is not None:
                                     apply_team_to_electrode_pair(hover_ball, None)
                                 else:
                                     set_ball_team(hover_ball, None)
+                                log("编队：{} 离开队伍".format(
+                                    hover_ball["display_name"]), "操作")
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     # ---- 处理"重置按钮" ----
                     # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
@@ -4573,6 +4968,9 @@ def main():
                     elif (已开始 and victory_text_image is None
                             and pause_button_rect.collidepoint(event.pos)):
                         paused = not paused
+                        log("点暂停按钮：{}".format(
+                            "比赛暂停（战场、计时器、结局倒计时全部冻结）"
+                            if paused else "比赛继续"), "操作")
                     elif not 已开始:
                         # ---- 还没开始游戏时的鼠标点击 ----
                         if editor_mode:
@@ -4585,6 +4983,7 @@ def main():
                                 editor_mode = False
                                 drag_template = None
                                 palette_tiles[:] = []
+                                log("退出图鉴编辑器，回到普通面板", "操作")
                             elif drag_template is None and 被拖动的球 is None:
                                 tile = find_palette_tile(event.pos)
                                 if tile is not None:
@@ -4596,6 +4995,8 @@ def main():
                                         # 拖动时会跳过碰撞/墙壁判定（见 拖动小球 的 自由模式）
                                         被拖动的球 = 点中的球
                                         显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
+                                        log("开始拖动方块：{}".format(
+                                            点中的球["display_name"]), "操作")
                                     elif 判定区.collidepoint(event.pos):
                                         # 编辑器里点"开始游戏"：直接开战（编辑器自动关掉）
                                         start_battle()
@@ -4610,6 +5011,7 @@ def main():
                                     rope_warning_text = None
                                     rope_warning_ball = None
                                     rope_warning_timer = 0.0
+                                    log("绳子编辑器：取消这次连接，回到选择绳子界面", "操作")
                                 else:
                                     rope_editor_active = False
                                     rope_mode = None
@@ -4619,6 +5021,7 @@ def main():
                                     rope_warning_text = None
                                     rope_warning_ball = None
                                     rope_warning_timer = 0.0
+                                    log("退出绳子编辑器，回到普通面板", "操作")
                             elif rope_mode == "selecting":
                                 # 选择绳子阶段：点一个绳子格子，进入连接状态。
                                 rope_tile = find_rope_palette_tile(event.pos)
@@ -4629,6 +5032,8 @@ def main():
                                     rope_warning_text = None
                                     rope_warning_ball = None
                                     rope_warning_timer = 0.0
+                                    log("绳子编辑器：选中绳子「{}」，接下来依次点两个方块的连接".format(
+                                        rope_tile["id"]), "操作")
                                 elif 判定区.collidepoint(event.pos):
                                     start_battle()
                             elif rope_mode == "connecting":
@@ -4645,10 +5050,16 @@ def main():
                                         rope_warning_text = config.ROPE_DUPLICATE_WARNING_TEXT
                                         rope_warning_ball = 点中的球
                                         rope_warning_timer = config.ROPE_WARNING_DURATION
+                                        log("绳子连接失败：{} 和 {} 之间已经有这种绳子了（重复连接）".format(
+                                            first_rope_ball["display_name"],
+                                            点中的球["display_name"]), "操作")
                                         first_rope_ball = None
                                     elif rope_teams_compatible(first_rope_ball, 点中的球):
                                         # 阵营相容（同阵营，或者其中一方没有阵营）：
                                         # 创建绳子，然后回到“选择绳子”界面，方便继续创建更多绳子。
+                                        log("绳子连接成功：{} ←→ {}（绳子「{}」）".format(
+                                            first_rope_ball["display_name"],
+                                            点中的球["display_name"], selected_rope_id), "操作")
                                         create_rope(selected_rope_id,
                                                     first_rope_ball, 点中的球)
                                         rope_editor_active = True
@@ -4665,6 +5076,9 @@ def main():
                                         rope_warning_text = config.ROPE_WARNING_TEXT
                                         rope_warning_ball = 点中的球
                                         rope_warning_timer = config.ROPE_WARNING_DURATION
+                                        log("绳子连接失败：{} 和 {} 阵营不同".format(
+                                            first_rope_ball["display_name"],
+                                            点中的球["display_name"]), "操作")
                                         first_rope_ball = None
                                 elif 判定区.collidepoint(event.pos):
                                     start_battle()
@@ -4681,9 +5095,11 @@ def main():
                                 rope_warning_text = None
                                 rope_warning_ball = None
                                 rope_warning_timer = 0.0
+                                log("进入绳子编辑器（选择绳子界面）", "操作")
                             elif create_button_rect.collidepoint(event.pos):
                                 editor_mode = True
                                 palette_tiles[:] = build_palette_tiles()
+                                log("进入图鉴编辑器（创建方块界面）", "操作")
                             else:
                                 # 再看鼠标是否点中了某个方块。
                                 # 点中了 → 按住它拖动（方块会朝鼠标的方向缓缓移动过去）。
@@ -4691,6 +5107,8 @@ def main():
                                 if 点中的球 is not None:
                                     被拖动的球 = 点中的球
                                     显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
+                                    log("开始拖动方块：{}".format(
+                                        点中的球["display_name"]), "操作")
                                 elif 判定区.collidepoint(event.pos):
                                     # 没有点中任何方块、并且鼠标点在"开始游戏"判定区里，
                                     # 就开始游戏：文字消失，所有方块获得随机方向开始运动。
@@ -4735,12 +5153,25 @@ def main():
             # 攒够 1/60 秒就走一小步；如果上一帧卡顿攒得多了，这里会连走几步，
             # 每一步方块走的路程严格相同，所以速度恒定时方块匀速前进、不会忽快忽慢，
             # 慢速爬行时画面看起来就是均匀的移动，不再一顿一顿。
+            # 运行日志：走这一步之前，先给场上每个方块拍一张"快照"（生命值 + 身上的状态），
+            # 走完之后和快照对比，就自动知道这一步里谁掉了血、谁回了血、谁上了状态、谁被打死
+            #（对比写在 log_ball_changes 里，见文件开头的运行日志段）。
+            # 没开日志、或关掉了"战斗细节"（config.LOG_BATTLE_EVENTS = False）时，
+            # log_snapshot 是 None，下面完全不做对比，一点性能都不浪费。
+            if _LOG_FILE is not None and config.LOG_BATTLE_EVENTS:
+                log_snapshot = log_snapshot_balls(小球列表)
+            else:
+                log_snapshot = None
             while accum_time >= fixed_dt:
                 # 暂停时：既不调用 step_physics（方块全冻住），也把攒下的物理时间
                 # 丢掉（防止恢复时"把暂停期间的时间一次补跑"，反而跳大段皮）。
                 if 已开始 and victory_text_image is None and not paused:
                     step_physics(fixed_dt)   # 走一小步：移动 + 撞墙 + 互碰 + 扣血
                 accum_time -= fixed_dt
+            # 运行日志：把这一步物理里发生的战斗事件写进日志（没开日志时这里是空动作）
+            if log_snapshot is not None:
+                log_ball_changes(log_snapshot, 小球列表)
+                log_snapshot = None
 
             # --- 结局判定：场上只剩"1 个势力"时，进入"结局倒计时" ---
             # 势力怎么算（新规则，有阵营时）：
@@ -4770,9 +5201,13 @@ def main():
                         # 最后活着的势力是唯一一个没队伍的方块 → 记下它
                         victory_side = ("ball", 小球列表[0])
                     victory_countdown = config.VICTORY_DELAY  # 开始倒计时（秒数在 config.py 里调）
+                    log("场上只剩 1 个势力了，进入 {} 秒结局倒计时".format(
+                        config.VICTORY_DELAY), "战斗")
                 elif side_count == 0:
                     victory_side = None                     # 一个势力都不剩 = 平局
                     victory_countdown = config.VICTORY_DELAY
+                    log("场上一个方块都不剩了，进入 {} 秒结局倒计时（同归于尽 = 平局）".format(
+                        config.VICTORY_DELAY), "战斗")
 
             # 倒计时：每帧扣掉真实经过的时间，扣完就显示"xx胜利了！"或"平局"并冻结游戏。
             # 倒计时期间游戏照常运行：剩下来的那个方块（如果有）还能继续在场上乱跑。
@@ -4805,6 +5240,31 @@ def main():
                     else:
                         # 平局文字（颜色在 config.py 里调）
                         victory_text_image = ("平局", config.DRAW_TEXT_COLOR)
+                    # 运行日志：记下最终结局（谁赢了/平局、比赛一共打了多久、还剩几个方块）
+                    log("结局：{}（比赛用时 {}，场上还剩 {} 个方块）".format(
+                        victory_text_image[0], format_battle_time(battle_timer),
+                        len(小球列表)), "战斗")
+
+            # --- 运行日志：每隔几秒写一条"运行状态" ---
+            # 每隔 config.LOG_HEARTBEAT_SECONDS 秒写一条（写 0 = 不要这种状态行）。
+            # 内容 = 已经运行多久、最近这一段实际跑了多少帧、场上还剩几个方块、比赛打到哪了。
+            # 用处：翻日志时能确认"程序一直在正常跑"，也能看出卡顿大致发生在什么时间。
+            log_frame_total += 1
+            log_heartbeat_frames += 1
+            log_heartbeat_timer += frame_dt
+            if (_LOG_FILE is not None and config.LOG_HEARTBEAT_SECONDS > 0
+                    and log_heartbeat_timer >= config.LOG_HEARTBEAT_SECONDS):
+                log("运行状态：已运行 {:.0f} 秒 | 最近这一段 {:.1f} FPS | 画面共 {} 帧 | "
+                    "场上方块 {} | 比赛计时 {} | {}{}".format(
+                        pygame.time.get_ticks() / 1000.0,        # 从进主循环到现在的秒数
+                        log_heartbeat_frames / max(log_heartbeat_timer, 0.001),
+                        log_frame_total, len(小球列表),
+                        format_battle_time(battle_timer),
+                        "已暂停" if paused else "运行中",
+                        "，结局：" + victory_text_image[0] if victory_text_image else ""
+                    ), "运行状态")
+                log_heartbeat_timer = 0.0
+                log_heartbeat_frames = 0
 
             # --- 画画面（先画在"超采样画布"上，再缩小到窗口显示） ---
             # 方块慢速移动时一帧只走零点几个像素，直接画在窗口上会被
@@ -5674,6 +6134,14 @@ def main():
             # --- 自动测试模式：1 秒后自动退出 ---
             if IS_SELF_TEST and pygame.time.get_ticks() > 1000:
                 running = False
+                log("自动测试模式：已经跑满 1 秒，自动关闭窗口", "操作")
+
+        # 运行日志：先把"这次一共跑了多久、一共画了多少帧"算出来
+        #（运行秒数要趁 pygame 还开着的时候查，退出之后再查就不准了）
+        run_seconds = pygame.time.get_ticks() / 1000.0
+        run_average_fps = log_frame_total / run_seconds if run_seconds > 0 else 0.0
+        log("退出主循环：本次共显示 {} 帧画面，运行 {:.1f} 秒，平均 {:.1f} FPS".format(
+            log_frame_total, run_seconds, run_average_fps), "退出")
 
         # ---------- 第九步：退出 pygame ----------
         pygame.quit()
@@ -5681,6 +6149,8 @@ def main():
         # 自动测试模式下，打印一行"测试通过"，方便确认环境正常
         if IS_SELF_TEST:
             print("SELFTEST OK")
+        # 运行日志：正常跑完，写下"本次运行结束"这最后一行，日志文件到此关闭
+        finish_run_log("自动测试跑完（--selftest）" if IS_SELF_TEST else "正常退出（窗口被关闭）")
 
     except Exception as e:
         # 如果运行中出了任何错误，把错误信息用中文提示出来
@@ -5691,6 +6161,11 @@ def main():
         print("运行出错啦！")
         print("错误原因：" + str(e))
         print("如果看不懂，请把上面几行内容截图发给开发者。")
+        # 运行日志：把这个错误的完整信息（出错的文件、行号、一层层调用过程）记进日志文件，
+        # 这样即使窗口一关、控制台里的报错看不见了，日志里也还留着，方便以后查。
+        log("运行出错：" + str(e), "错误")
+        log_exception("主程序运行过程中")
+        finish_run_log("运行出错退出（错误原因：{}）".format(e))
         input("按回车键退出...")
 
 
