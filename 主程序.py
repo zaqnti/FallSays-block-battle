@@ -3425,6 +3425,10 @@ def main():
                 "progress": 0.0,             # 当前这一段飞过的比例：0 = 段首，1 = 段尾
                 "from_ball": path_blocks[0],  # 起点：发球的正极方块
                 "to_ball": path_blocks[-1],   # 终点：接球的正极/负极方块
+                # "穿过充能"用过没有：一颗球最多只能靠"穿过"把某个方块充能一次，
+                # 一旦成功过一次，这颗球后面再穿过别的方块就不抽概率了
+                #（数值和规则见 config.PASS_THROUGH_CHARGE_CHANCE 的说明）。
+                "pass_charge_used": False,
             })
             return True
 
@@ -3774,10 +3778,17 @@ def main():
                 # ---- 走到了这一段的末尾 ----
                 if hop + 1 < len(ropes):
                     # 后面还有路：球只是"穿过"了 to_ball 这个中间方块。
-                    # 被穿过的方块有 PASS_THROUGH_CHARGE_CHANCE（默认 10%）的概率
-                    # 被充能一次（= 充能次数 +1；如果正好攒满，充满效果照常触发）。
-                    if random.random() < config.PASS_THROUGH_CHARGE_CHANCE:
-                        charge_ball_hit_once(to_ball)
+                    # "穿过充能"按方块类型抽概率（config.PASS_THROUGH_CHARGE_CHANCE：
+                    # 负极方块 15%、正极方块 5%，表里没有的方块不抽），
+                    # 中了就把这个方块充能一次（= 充能次数 +1；正好攒满则充满效果照常触发）。
+                    # **一颗球最多只能这样成功一次**：只要成功过一次，这颗球后面
+                    # 再穿过别的方块就不抽概率了（见 cb["pass_charge_used"]）。
+                    if not cb["pass_charge_used"]:
+                        pass_chance = config.PASS_THROUGH_CHARGE_CHANCE.get(
+                            to_ball["id"], 0.0)
+                        if pass_chance > 0 and random.random() < pass_chance:
+                            cb["pass_charge_used"] = True
+                            charge_ball_hit_once(to_ball)
                     cb["hop"] += 1
                     cb["progress"] = 0.0
                     surviving_balls.append(cb)
