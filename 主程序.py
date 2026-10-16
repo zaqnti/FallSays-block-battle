@@ -1303,10 +1303,10 @@ def main():
                 # 解冻那一刻由 flush_pending_effects 一次性补做完并清空。
                 "pending_effects": [],
                 "pending_heal_hp": 0.0,
-                # 正极方块专属：被冻住期间"充满"欠下的"快速连发"次数。
+                # 正极方块专属：被冻住期间"充满"欠下的"集团回血"次数。
                 # 冻住时充满一次就 +1，解冻那一刻由 step_physics 的解冻分支
-                # 一次性补发出去（和"充满回血"同一种"冻结结束后生效"处理）。
-                "pending_burst_count": 0,
+                # 一次性补做（和负极方块"充满回血"同一种"冻结结束后生效"处理）。
+                "pending_full_count": 0,
             })
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
@@ -2002,13 +2002,13 @@ def main():
                             if 球["hp"] < 球["max_hp"]:
                                 球["hp"] = min(球["max_hp"],
                                                球["hp"] + config.CHARGE_HEAL)
-                        # 正极方块冻住期间"充满"欠下的"快速连发"：也在这里补发
+                        # 正极方块冻住期间"充满"欠下的"集团回血"：也在这里补做
                         #（可能欠了不止一次，就一次一次补出来）。
-                        # 同样必须等"frozen 状态已经移除"之后再做，否则连发会被
+                        # 同样必须等"frozen 状态已经移除"之后再做，否则补做会被
                         # 认为"还冻着"、又记回账上。
-                        while 球["pending_burst_count"] > 0:
-                            球["pending_burst_count"] -= 1
-                            send_positive_burst(球)
+                        while 球["pending_full_count"] > 0:
+                            球["pending_full_count"] -= 1
+                            heal_positive_group(球)
                     else:
                         # 还没解冻：撞飞获得的速度随时间衰减
                         # （每秒钟减 params["knock_decay_rate"]，减成 0 就停下）
@@ -2611,13 +2611,6 @@ def main():
         # 数值（5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
-
-        # 正极方块"充满连发"的待发队列：正极方块次数攒满时，要朝随机一根导线
-        # 快速连发几颗充能球（见 config 的 POSITIVE_FULL_BALL_*）。第 2 颗及以后
-        # 先排进这个队列，每物理步倒计时，到点才真的发出去——
-        # 这样两颗球一前一后窜出去，画面上看得见是"两颗"而不是叠成一颗。
-        # 每项：{"from_ball": 谁发, "other_ball": 发给谁, "delay": 还剩几秒发}
-        pending_charge_bursts = []
 
         # 这一步"产出过充能球"的正极方块名单（等这一步走完统一掷"长大分裂"判定）。
         # 用 main() 级别的列表而不是 update_charge_system 的局部变量，是因为
@@ -3375,9 +3368,9 @@ def main():
             一头是它自己、另一头是**还在场上的电极方块**（正极或负极）的"导线"。
             普通绳子（默认绳子0/1）不算；对面方块已经死了的导线也不算。
 
-            用途：① "充满连发"要随机挑一根导线（正极/负极都行）；
-                  ② 定时发蓝球时在这里面筛出"对面是负极"的那些
-                     （对面是正极的交给黄球那条路，见 produce_charge_balls）。
+            用途：定时发蓝球时在这里面筛出"对面是负极"的那些
+                  （对面是正极的交给黄球那条路，见 produce_charge_balls）；
+                  以及判断"这个正极现在有没有可发球的目标"。
             """
             ropes = []
             for rope in rope_list:
@@ -3435,7 +3428,7 @@ def main():
         def find_wire_between(a, b):
             """
             找出两个方块之间那条"导线"（没有就返回 None）。
-            黄球的路径、充满连发都要用它把"相邻两个方块"换算成一条导线。
+            发球（黄球的多段路径、蓝球的点对点）都要用它把"相邻两个方块"换算成一条导线。
             """
             for rope in rope_list:
                 if rope["id"] != "wire":
@@ -3578,7 +3571,8 @@ def main():
             """
             一颗充能球"落到某个方块身上、把它充能一次"：
             充能次数 +1；次数攒满上限时立刻归 0，并触发这个方块的"充满效果"
-            （正极 = 朝随机一根导线快速连发；负极 = 回血，见 config.POSITIVE_FULL_* / CHARGE_HEAL）。
+            （正极 = 给所在电集团的所有正极方块回血；负极 = 自己回血，
+              见 config.POSITIVE_FULL_HEAL / CHARGE_HEAL）。
 
             黄球"穿过"路径中间的方块时走的也是这里（只是外面套了一层
             PASS_THROUGH_CHARGE_CHANCE 的概率）。
@@ -3589,9 +3583,9 @@ def main():
                 return              # 还没攒满：到此为止
             ball["charge_count"] = 0
             if ball["id"] == "block_positive":
-                # 正极方块的充满效果 = 朝随机一根相连的导线"快速连发几颗球"
-                #（冰冻规则：连发是正面效果，冻住时先记账、解冻再补发）
-                trigger_positive_full_burst(ball)
+                # 正极方块的充满效果 = 让自己所在电集团里的所有正极方块回血
+                #（冰冻规则：回血是正面效果，冻住时先记账、解冻再补做）
+                trigger_positive_full_heal(ball)
             elif config.CHARGE_HEAL > 0:
                 # 负极方块的充满效果 = 回复生命（不超过最大生命；满血时不回、不弹数字）。
                 # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被冻住时
@@ -3636,39 +3630,37 @@ def main():
                         # 真的发出去了才算"产出一次"（要参与长大分裂的判定）
                         pending_growth_checks.append(to_ball)
 
-        def send_positive_burst(ball):
+        def heal_positive_group(ball):
             """
-            正极方块"充满"（次数攒到上限）时要做的事：朝**随机一根**和它相连的
-            导线"快速连发"几颗充能球（颗数 / 间隔见 config 的 POSITIVE_FULL_BALL_*）。
+            正极方块"充满"（次数攒到上限）时要做的事：让**它所在的整个电集团**里
+            **所有正极方块**（含它自己）各恢复 config.POSITIVE_FULL_HEAL（默认 10）点生命，
+            不会超过各自的最大生命（满血的不回、也不弹数字）。
 
-            球不是立刻全发出去，而是先排进 pending_charge_bursts 待发队列，
-            由 update_charge_system 每步倒计时、到点再真的发出去——这样两颗球
-            会一前一后窜出去，看得见是"两颗"，而不是叠在一起像一颗。
+            "电集团"只认导线（见 wire_group_members）；集团外的正极方块、
+            以及集团里的负极方块都**不**回血。
+            回血的绿色数字不用另外写：step_physics 结尾的"自动检测回血"会统一弹出来。
             """
-            ropes = charge_target_ropes(ball)
-            if not ropes:
-                return          # 一根可用的导线都没有：没地方发
-            rope = random.choice(ropes)
-            other = (rope["ball_b"] if rope["ball_a"] is ball else rope["ball_a"])
-            for i in range(config.POSITIVE_FULL_BALL_COUNT):
-                pending_charge_bursts.append({
-                    "from_ball": ball,          # 谁发的（正极方块）
-                    "other_ball": other,        # 沿这条导线发给谁
-                    "delay": i * config.POSITIVE_FULL_BALL_GAP,  # 第几颗就等几个间隔
-                })
+            for member in wire_group_members(ball):
+                if member["id"] != "block_positive":
+                    continue        # 只给正极方块回血（负极方块不在这个效果里）
+                if member["hp"] < member["max_hp"]:
+                    member["hp"] = min(member["max_hp"],
+                                       member["hp"] + config.POSITIVE_FULL_HEAL)
 
-        def trigger_positive_full_burst(ball):
+        def trigger_positive_full_heal(ball):
             """
             正极方块"充满效果"的入口（次数攒到上限时调用）。
 
-            冰冻规则（"冰冻时暂停 / 冻结结束后生效"）：连发充能球是**正面效果**——
-            方块被冻住时先不做，但也不白费：在 球["pending_burst_count"] 上记一笔，
-            等解冻那一刻由 step_physics 的解冻分支补发（和"充满回血"同一种处理）。
+            冰冻规则（"冰冻时暂停 / 冻结结束后生效"）：这是**正面效果**——
+            充满的那个正极方块被冻住时先不回，但也不白费：在
+            球["pending_full_count"] 上记一笔，等解冻那一刻由 step_physics 的解冻分支
+            补做一次（和负极方块"冻住时充满回血"同一种处理）。
+            注意：补做时按"解冻那一刻"的集团成员来算（集团可能已经变了）。
             """
             if has_status(ball, "frozen"):
-                ball["pending_burst_count"] += 1
+                ball["pending_full_count"] += 1
                 return
-            send_positive_burst(ball)
+            heal_positive_group(ball)
 
         def update_charge_system(dt):
             """
@@ -3684,7 +3676,7 @@ def main():
                黄球飞到中间方块时算"穿过"：那个方块有 PASS_THROUGH_CHARGE_CHANCE
                的概率被充能一次（充能次数 +1，攒满同样触发充满效果）。
             3. 到达终点方块：充能次数 +1；攒满上限时立刻归 0 并触发"充满效果"
-               （正极 = 快速连发、负极 = 回血），另外负极还有充能加成/电球、
+               （正极 = 给所在电集团的所有正极方块回血、负极 = 自己回血），另外负极还有充能加成/电球、
                正极还有"按概率再生成一轮"（见 on_charge_ball_arrive）。
             """
             # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
@@ -3717,24 +3709,6 @@ def main():
                         # 注意：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
                         # 同时连两条导线一次发两颗球时，也只算一次机会。
                         pending_growth_checks.append(ball)
-
-            # ---- 1.5 "充满连发"的待发队列：到点就把排队的球真正发出去 ----
-            # 正极方块充满时是"快速连发几颗球"，第 2 颗及以后先排在这里等一会儿，
-            # 这样画面上能看见两颗球一前一后窜出去（同时发会叠成一颗、看不出来）。
-            still_pending = []   # 这一步结束后还要继续等的（发出去的、作废的都不加回来）
-            for item in pending_charge_bursts:
-                # 发球的方块死了 / 接球的方块没了 / 中间那条导线被删了
-                # → spawn_charge_ball 自己会返回失败，这里先做便宜的存活判断
-                if (item["from_ball"] not in 小球列表
-                        or item["other_ball"] not in 小球列表):
-                    continue
-                item["delay"] -= dt
-                if item["delay"] <= 0:
-                    spawn_charge_ball(item["from_ball"],
-                                      [item["from_ball"], item["other_ball"]])
-                else:
-                    still_pending.append(item)
-            pending_charge_bursts[:] = still_pending
 
             # ---- 2. 充能球飞行：按速度沿路径的每一段推进 ----
             # 一颗球可能有好几段（黄球送给"连接距离 ≤3 的正极方块"时要穿过中间方块）：
@@ -4411,7 +4385,6 @@ def main():
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
             fire_zone_list[:] = []    # 地面火焰区全部熄灭
             charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
-            pending_charge_bursts[:] = []  # 正极方块"充满连发"还没发出去的球也一起作废
             electric_ball_list[:] = []  # 正在飞的电球也全部清掉（负极方块的加成/电球重新开始）
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
