@@ -129,7 +129,7 @@
 - **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给负极 → 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
 - **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿**当前这一段的两个方块中心连线**推进（速度按当前段长度换算，导线拉长也保持画面速度）；路径上任何方块死亡、或任何一段导线被删，球立即作废消失。**画画面也要按 `path[hop]` / `path[hop+1]` 取当前段**，不要再用旧的 `cb["rope"]`。
 - **"穿过"与到达**：
-  - 飞完**中间**某一小段（`hop + 1 < len(ropes)`）时算"**穿过**"那个中间方块：按 `PASS_THROUGH_CHARGE_CHANCE`（默认 10%）调一次 `charge_ball_hit_once(那个方块)`，然后 `hop += 1`、`progress = 0` 接着飞下一段；
+  - 飞完**中间**某一小段（`hop + 1 < len(ropes)`）时算"**穿过**"那个中间方块：先看 `cb["pass_charge_used"]`——**一颗球最多只能靠"穿过"成功充能一次**（抽中过一次就置 True，这颗球之后穿过任何方块都**不再抽概率**；下一颗新球重新从 False 开始）；没抽过才按 **`config.PASS_THROUGH_CHARGE_CHANCE.get(方块id, 0.0)`** 抽一次——**它是个"按方块类型分开"的字典**（负极 15%、正极 5%，表里没有的方块永远不抽），中了才 `charge_ball_hit_once(那个方块)`；然后 `hop += 1`、`progress = 0` 接着飞下一段；
   - 飞完**最后一段**才叫"到达"终点方块：先 `charge_ball_hit_once(终点)`，再调 `on_charge_ball_arrive(终点, ropes[0])`（`ropes[0]` = 球是从哪条导线出发的，给"再传一站"排除用）。
 - **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = 连发、负极 = 回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
 - **`on_charge_ball_arrive(终点, 来源导线)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_rope=来源导线)`，实现"B 不会把新球发回给 A"），真的发出去了才算一次产出（记进 `pending_growth_checks`）。
@@ -147,7 +147,7 @@
 
 ### 电荷 / 连接距离 / 电集团（电极方块的连接规则）约定
 
-- 数值全在 `config.py` 的"电荷 / 连接距离 / 电集团（电极方块的连接规则）设置"一节（`POLE_CHARGE` / `POSITIVE_MAX_DIRECT_NEGATIVES` / `POSITIVE_YELLOW_BALL_MAX_DISTANCE` / `PASS_THROUGH_CHARGE_CHANCE` / `NEGATIVE_NEG_CHARGE_LIMIT` / `GROUP_CHARGE_HIGH` / `GROUP_CHARGE_LOW` / `ELECTRODE_SHORTCUT_MIN_DISTANCE`），主程序不用动。
+- 数值全在 `config.py` 的"电荷 / 连接距离 / 电集团（电极方块的连接规则）设置"一节（`POLE_CHARGE` / `POSITIVE_MAX_DIRECT_NEGATIVES` / `POSITIVE_YELLOW_BALL_MAX_DISTANCE` / `PASS_THROUGH_CHARGE_CHANCE`（**字典**：键 = 方块 id、值 = 概率） / `NEGATIVE_NEG_CHARGE_LIMIT` / `GROUP_CHARGE_HIGH` / `GROUP_CHARGE_LOW` / `ELECTRODE_SHORTCUT_MIN_DISTANCE`），主程序不用动。
 - **两个"连接距离"地图**（都在 `update_connection_distances()` 里整体重算，**绳子和方块一变就重算，不要手动去增删某一条**）：
   - `球["connection_distances"]` = 沿**所有绳子**算的连接距离（**这就是"连接距离"的本体**，原来的"直接连接" = 距离 1、"间接连接" = 距离 > 1）；
   - `球["wire_distances"]` = **只沿导线**算的连接距离（**电集团内部的一切判断都用这份**：黄球飞多远、负极能不能连负极、抄近路、`wire_group_members`）。
