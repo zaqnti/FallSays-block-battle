@@ -135,10 +135,12 @@
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `POSITIVE_FULL_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `CHARGE_NUM_*`），主程序不用动。
 - 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
-- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_rope=None)`（**不要在别处再手写一遍发球逻辑**）：
-  - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1）。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
-  - **黄球** = 给每个"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的正极方块**"各发一颗，**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
-  - 返回"真的发出去几颗球"；调用方用它决定要不要把方块记进 `pending_growth_checks`（长大分裂的产出判定）。
+- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
+  - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1），**当步就出发**。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
+  - **黄球** = **一轮只发一颗**：先 `pick_positive_yellow_target(球, exclude_block)` 从"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的其他正极方块**"里 `random.choice` **随机挑一个**（用户规定：不管电集团里有几个正极方块，都只发一颗；一个候选都没有就不发），然后**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
+  - **黄球要晚一点出发（`config.CHARGE_BALL_YELLOW_DELAY`，默认 0.6 秒）**：黄球的**第一段和蓝球走的是同一根导线**，同时发会在画面上完全叠成一颗（用户反馈"只看得见一个球"）。做法 = 排进 `pending_yellow_balls`（每项 `from_ball` / `path` / `delay`），在 `update_charge_system` 的**第 1.5 段**倒计时：发球方块死了就作废、被冻住就暂停倒计时（和发球倒计时一致）、到点才真的 `spawn_charge_ball`。**目标/路径在"排队那一刻"就定好**，所以 `produce_charge_balls` 的返回值仍然准（长大判定不受影响）。`reset_game` 要一起清空这个队列。
+  - **不要用"两种球不同周期"来防重叠**：周期会漂移，两条节奏总有一段时间刚好又碰在一起（实测约 1/4 的黄球会和蓝球落进同一条导线的时间窗），排延迟才是确定的。`CHARGE_BALL_YELLOW_DELAY` 写 0 = 不延后（会同时出发、可能叠）。
+  - 返回"这一轮安排出去几颗球"（排队的黄球也算）；调用方用它决定要不要把方块记进 `pending_growth_checks`（长大分裂的产出判定）。
 - **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给负极 → 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
 - **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿**当前这一段的两个方块中心连线**推进（速度按当前段长度换算，导线拉长也保持画面速度）；路径上任何方块死亡、或任何一段导线被删，球立即作废消失。**画画面也要按 `path[hop]` / `path[hop+1]` 取当前段**，不要再用旧的 `cb["rope"]`。
 - **"穿过"与到达**：
