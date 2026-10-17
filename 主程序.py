@@ -2497,23 +2497,63 @@ def main():
                     _br_number(config.POSITIVE_CHILD_SPEED_BONUS)))
             return clone
 
+        def spawn_pole_type_by_charge(parent):
+            """
+            按"**所在电集团的电荷数**"决定这一次要生成哪种方块（用户新规则）：
+
+                · 电集团电荷**越高** → 生成**负极方块**的概率越高
+                  （负极电荷是 -1，能把集团电荷往回拉）；
+                  电荷 ≥ config.SPAWN_CHARGE_MAX（默认 4）时 **100% 生成负极**；
+                · 电集团电荷**越低** → 生成**正极方块**（+2）的概率越高；
+                  电荷 ≤ config.SPAWN_CHARGE_MIN（默认 -2）时 **100% 生成正极**；
+                · 最高值和最低值之间**线性平均分配**：
+                  负极概率 = (电荷 - 最低值) / (最高值 - 最低值)，
+                  所以正好在中间（默认 4 和 -2 的中间是 1）时是 **50% / 50%**；
+                · **无法判定电荷**（这个正极方块还没连任何导线、不在任何电集团里）
+                  → 默认生成**正极方块**。
+
+            返回 "block_positive" 或 "block_negative"（"想生成"的那一种，
+            还没检查数量上限——上限在 spawn_from_positive 里判）。
+            """
+            # 无法判定：没有导线 = 不在任何电集团里 → 默认正极
+            if not parent["wire_distances"]:
+                return "block_positive"
+            # 所在电集团的总电荷（正负相抵后的代数和，见 wire_group_charge）
+            charge = wire_group_charge(wire_group_members(parent))
+            charge_max = config.SPAWN_CHARGE_MAX
+            charge_min = config.SPAWN_CHARGE_MIN
+            span = charge_max - charge_min
+            if span <= 0:
+                # 配置写错了（最高不大于最低）：退化成一个简单的门槛，不让它崩
+                return ("block_negative" if charge >= charge_max
+                        else "block_positive")
+            p_negative = (charge - charge_min) / span     # 0 = 必是正极，1 = 必是负极
+            p_negative = max(0.0, min(1.0, p_negative))
+            if random.random() < p_negative:
+                return "block_negative"
+            return "block_positive"
+
         def spawn_from_positive(parent):
             """
-            正极方块"长满"之后要生成方块——按用户规定的**顺序**判定：
+            正极方块"长满"之后要生成方块：
+            **先按"所在电集团的电荷"决定想生成哪种**（见 spawn_pole_type_by_charge），
+            然后数量上限照旧生效（用户明确要求）：
 
-                1. 先试着生成一个**正极方块**（判定见 pole_spawn_allowed：
-                   电集团内正极 < 6 且 场上存活友方正极 < 6）；
-                2. 正极不通过（或场上没空位）→ 再试着生成一个**负极方块**
-                   （判定：电集团内负极 < 3 且 场上存活友方负极 < 3）；
+                1. 先试"电荷判定挑出来的那一种"（判定见 pole_spawn_allowed）；
+                2. 那一种**不许生成**（数量到上限、或场上没空位）→
+                   **直接生成另一种**（这时"电荷判定"暂时作废，不再重新抽）；
                 3. 两种都不许 → 这次**不生成**（只是禁用"生成方块"，
                    正极方块自己"变大 / 体型复原"的效果照旧，不受影响）。
 
             生成成功后会顺手跑一次 update_pole_milestones（阵营里程碑奖励）。
             返回：新生成的方块；没生成就返回 None。
             """
-            for pole_id, tag in (("block_positive", "正极"), ("block_negative", "负极")):
+            preferred = spawn_pole_type_by_charge(parent)
+            other = ("block_negative" if preferred == "block_positive"
+                     else "block_positive")
+            for pole_id in (preferred, other):
                 if not pole_spawn_allowed(parent, pole_id):
-                    continue        # 这种方块到上限了，试下一种
+                    continue        # 这种方块到上限了，试另一种
                 clone = spawn_pole_clone(parent, pole_id)
                 if clone is not None:
                     update_pole_milestones()   # 生成完立刻查一次里程碑奖励
