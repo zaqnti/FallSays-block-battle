@@ -198,7 +198,7 @@ CHARGE_NUM_OUTLINE_WIDTH = 1.3           # 充能次数数字的描边粗细（�
 # 还长，所以"正常一对电极（只有一条导线）"目前还打不出电球——要让两颗球几乎同时到达
 #（比如多绑一条导线）才会触发。这一条留到以后加新机制时解决。
 NEGATIVE_BOOST_SECONDS = 1.2      # 充能加成持续多少秒：每收到一颗充能球就重新数满这个时间
-ELECTRIC_BALL_SPEED = 100.0       # 电球速度（像素/秒）：越大飞得越快、越容易追上目标
+ELECTRIC_BALL_SPEED = 150.0       # 电球速度（像素/秒）：越大飞得越快、越容易追上目标
 ELECTRIC_BALL_DAMAGE = 20         # 电球命中敌方方块时扣多少生命（固定值，不随攻击力变化）
 ELECTRIC_BALL_HOMING_SECONDS = 3.0  # 方向锁定目标的秒数：这段时间内一直转向追目标；到点后按当时方向直线飞
 ELECTRIC_BALL_RADIUS = 7.0        # 电球半径（显示像素）：球画多大，也是"碰到方块/墙壁"判定的半径
@@ -641,6 +641,34 @@ SUPERSCALE = 2
 PANEL_BG_COLOR = (200, 200, 200)   # 面板的背景颜色（灰色，越深数字越小，R,G,B 各 0~255）。
                                    # 想改别的颜色就换三个数字，比如淡灰 (230, 230, 230)、
                                    # 更深的灰 (170, 170, 170)、浅蓝 (200, 220, 240) 都行
+
+# ---------- 面板："作战记录"按钮设置 ----------
+# 战斗开始后，面板正中间出现"记录本次作战"按钮：
+#   按一下 → 把"从比赛开始到现在"的作战过程一次性写成一份 .md 文件（之前的先补写，
+#            之后边打边记），按钮同时变成"标记当前时刻"；
+#   再按   → 在当前时刻插入"第 x 次标记"，按钮旁边显示几秒钟"已经完成标记"（按钮不消失）。
+# 记录文件放在游戏文件夹的"作战记录"文件夹里，文件名 = 按下的时间（精确到分钟）。
+# 按钮位置、大小、颜色、文字全部在下面调。
+BATTLE_RECORD_BUTTON_TEXT = "记录本次作战"      # 还没开始记录时按钮上显示的字
+BATTLE_RECORD_MARK_BUTTON_TEXT = "标记当前时刻"  # 已经开始记录后按钮上显示的字
+BATTLE_RECORD_MARK_HINT_TEXT = "已经完成标记"    # 按了"标记当前时刻"后按钮旁边弹出的提示
+BATTLE_RECORD_FAIL_TEXT = "记录创建失败"         # 记录文件建不起来时按钮旁边弹出的提示
+BATTLE_RECORD_BUTTON_WIDTH = 170        # 按钮宽度（像素）
+BATTLE_RECORD_BUTTON_HEIGHT = 44        # 按钮高度（像素）
+BATTLE_RECORD_BUTTON_TOP_MARGIN = 16    # 按钮离面板上边的距离（像素），水平方向自动居中
+BATTLE_RECORD_BUTTON_FONT_SIZE = 22     # 按钮文字的字号
+BATTLE_RECORD_BUTTON_BORDER_WIDTH = 1.0 # 按钮边框粗细（显示像素）
+BATTLE_RECORD_BUTTON_COLOR = (250, 215, 150)        # "记录本次作战"状态下的底色（浅橙 = 提醒可以点）
+BATTLE_RECORD_BUTTON_HOVER_COLOR = (240, 195, 120)  # 鼠标指上去时的底色（更深一点）
+BATTLE_RECORD_ACTIVE_COLOR = (170, 225, 190)        # "标记当前时刻"状态下的底色（浅绿 = 正在记录）
+BATTLE_RECORD_ACTIVE_HOVER_COLOR = (140, 200, 165)  # 鼠标指上去时的底色
+BATTLE_RECORD_BUTTON_BORDER_COLOR = (90, 75, 40)    # 按钮四周的深色边框颜色
+BATTLE_RECORD_BUTTON_TEXT_COLOR = (55, 40, 10)      # 按钮文字的颜色
+BATTLE_RECORD_HINT_FONT_SIZE = 18       # 按钮旁边提示文字的字号
+BATTLE_RECORD_HINT_COLOR = (35, 110, 60)  # 提示文字的颜色（深绿）
+BATTLE_RECORD_HINT_SECONDS = 2.0        # 提示文字显示几秒后自动消失
+BATTLE_RECORD_HINT_GAP = 10             # 提示文字离按钮右边多少像素
+BATTLE_RECORD_DIR_NAME = "作战记录"      # 作战记录文件夹的名字（建在游戏文件夹里，不存在会自动创建）
 
 # ---------- 面板：比赛计时器设置 ----------
 # 战斗开始（点"开始游戏"）那一刻计时器从 00:00.00 开始走，格式 = 分:秒

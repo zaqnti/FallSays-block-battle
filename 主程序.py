@@ -274,11 +274,11 @@ HIDE_CONSOLE = "--hide-console" in sys.argv
 # 这四个零件是从下面"人类可读日志"段转移过来的（原文已删、功能不变），来龙去脉见 运行日志.md。
 
 
-def _make_log_file_name(start_datetime, folder, extension):
+def _make_log_file_name(start_datetime, folder, extension, time_format=None):
     """
-    算出日志文件名：**用"本次启动的精准时间"命名，精确到毫秒**。
+    算出日志文件名：**默认用"本次启动的精准时间"命名，精确到毫秒**。
 
-    例：2026-02-14_15-30-05_237.log（人类可读日志）/ 2026-02-14_15-30-05_237.ailog（AI 日志）
+    例：2026-02-14_15-30-05_237.log（人类可读日志）/ 同名 .ailog（AI 日志）
         = 2026 年 2 月 14 日 15 时 30 分 05 秒又 237 毫秒启动的那一次。
 
     为什么用这种写法：
@@ -286,16 +286,22 @@ def _make_log_file_name(start_datetime, folder, extension):
         · 日期和时间之间用 "_" 隔开，年月日、时分秒、毫秒三段清清楚楚；
         · 这样起名后"按文件名排序"就等于"按启动时间排序"，谁新谁旧一眼就能看出来。
 
-    参数：start_datetime —— 本次启动的时间（datetime）
-          folder         —— 日志文件夹（用来检查有没有重名文件）
-          extension      —— 扩展名（含点，比如 ".log" / ".ailog"）
+    参数：start_datetime —— 时间（datetime）
+          folder         —— 文件要放的文件夹（用来检查有没有重名文件）
+          extension      —— 扩展名（含点，比如 ".log" / ".ailog" / ".md"）
+          time_format    —— 可选，自定义"时间怎么写"（写 strftime 的格式串）。
+                            不给就按默认的"精确到毫秒"；作战记录要"精确到分钟"，
+                            传 "%Y-%m-%d_%H-%M" 就是 2026-10-16_23-45。
     返回：文件名（只有名字，不含路径）。
     """
-    # 毫秒 = 微秒的前 3 位（strftime 没有"毫秒"这种写法，所以自己拼）
-    base = start_datetime.strftime("%Y-%m-%d_%H-%M-%S_") + \
-        "{:03d}".format(start_datetime.microsecond // 1000)
+    if time_format is not None:
+        base = start_datetime.strftime(time_format)
+    else:
+        # 毫秒 = 微秒的前 3 位（strftime 没有"毫秒"这种写法，所以自己拼）
+        base = start_datetime.strftime("%Y-%m-%d_%H-%M-%S_") + \
+            "{:03d}".format(start_datetime.microsecond // 1000)
     file_name = base + extension
-    # 万一同一毫秒里有两次启动（现实中几乎不可能），就在后面补 _2、_3 区分，绝不覆盖旧日志
+    # 万一同一时刻有两次（同一毫秒 / 同一分钟），就在后面补 _2、_3 区分，绝不覆盖旧文件
     index = 2
     while os.path.exists(os.path.join(folder, file_name)):
         file_name = "{}_{}{}".format(base, index, extension)
@@ -827,6 +833,285 @@ start_ai_log()
 sys.excepthook = _ai_log_uncaught_exception
 
 
+# ---------- 作战记录（把一场战斗写成人类可读的 .md 文件） ----------
+# 战斗开始后，面板正中间出现"记录本次作战"按钮，按一下会发生三件事：
+#   1. **还原**：把"从比赛开始到现在"发生过的事，按时间顺序一次性写进一个新的 .md 文件
+#      （这些事从比赛一开始就攒在内存里，所以按下按钮之前的战斗也不会漏）；
+#   2. **实时**：之后每发生一件事就立刻追加到同一个文件里（每行立刻存盘）；
+#   3. **标记**：按钮同时变成"标记当前时刻"，每按一次就在当时的位置插入"第 x 次标记"，
+#      按钮旁边弹出几秒钟"已经完成标记"（按钮本身不消失）。
+# 文件放在游戏文件夹的"作战记录"文件夹里，文件名 = 按下的时间（精确到分钟，
+# 例如 2026-10-16_23-45.md）；同一分钟记第二场会自动变成 ..._2.md，不会覆盖。
+#
+# 记录的内容（都是人一眼能读懂的中文句子）：
+#   · 参战方块和它们各自的初始属性（生命、攻击、速度、质量、碰撞箱、位置、技能）；
+#   · 方块之间的碰撞、生命变化及其原因（被谁撞的、烧伤发作、解冻代价、电球击中……）；
+#   · 方块触发技能（冰冻、烧伤、充能球、充满回血、电球、烈焰升级……）；
+#   · 方块的死亡与生成；其他物品（火焰区、充能球、电球）的生成与消失；
+#   · 绳子的连接与断开；结局。
+#
+# 三条设计（和两套日志一样，记东西绝不能把游戏搞崩）：
+#   · 事件先攒在内存里，没按按钮也不会丢；按了按钮才建文件，先补写旧的、再实时追加；
+#   · 每写一行立刻存盘，程序崩了也留得住；
+#   · 所有写文件动作都包在 try 里，写失败只是"这次没记上"，不影响游戏。
+
+_BR_STARTED_DATETIME = None   # 本场战斗开始的时间（None = 现在没有在打）
+_BR_CLOCK = 0.0               # 比赛计时（秒，暂停时不走）：由主循环每帧推进，事件行用它当时间戳
+_BR_LINES = []                # 还没写进文件的记录行（按时间顺序，按了按钮就补写出去）
+_BR_ROSTER = []               # 参战方块的初始属性快照（比赛开始时抓一份）
+_BR_ACTIVE = False            # True = 玩家已按下"记录本次作战"，正在实时写文件
+_BR_FILE = None               # 记录文件对象
+_BR_PATH = ""                 # 记录文件完整路径
+_BR_MARK_COUNT = 0            # 已经标记了几次
+
+
+def _br_number(value):
+    """数字写法：整数就不带小数点，有小数就保留一位（记录里好看、好读）。"""
+    if abs(value - round(value)) < 0.05:
+        return "{:.0f}".format(value)
+    return "{:.1f}".format(value)
+
+
+def battle_record_is_active():
+    """玩家是否已经按下"记录本次作战"（True = 按钮现在显示"标记当前时刻"）。"""
+    return _BR_ACTIVE
+
+
+def battle_record_has_battle():
+    """现在有没有一场"正在记录"的战斗（True = 面板上该出现那个按钮）。"""
+    return _BR_STARTED_DATETIME is not None
+
+
+def battle_record_tick(dt):
+    """比赛计时往前走一点（主循环每帧调用；暂停时主循环不会调它）。"""
+    global _BR_CLOCK
+    if _BR_STARTED_DATETIME is not None:
+        _BR_CLOCK += dt
+
+
+def battle_record_event(text):
+    """
+    记一条作战记录（人类可读的中文句子，自动盖上比赛时间戳）。
+
+    参数：text —— 这一行写什么（例："普通方块A1 撞上 普通方块B1"）
+    没在战斗 / 还没开始记录时只会攒在内存里；已经开始记录时会立刻写进文件。
+    """
+    if _BR_STARTED_DATETIME is None:
+        return                          # 现在没在打仗：不记
+    line = "- `{}` {}".format(format_battle_time(_BR_CLOCK), text)
+    # 已经开始记录：直接写文件；万一写失败（磁盘满等）就退回去攒在内存里
+    if (_BR_ACTIVE and _BR_FILE is not None
+            and _write_log_line(_BR_FILE, line + "\n")):
+        return
+    _BR_LINES.append(line)
+
+
+def battle_record_hp(ball, hp_before, reason):
+    """
+    记一条"生命变化"（正数是回血、负数是掉血），并写明原因。
+
+    参数：ball      —— 发生变化的方块
+          hp_before —— 变化之前的生命值（调用处要先存一份）
+          reason    —— 变化原因（中文，例："被普通方块B1撞中"）
+    """
+    if _BR_STARTED_DATETIME is None:
+        return
+    delta = ball["hp"] - hp_before
+    if abs(delta) < 0.05:
+        return                          # 生命值没真的变（或者变化小到看不见）：不记
+    sign = "+" if delta > 0 else "-"
+    battle_record_event("{} 生命 {}{}（现在 {}/{}），原因：{}".format(
+        ball["display_name"], sign, _br_number(abs(delta)),
+        _br_number(ball["hp"]), _br_number(ball["max_hp"]), reason))
+
+
+def battle_record_team_text(ball):
+    """把一个方块的队伍写成中文（例："A 队" / "无阵营" / "隐藏电极阵营（电极A电极阵营）"）。"""
+    team = ball["team"]
+    if team is None:
+        return "无阵营"
+    if team in config.TEAM_COLORS:
+        return "{} 队".format(team)
+    return "隐藏电极阵营（{}）".format(
+        ball.get("electrode_faction_name") or team)
+
+
+def battle_record_skill_text(ball_id):
+    """
+    给"参战方块"里的"技能"一栏写一句人话（没有技能就写"无"）。
+    新加特殊方块时在这里补一句即可（数值从 config 里读，改了 config 记录里也跟着变）。
+    """
+    ice_skill = config.SPECIAL_ABILITIES.get("block_ice")
+    if ball_id == "block_ice" and ice_skill:
+        return "冰冻：撞到对方先施加冰-减速（{} 秒），再撞一次升级为冰冻（{} 秒）；" \
+               "有技能的方块互相免疫".format(
+                   _br_number(ice_skill["ice_slow_seconds"]),
+                   _br_number(ice_skill["freeze_seconds"]))
+    fire_skill = config.SPECIAL_ABILITIES.get("block_fire")
+    if ball_id == "block_fire" and fire_skill:
+        return "烧伤：撞到对方让它烧伤 +{} 级 +{} 层，并在碰撞处留下一团火焰；" \
+               "自己撞到东西也会给自己叠烧伤".format(
+                   _br_number(fire_skill["collide_burn_level"]),
+                   _br_number(fire_skill["collide_burn_stacks"]))
+    if ball_id == "block_positive":
+        return "充能：每 {} 秒沿导线发出充能球（给负极蓝球、给正极黄球）；" \
+               "充满时给同一电集团的正极各方回 {} 点生命；产出后有 {}% 概率长大、" \
+               "长大 {} 次后分裂出新正极方块".format(
+                   _br_number(config.CHARGE_BALL_INTERVAL),
+                   _br_number(config.POSITIVE_FULL_HEAL),
+                   _br_number(config.POSITIVE_GROW_CHANCE * 100),
+                   config.POSITIVE_GROW_TIMES)
+    if ball_id == "block_negative":
+        return "充能：收到充能球充能一次，充满回 {} 点生命；" \
+               "{} 秒内收到第二颗时朝最近的敌人发射电球（伤害 {}）".format(
+                   _br_number(config.CHARGE_HEAL),
+                   _br_number(config.NEGATIVE_BOOST_SECONDS),
+                   _br_number(config.ELECTRIC_BALL_DAMAGE))
+    return "无"
+
+
+def battle_record_begin(balls):
+    """
+    比赛开始那一刻调用：清掉上一场的记录、抓一份"参战方块 + 初始属性"、开始计时。
+
+    参数：balls —— 刚获得初速度、准备开打的所有方块（主程序的 小球列表）
+    """
+    global _BR_STARTED_DATETIME, _BR_CLOCK, _BR_LINES, _BR_ROSTER, _BR_MARK_COUNT
+    # 上一场如果还开着记录文件，先正常收尾（防止"重置后又开一局"时旧文件一直不关）
+    if _BR_ACTIVE:
+        battle_record_end("新的一场比赛开始了")
+    _BR_STARTED_DATETIME = datetime.datetime.now()
+    _BR_CLOCK = 0.0
+    _BR_LINES = []
+    _BR_MARK_COUNT = 0
+    _BR_ROSTER = []
+    for ball in balls:
+        # 属性都在这一刻抄一份：后面速度/攻击/血量会变，初始属性只认比赛开始的样子
+        if ball["hitbox_type"] == "square":
+            hitbox_text = "正方形，边长 {}".format(_br_number(ball["hitbox_size"]))
+        else:
+            hitbox_text = "圆形，半径 {}".format(_br_number(ball["hitbox_size"]))
+        _BR_ROSTER.append({
+            "name": ball["display_name"],
+            "id": ball["id"],
+            "team": battle_record_team_text(ball),
+            "hp": ball["hp"],
+            "max_hp": ball["max_hp"],
+            "attack": ball["attack"],
+            "speed": ball["speed"],
+            "mass": ball["数据"]["mass"],
+            "hitbox": hitbox_text,
+            "x": ball["x"],
+            "y": ball["y"],
+            "skill": battle_record_skill_text(ball["id"]),
+        })
+    battle_record_event("**比赛开始**：{} 个方块获得初速度，开始运动。".format(len(balls)))
+
+
+def battle_record_end(reason):
+    """
+    结束本场战斗的记录：如果文件已经建好了，写一句"记录到此结束"就关闭文件；
+    然后清掉本场的状态（下一场重新开始攒）。
+
+    参数：reason —— 为什么结束（中文，例："整局重置" / "程序退出"）
+    """
+    global _BR_ACTIVE, _BR_FILE, _BR_PATH, _BR_STARTED_DATETIME, _BR_LINES, _BR_ROSTER
+    if _BR_ACTIVE and _BR_FILE is not None:
+        _write_log_line(_BR_FILE, "\n- （作战记录到此结束：{}）\n".format(reason))
+        try:
+            _BR_FILE.close()
+        except Exception:
+            pass
+    _BR_ACTIVE = False
+    _BR_FILE = None
+    _BR_PATH = ""
+    _BR_STARTED_DATETIME = None
+    _BR_LINES = []
+    _BR_ROSTER = []
+
+
+def battle_record_mark():
+    """
+    按下"标记当前时刻"：在当前时间位置插入一条"第 x 次标记"，返回这是第几次（0 = 没在打仗）。
+    """
+    global _BR_MARK_COUNT
+    if _BR_STARTED_DATETIME is None:
+        return 0
+    _BR_MARK_COUNT += 1
+    battle_record_event(
+        "**【第 {} 次标记】**（玩家在此刻点了\"标记当前时刻\"）".format(_BR_MARK_COUNT))
+    return _BR_MARK_COUNT
+
+
+def battle_record_start():
+    """
+    按下"记录本次作战"：新建一份 .md 作战记录，把"比赛开始到现在"攒下的记录补写进去，
+    之后切换到"边打边记"模式。
+
+    返回：(是否成功, 给玩家看的提示文字)。
+        成功 → (True, 文件路径)
+        失败 → (False, 失败原因)
+    """
+    global _BR_ACTIVE, _BR_FILE, _BR_PATH, _BR_LINES
+    if _BR_STARTED_DATETIME is None:
+        return False, "现在还没有开始战斗"
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          config.BATTLE_RECORD_DIR_NAME)
+    try:
+        os.makedirs(folder, exist_ok=True)      # 作战记录文件夹不存在就自动建
+        # 文件名 = 按下按钮的时间，精确到分钟（同一分钟第二次记会自动加 _2）
+        file_name = _make_log_file_name(datetime.datetime.now(), folder, ".md",
+                                        "%Y-%m-%d_%H-%M")
+        path = os.path.join(folder, file_name)
+        record_file = open(path, "w", encoding="utf-8")
+    except Exception as error:
+        print("警告：无法创建作战记录（{}）。".format(error))
+        return False, "原因：{}".format(error)
+    _BR_FILE = record_file
+    _BR_PATH = path
+    _BR_ACTIVE = True
+    # ---- 1. 文件开头：这次记录是什么时候建立的、哪一场战斗 ----
+    lines = [
+        "# 作战记录",
+        "",
+        "- 记录建立时间：{}（玩家按下\"记录本次作战\"的时刻）".format(
+            datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        "- 战斗开始时间：{}".format(
+            _BR_STARTED_DATETIME.strftime("%Y-%m-%d %H:%M:%S")),
+        "- 参战方块：{} 个".format(len(_BR_ROSTER)),
+        "- 说明：下面\"作战过程\"里，按下按钮之前的部分是按比赛开始以来的记录补写的，"
+        "之后是实时追加的；每行开头是比赛计时（分:秒.百分秒）。",
+        "",
+        "## 参战方块与初始属性",
+        "",
+    ]
+    # ---- 2. 参战方块：每个方块一段，写清初始属性和技能 ----
+    for index, info in enumerate(_BR_ROSTER, start=1):
+        lines.append("### {} 号 · {}".format(index, info["name"]))
+        lines.append("")
+        lines.append("- 图鉴：`{}`".format(info["id"]))
+        lines.append("- 队伍：{}".format(info["team"]))
+        lines.append("- 初始生命：{}/{}".format(
+            _br_number(info["hp"]), _br_number(info["max_hp"])))
+        lines.append("- 攻击力：{}".format(_br_number(info["attack"])))
+        lines.append("- 速度：{} 像素/秒".format(_br_number(info["speed"])))
+        lines.append("- 质量：{}".format(_br_number(info["mass"])))
+        lines.append("- 碰撞箱：{}".format(info["hitbox"]))
+        lines.append("- 初始位置：({}, {})".format(
+            _br_number(info["x"]), _br_number(info["y"])))
+        lines.append("- 技能：{}".format(info["skill"]))
+        lines.append("")
+    # ---- 3. 作战过程：把比赛开始以来攒下的事件一次性补写出来（= 还原） ----
+    lines.append("## 作战过程")
+    lines.append("")
+    written = _write_log_line(record_file, "\n".join(lines) + "\n")
+    if written:
+        for buffered in _BR_LINES:
+            _write_log_line(record_file, buffered + "\n")
+    _BR_LINES = []
+    return True, path
+
+
 def 显示或隐藏控制台(要显示):
     """
     显示或隐藏程序自己的黑色控制台窗口（Windows 专用功能）。
@@ -1064,7 +1349,13 @@ def flush_pending_effects(ball):
     # ---- 3. 欠下的"烧伤回血"：这里直接加（不需要别的东西配合） ----
     if ball["pending_heal_hp"] > 0:
         if ball["hp"] < ball["max_hp"]:
+            pending_heal_before = ball["hp"]
             ball["hp"] = min(ball["max_hp"], ball["hp"] + ball["pending_heal_hp"])
+            # 作战记录：解冻后补回冻住期间欠下的烧伤回血
+            battle_record_hp(
+                ball, pending_heal_before,
+                "解冻后补做：冻住期间烧伤该回的 {} 点生命".format(
+                    _br_number(ball["hp"] - pending_heal_before)))
         ball["pending_heal_hp"] = 0.0
     # ---- 4. 欠下的"烈焰升级"：把冻住期间够条件但没做的升级补上 ----
     #（这里 ball 已经不带着 frozen 状态了，所以一定做得成）
@@ -1179,6 +1470,10 @@ def apply_ice_status(hit_ball, ice_block):
         prev_speed = old_slow["params"].get("orig_speed", 0.0)
         remove_status(hit_ball, "ice_slow")
         do_freeze(hit_ball, skill["freeze_seconds"], prev_speed)
+        # 作战记录：冰冻技能生效（从"冰-减速"升级成"冰冻"）
+        battle_record_event("{} 再次撞中 {}：改判为**冰冻** {} 秒（冰-减速结束）".format(
+            ice_block["display_name"], hit_ball["display_name"],
+            _br_number(skill["freeze_seconds"])))
         return
     # 第一次被碰到 → 施加"冰-减速"状态
     # 先记下"被减速前"的速度大小，状态结束 / 解冻时用这个速度恢复
@@ -1191,6 +1486,13 @@ def apply_ice_status(hit_ball, ice_block):
         "orig_speed": current_speed,   # 减速前的速度大小（状态结束恢复用）
         "attack_mult": 1 - slow_def["attack_reduce_ratio"],  # 减速期间打出去的攻击力倍率
     })
+    # 作战记录：冰-减速技能生效
+    battle_record_event(
+        "{} 撞中 {}：{} 获得**冰-减速** {} 秒（速度 -{}%、攻击力 -{}%）".format(
+            ice_block["display_name"], hit_ball["display_name"], hit_ball["display_name"],
+            _br_number(skill["ice_slow_seconds"]),
+            _br_number(slow_def["slow_ratio"] * 100),
+            _br_number(slow_def["attack_reduce_ratio"] * 100)))
 
 
 def apply_burn(ball, level, stacks):
@@ -1325,11 +1627,19 @@ def try_flame_upgrade(ball):
     ball["flame_upgrade"] = idx + 1
     # AI 日志：U 行 = 烈焰升级（第几次升级；升级改的速度/攻击/回血等随后生效）
     ai_log("U", ball.get("log_id", 0), idx + 1)
+    # 作战记录：烈焰升级（写明是第几次，以及消耗掉了身上的烧伤）
+    battle_record_event("{} 触发**烈焰升级**（第 {} 次）：消耗掉身上全部烧伤".format(
+        ball["display_name"], idx + 1))
     # ── 按"第几次升级"分别执行对应的效果（数值都在 config.FLAME_UPGRADE 里调） ──
     if idx == 0:
         # 第 1 次：航行速度（speed）提升 +speed_bonus，立即失去 hp_cost 点生命
         ball["speed"] += upgrade["speed_bonus"]
+        upgrade_hp_before = ball["hp"]
         ball["hp"] -= upgrade["hp_cost"]
+        # 作战记录：第 1 次升级的"掉血代价"
+        battle_record_hp(ball, upgrade_hp_before,
+                         "烈焰升级第 1 次的代价（升级会掉 {} 点生命）".format(
+                             _br_number(upgrade["hp_cost"])))
         # 升级那一刻就把当前速度也拉到新的巡航速度（方向不变），提速立竿见影；
         # 之后"速度回归"机制也会把速度稳定在新 speed 上（见 step_physics 的速度回归段）
         current_speed = (ball["vx"] ** 2 + ball["vy"] ** 2) ** 0.5
@@ -2019,6 +2329,10 @@ def main():
                 初始宽 = 初始高 = 初始尺寸 * 2
             position = find_free_spawn_position(初始宽, 初始高)
             if position is None:
+                # 作战记录：想分裂但场上挤满了，这次没生成
+                battle_record_event(
+                    "{} 想分裂出新方块，但场上找不到空位，这次没有生成".format(
+                        parent["display_name"]))
                 return None      # 场上挤满了，这次就不生成（母体照样已经复原）
             # 显示名字 = 电极名 + "正极" + 编号。编号是全游戏递增的，保证不重名——
             # 绳子的"连接状态"是按显示名字记的，重名会让连接判断出错。
@@ -2056,6 +2370,13 @@ def main():
             clone["vx"] = dash_speed * math.cos(angle)
             clone["vy"] = dash_speed * math.sin(angle)
             nudge_axis_aligned_direction(clone)   # 正好是正横/正竖时偏一点，防止直线来回
+            # 作战记录：分裂出新方块（方块"生成"）
+            battle_record_event(
+                "{} 分裂出新的正极方块 **{}**（出生位置 ({}, {})，生命 {}/{}，带 {} 冲刺速度）".format(
+                    parent["display_name"], clone["display_name"],
+                    _br_number(clone["x"]), _br_number(clone["y"]),
+                    _br_number(clone["hp"]), _br_number(clone["max_hp"]),
+                    _br_number(config.POSITIVE_CHILD_SPEED_BONUS)))
             return clone
 
         def try_positive_growth(ball):
@@ -2074,15 +2395,31 @@ def main():
             if random.random() >= config.POSITIVE_GROW_CHANCE:
                 return          # 这次没中：不长大，保持原样
             ball["grow_count"] += 1
+            # 作战记录：正极方块的长大机制（技能效果）
+            battle_record_event(
+                "{} 触发**长大**（第 {}/{} 次，{}% 概率命中）".format(
+                    ball["display_name"], ball["grow_count"],
+                    config.POSITIVE_GROW_TIMES,
+                    _br_number(config.POSITIVE_GROW_CHANCE * 100)))
             if ball["grow_count"] >= config.POSITIVE_GROW_TIMES:
                 # 长满 5 次：体型复原（回到图鉴初始尺寸）+ 分裂出一个新正极方块
+                size_before = ball["hitbox_size"]
                 apply_ball_size(ball, ball["数据"]["size"])
+                # 作战记录：体型复原（尺寸变回初始值）
+                battle_record_event("{} 长大满 {} 次：体型复原（{} → {}）".format(
+                    ball["display_name"], config.POSITIVE_GROW_TIMES,
+                    _br_number(size_before), _br_number(ball["hitbox_size"])))
                 ball["grow_count"] = 0
                 spawn_positive_clone(ball)
             else:
                 # 还没满：往大里长一档
+                size_before = ball["hitbox_size"]
                 apply_ball_size(ball,
                                 ball["hitbox_size"] + config.POSITIVE_GROW_AMOUNT)
+                # 作战记录：尺寸变大
+                battle_record_event("{} 的体型变大：{} → {}".format(
+                    ball["display_name"], _br_number(size_before),
+                    _br_number(ball["hitbox_size"])))
 
         # 根据参战名单把所有方块都做出来（每个方块装进一个"盒子"（Python 里叫字典））
         for 显示名字, 坐标, 球id in 参战名单:
@@ -2162,6 +2499,23 @@ def main():
             - config.RESET_BUTTON_HEIGHT,
             config.RESET_BUTTON_WIDTH,
             config.RESET_BUTTON_HEIGHT)
+
+        # ---------- "作战记录"按钮（面板正中间） ----------
+        # 战斗开始后才会画出来（没开局 / 编辑器里都不显示）：
+        #   · 还没记录 → 显示"记录本次作战"，按一下把从现在往前的战斗写成一份 .md，
+        #     按钮同时变成"标记当前时刻"；
+        #   · 已经开始记录 → 显示"标记当前时刻"，每按一次就在记录里插一条"第 x 次标记"，
+        #     按钮右边弹出几秒钟"已经完成标记"（按钮本身一直在）。
+        # 位置、大小、颜色、文字全在 config.py 的"面板：作战记录按钮设置"里调。
+        battle_record_button_rect = pygame.Rect(
+            (window_size[0] - config.BATTLE_RECORD_BUTTON_WIDTH) // 2,
+            battle_height + config.BATTLE_RECORD_BUTTON_TOP_MARGIN,
+            config.BATTLE_RECORD_BUTTON_WIDTH,
+            config.BATTLE_RECORD_BUTTON_HEIGHT)
+        # 按钮旁边那句提示（"已经完成标记"/"记录创建失败"）：
+        # battle_record_hint_text 是要显示的字，battle_record_hint_timer 是还剩几秒
+        battle_record_hint_text = ""
+        battle_record_hint_timer = 0.0
 
         # ---------- 第八点六五步：准备"创建方块"界面（图鉴编辑器）的状态 ----------
         # 还没点"开始游戏"时，面板左下角有一个"创建方块"按钮：点一下 = 进入
@@ -2585,7 +2939,16 @@ def main():
                             frozen_def["thaw_damage_hit_ratio"]
                             * params["freeze_hit_count"],
                             frozen_def["thaw_damage_hit_ratio_cap"])
-                        球["hp"] -= params["thaw_damage"] + 额外比例 * 球["max_hp"]
+                        额外损失 = 额外比例 * 球["max_hp"]
+                        thaw_hp_before = 球["hp"]
+                        球["hp"] -= params["thaw_damage"] + 额外损失
+                        # 作战记录：解冻代价（基础损失 + 被冰块撞的次数带来的额外损失）
+                        battle_record_hp(
+                            球, thaw_hp_before,
+                            "解冻代价（冻住时算好的 {} 点 + 冻住期间被冰块撞 {} 次的额外 {} 点）".format(
+                                _br_number(params["thaw_damage"]),
+                                params["freeze_hit_count"],
+                                _br_number(额外损失)))
                         # ---- 解冻了：把冻住期间欠下的"延迟生效"效果补做掉 ----
                         # （比如冻住时充满的充能球该回的血、够条件却没做的烈焰升级）。
                         # 必须等"frozen 状态已经移除"之后再做，否则这些效果
@@ -2596,8 +2959,14 @@ def main():
                         # 充能机制完全相同的算法加上（不会超过最大生命）。
                         if flush_pending_effects(球):
                             if 球["hp"] < 球["max_hp"]:
+                                thaw_heal_before = 球["hp"]
                                 球["hp"] = min(球["max_hp"],
                                                球["hp"] + config.CHARGE_HEAL)
+                                # 作战记录：冻住期间"充满"该回的血，解冻后补做
+                                battle_record_hp(
+                                    球, thaw_heal_before,
+                                    "解冻后补做：冻住期间充满欠下的回血 +{}".format(
+                                        _br_number(config.CHARGE_HEAL)))
                         # 正极方块冻住期间"充满"欠下的"集团回血"：也在这里补做
                         #（可能欠了不止一次，就一次一次补出来）。
                         # 同样必须等"frozen 状态已经移除"之后再做，否则补做会被
@@ -2682,7 +3051,15 @@ def main():
                         # 火焰方块（block_fire）免疫烧伤的伤害：它被烧到不掉血，
                         # 但烧伤等级/层数照常累积、层数照常烧完（状态本身照常运行）。
                         if 球["id"] != "block_fire":
+                            burn_hp_before = 球["hp"]
                             球["hp"] -= params["level"] * burn_def["coef"]  # 掉血 = 等级 × 烧伤系数
+                            # 作战记录：烧伤发作（写明等级、系数、还剩几层）
+                            battle_record_hp(
+                                球, burn_hp_before,
+                                "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
+                                    _br_number(params["level"]),
+                                    _br_number(burn_def["coef"]),
+                                    _br_number(params["stacks"] - 1)))
                         params["stacks"] -= 1                              # 层数 -1
                         # 烈焰升级第 3 次的效果：烧伤层数每次 -1（被烧一次）就恢复
                         # burn_heal_hp 点生命（只有升到第 3 级的火焰方块才有这个数字，
@@ -2695,7 +3072,13 @@ def main():
                                 # 冻住期间被烧了几次，就欠几次回血，解冻一次补清
                                 球["pending_heal_hp"] += 球["burn_heal_hp"]
                             else:
+                                burn_heal_before = 球["hp"]
                                 球["hp"] += 球["burn_heal_hp"]
+                                # 作战记录：烧伤发作时顺带回血（烈焰升级第 3 次的效果）
+                                battle_record_hp(
+                                    球, burn_heal_before,
+                                    "烈焰升级第 3 次：烧伤每烧一次回 {} 点生命".format(
+                                        _br_number(球["burn_heal_hp"])))
                         if params["stacks"] <= 0:
                             remove_status(球, "burn")   # 层数烧完了：烧伤结束
 
@@ -2923,6 +3306,13 @@ def main():
                         b["vy"] += (vb_新连线 - vb_连线) * 方向y
                     # 走到这里说明这一步两个方块确实叠着（无论是哪种碰撞箱判定）
                     colliding_now = True
+                    # 作战记录：只在"刚撞上"那一刻记一条碰撞（一直贴着摩擦不会反复记）
+                    if not 碰撞状态.get(pair_key, False):
+                        same_team_now = (a["team"] is not None
+                                         and a["team"] == b["team"])
+                        battle_record_event("{} 撞上 {}{}".format(
+                            a["display_name"], b["display_name"],
+                            "（同队：只弹开、不掉血）" if same_team_now else ""))
                     # ---- 火焰方块新机制（自己烧伤自己） ----
                     # 火焰方块是"火做的"，撞到别的方块时，也会把自己给点着：
                     # 每次和别的方块"刚撞上"那一刻（上一步没叠着 → 这一步刚叠着），
@@ -2938,8 +3328,19 @@ def main():
                         fire_skill = config.SPECIAL_ABILITIES["block_fire"]
                         if a["id"] == "block_fire":
                             apply_burn(a, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                            # 作战记录：火焰方块撞到东西时自己也会被点着（技能附带效果）
+                            battle_record_event(
+                                "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
+                                    a["display_name"],
+                                    _br_number(fire_skill["self_burn_level"]),
+                                    _br_number(fire_skill["self_burn_stacks"])))
                         if b["id"] == "block_fire":
                             apply_burn(b, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                            battle_record_event(
+                                "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
+                                    b["display_name"],
+                                    _br_number(fire_skill["self_burn_level"]),
+                                    _br_number(fire_skill["self_burn_stacks"])))
                     # ---- 被冻住的方块被撞的特殊规则 ----
                     # 只要有一方带着"冰冻"状态（被冻住），这次碰撞就不按普通的弹性碰撞算，
                     # 改成：
@@ -2986,6 +3387,12 @@ def main():
                         if not frozen_blocks_skill(b):
                             apply_burn(a, fire_skill["collide_burn_level"],
                                        fire_skill["collide_burn_stacks"])
+                        # 作战记录：同队两个火焰方块相撞，互相叠烧伤（但不掉血、不种火）
+                        battle_record_event(
+                            "{} 和同队的 {} 相撞：互相叠加烧伤 +{} 级 +{} 层".format(
+                                a["display_name"], b["display_name"],
+                                _br_number(fire_skill["collide_burn_level"]),
+                                _br_number(fire_skill["collide_burn_stacks"])))
                     if colliding_now and not same_team and not 碰撞状态.get(pair_key, False):
                         # 双方互相扣血：各自用 collide_damage 算出"这次碰撞实际打出的
                         # 伤害"（= 攻击力 − 对方的碰撞伤害减免，再考虑背面撞击减伤）。
@@ -2993,14 +3400,29 @@ def main():
                         #   b 打 a 时，传入 b 的碰撞前速度 b_vx0/b_vy0 判断 b 的朝向；
                         #   a 打 b 时，传入 a 的碰撞前速度 a_vx0/a_vy0 判断 a 的朝向。
                         # 一次碰撞里可能 b 减半而 a 不减（取决于各自朝向和相对位置）。
+                        a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
                         a["hp"] -= collide_damage(b, a, b_vx0, b_vy0)  # b 打 a：若 a 在 b 的背面，b 的伤害减半
+                        b_hp_before = b["hp"]
                         b["hp"] -= collide_damage(a, b, a_vx0, a_vy0)  # a 打 b：若 b 在 a 的背面，a 的伤害减半
+                        # 作战记录：碰撞伤害（写明是被谁撞的）
+                        battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
+                            b["display_name"]))
+                        battle_record_hp(b, b_hp_before, "被{}撞中（碰撞伤害）".format(
+                            a["display_name"]))
                         # 被冻住的方块被别的方块撞到，额外扣 freeze_hit_damage
-                        #（这个数值属于"冰冻"状态的效果，在 config.STATUS_DEFS 里调）
+                        #（这个数值属于"冰冻"的状态效果，在 config.STATUS_DEFS 里调）
                         if has_status(b, "frozen") and not has_status(a, "frozen"):
+                            b_hp_before = b["hp"]
                             b["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            battle_record_hp(b, b_hp_before,
+                                             "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
+                                                 a["display_name"]))
                         elif has_status(a, "frozen") and not has_status(b, "frozen"):
+                            a_hp_before = a["hp"]
                             a["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            battle_record_hp(a, a_hp_before,
+                                             "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
+                                                 b["display_name"]))
                         # 冰块（有特殊技能的方块）撞到"已经被冻住"的方块：冻住时间延长
                         # freeze_extend 秒（config.py 里调，默认 0.5 秒），
                         # 同时把"被冻住的方块本次被冰块撞到的次数" +1
@@ -3013,10 +3435,21 @@ def main():
                             b_frozen = get_status(b, "frozen")
                             b_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
                             b_frozen["params"]["freeze_hit_count"] += 1
+                            # 作战记录：冰块延长冰冻（技能效果）
+                            battle_record_event(
+                                "{} 撞到被冻住的 {}：冰冻时间 +{} 秒（本次冻住已被撞 {} 次）".format(
+                                    a["display_name"], b["display_name"],
+                                    _br_number(config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]),
+                                    b_frozen["params"]["freeze_hit_count"]))
                         elif b["id"] == "block_ice" and has_status(a, "frozen"):
                             a_frozen = get_status(a, "frozen")
                             a_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
                             a_frozen["params"]["freeze_hit_count"] += 1
+                            battle_record_event(
+                                "{} 撞到被冻住的 {}：冰冻时间 +{} 秒（本次冻住已被撞 {} 次）".format(
+                                    b["display_name"], a["display_name"],
+                                    _br_number(config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]),
+                                    a_frozen["params"]["freeze_hit_count"]))
                         # 碰撞的双方里，任何一方有特殊技能（id 在 config.py 的
                         # SPECIAL_ABILITIES 里登记过），就朝另一方施加这个技能。
                         # 每种技能"要不要对有技能的方块生效"由技能自己的逻辑决定：
@@ -3102,6 +3535,10 @@ def main():
                 zone["time_left"] -= dt
                 if zone["time_left"] > 0:
                     surviving_zones.append(zone)
+                else:
+                    # 作战记录：火焰区到时间熄灭（其他物品的"消失"）
+                    battle_record_event("{} 之前留下的火焰熄灭了".format(
+                        zone.get("creator_name", "火焰方块")))
             fire_zone_list[:] = surviving_zones
             # 2. 判断"每次进入"的方法：每个火焰区记住"哪些方块当前正在范围内"
             #（存在 inside_ids 里），只有"上一步不在 → 这一步进去了"
@@ -3136,6 +3573,13 @@ def main():
                         fire_skill = config.SPECIAL_ABILITIES["block_fire"]
                         apply_burn(ball, fire_skill["enter_burn_level"],
                                    fire_skill["enter_burn_stacks"])
+                        # 作战记录：走进火焰区被烧
+                        battle_record_event(
+                            "{} 走进 {} 留下的火焰：烧伤 +{} 级 +{} 层".format(
+                                ball["display_name"],
+                                zone.get("creator_name", "火焰方块"),
+                                _br_number(fire_skill["enter_burn_level"]),
+                                _br_number(fire_skill["enter_burn_stacks"])))
                 # 记下"现在在范围内的方块"，供下一物理步判断"有没有刚进来"
                 zone["inside_ids"] = {id(ball) for ball in current_inside}
 
@@ -3158,6 +3602,13 @@ def main():
             # --- 处理被消灭的方块：生命值低于 0 的方块直接消失 ---
             # 用"原地覆盖"的方式去掉所有 hp ≤ 0 的方块，
             # 这样函数结束后，外面的 小球列表 也自动变成新名单。
+            # 作战记录：先记下谁死了（"被消灭"是方块的"消失"，要写在名单改动之前）
+            for 球 in 小球列表:
+                if 球["hp"] <= 0:
+                    battle_record_event(
+                        "**{} 被消灭**（生命 {}/{}，从场上消失）".format(
+                            球["display_name"], _br_number(球["hp"]),
+                            _br_number(球["max_hp"])))
             小球列表[:] = [球 for 球 in 小球列表 if 球["hp"] > 0]
             # 方块死后，连着它的绳子也要一并消失，并清除另一端的连接状态。
             for rope in list(rope_list):
@@ -3284,7 +3735,16 @@ def main():
                 "texture": fire_zone_texture_cache[diameter],  # 已缩放好的贴图
                 "time_left": duration,      # 剩余持续时间（秒）：每物理步 -dt，减到 0 熄灭
                 "inside_ids": set(),        # 当前在范围内的方块编号集合（判断"每次进入"）
+                # 作战记录用：种下它的火焰方块名字（熄灭时要写"谁的火焰灭了"）
+                "creator_name": creator["display_name"],
             })
+            # 作战记录：火焰区生成
+            battle_record_event(
+                "{} {}在 ({}, {}) 留下一团火焰：半径 {}，会持续 {} 秒".format(
+                    creator["display_name"],
+                    "撞墙时" if from_wall else "撞到方块时",
+                    _br_number(center_x), _br_number(center_y),
+                    _br_number(radius), _br_number(duration)))
 
         def apply_collision_skill(target, caster):
             """
@@ -3327,6 +3787,13 @@ def main():
                 # 叠加烧伤：获得 = 等级 +5、层数 +3（apply_burn 内部是累加）
                 apply_burn(target, fire_skill["collide_burn_level"],
                            fire_skill["collide_burn_stacks"])
+                # 作战记录：火焰技能生效（烧伤 + 种火）
+                battle_record_event(
+                    "{} 用火焰技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
+                        caster["display_name"], target["display_name"],
+                        target["display_name"],
+                        _br_number(fire_skill["collide_burn_level"]),
+                        _br_number(fire_skill["collide_burn_stacks"])))
                 # 碰撞中心 = 两个方块外接正方形中心的连线中点，在那里种火
                 caster_cx = caster["x"] + caster["hitbox_width"] / 2.0
                 caster_cy = caster["y"] + caster["hitbox_height"] / 2.0
@@ -3453,6 +3920,11 @@ def main():
             """
             if rope in rope_list:
                 rope_list.remove(rope)
+                # 作战记录：绳子断开（断开的原因一般是其中一端死了/被回收，那两行会先记下来）
+                battle_record_event("绳子「{}」断开了（{} 和 {} 之间）".format(
+                    rope.get("display_name", rope.get("id", "绳子")),
+                    rope["ball_a"]["display_name"],
+                    rope["ball_b"]["display_name"]))
             update_connection_distances()
 
         def remove_ropes_with_ball(ball):
@@ -3498,6 +3970,9 @@ def main():
             rope_list.append(rope)
             # AI 日志：E 行 ROPE = 绳子连接成功（哪两个方块、哪种绳子）
             ai_log("E", "ROPE", ball_a.get("log_id", 0), ball_b.get("log_id", 0), rope_id)
+            # 作战记录：绳子连接
+            battle_record_event("绳子「{}」连接了 {} 和 {}".format(
+                rope_def["display_name"], ball_a["display_name"], ball_b["display_name"]))
             # 绳子关系变了：所有方块的"连接距离"整体重算一遍
             #（距离地图统一在 update_connection_distances 里维护，
             #  这里不用手动去补某一条记录）。
@@ -3722,7 +4197,13 @@ def main():
                 "target": target,            # 发射时锁定的目标方块（锁定期间追着它飞）
                 "homing_left": config.ELECTRIC_BALL_HOMING_SECONDS,  # 还剩多少秒"锁定追踪"
                 "radius": config.ELECTRIC_BALL_RADIUS,               # 电球半径（判定和显示都用它）
+                # 作战记录用：发射者名字（电球消失时要写"谁的电球没了"）
+                "owner_name": shooter["display_name"],
             })
+            # 作战记录：电球生成（其他物品的"生成"）
+            battle_record_event("{} 发射电球，锁定最近的敌人 {}（伤害 {}）".format(
+                shooter["display_name"], target["display_name"],
+                _br_number(config.ELECTRIC_BALL_DAMAGE)))
 
         def update_electric_balls(dt):
             """
@@ -3765,6 +4246,9 @@ def main():
                         or eb["x"] + eb["radius"] >= 活动范围.right
                         or eb["y"] - eb["radius"] <= 活动范围.top
                         or eb["y"] + eb["radius"] >= 活动范围.bottom):
+                    # 作战记录：打空了，电球撞墙消失（其他物品的"消失"）
+                    battle_record_event("{} 的电球撞到墙壁消失了".format(
+                        eb.get("owner_name", "负极方块")))
                     continue    # 消失（不加进 surviving_balls）
                 # ---- 4. 命中判定：碰到任意敌方方块就结算伤害并消失 ----
                 # 判定方式和"地面火焰区"一致：两个圆心的距离 ≤ 电球半径 + 方块半径
@@ -3783,7 +4267,16 @@ def main():
                         break
                 if hit_ball is not None:
                     # 命中：扣固定伤害，然后电球自己消失
+                    electric_hp_before = hit_ball["hp"]
                     hit_ball["hp"] -= config.ELECTRIC_BALL_DAMAGE
+                    # 作战记录：电球命中（伤害 + 原因 + 电球消失）
+                    battle_record_hp(
+                        hit_ball, electric_hp_before,
+                        "被 {} 的电球击中（电球伤害 {}）".format(
+                            eb.get("owner_name", "负极方块"),
+                            _br_number(config.ELECTRIC_BALL_DAMAGE)))
+                    battle_record_event("{} 的电球命中后消失了".format(
+                        eb.get("owner_name", "负极方块")))
                     continue
                 surviving_balls.append(eb)
             electric_ball_list[:] = surviving_balls
@@ -4020,7 +4513,15 @@ def main():
                 # 一旦成功过一次，这颗球后面再穿过别的方块就不抽概率了
                 #（数值和规则见 config.PASS_THROUGH_CHARGE_CHANCE 的说明）。
                 "pass_charge_used": False,
+                # 作战记录用：发球的正极方块名字（球消失时要写"谁发的球"）
+                "owner_name": path_blocks[0]["display_name"],
             })
+            # 作战记录：充能球生成（其他物品的"生成"）
+            battle_record_event(
+                "{} 沿导线发出一颗充能球，飞向 {}{}".format(
+                    path_blocks[0]["display_name"], path_blocks[-1]["display_name"],
+                    "（中间穿过 {} 个方块）".format(len(path_blocks) - 2)
+                    if len(path_blocks) > 2 else ""))
             return True
 
         def find_wire_between(a, b):
@@ -4180,6 +4681,9 @@ def main():
                     and ball["charge_count"] >= ball["charge_max"]):
                 return              # 还没攒满：到此为止
             ball["charge_count"] = 0
+            # 作战记录：攒满 = "充满"
+            battle_record_event("{} **充满**了（充能球攒满 {} 次）".format(
+                ball["display_name"], ball["charge_max"]))
             if ball["id"] == "block_positive":
                 # 正极方块的充满效果 = 让自己所在电集团里的所有正极方块回血
                 #（冰冻规则：回血是正面效果，冻住时先记账、解冻再补做）
@@ -4191,9 +4695,18 @@ def main():
                 if has_status(ball, "frozen"):
                     if "charge_heal" not in ball["pending_effects"]:
                         ball["pending_effects"].append("charge_heal")
+                    # 作战记录：冻住时充满，回血先记账
+                    battle_record_event(
+                        "{} 正被冻住：充满该回的 {} 点生命先记在账上，解冻时补回".format(
+                            ball["display_name"], _br_number(config.CHARGE_HEAL)))
                 elif ball["hp"] < ball["max_hp"]:
+                    charge_heal_before = ball["hp"]
                     ball["hp"] = min(ball["max_hp"],
                                      ball["hp"] + config.CHARGE_HEAL)
+                    # 作战记录：负极方块充满回血
+                    battle_record_hp(
+                        ball, charge_heal_before,
+                        "充满效果：回血 +{}".format(_br_number(config.CHARGE_HEAL)))
 
         def on_charge_ball_arrive(to_ball, source_rope):
             """
@@ -4212,10 +4725,21 @@ def main():
                 # 冰冻规则（"冰冻时暂停"）：充能加成 + 发电球都是**正面效果**，
                 # 负极方块被冻住时全部不生效（充能次数上面已经照常 +1 了）。
                 if has_status(to_ball, "frozen"):
+                    # 作战记录：冻住时不触发加成/电球
+                    battle_record_event(
+                        "{} 正被冻住：充能加成和电球都不触发".format(to_ball["display_name"]))
                     return
                 already_boosted = has_status(to_ball, "charge_boost")
                 set_status(to_ball, "charge_boost", config.NEGATIVE_BOOST_SECONDS)
+                # 作战记录：负极方块的充能加成（技能效果）
+                battle_record_event(
+                    "{} 获得**充能加成**（{} 秒内速度 +{}、攻击力 +{}）".format(
+                        to_ball["display_name"],
+                        _br_number(config.NEGATIVE_BOOST_SECONDS),
+                        _br_number(config.STATUS_DEFS["charge_boost"]["speed_bonus"]),
+                        _br_number(config.STATUS_DEFS["charge_boost"]["attack_bonus"])))
                 if already_boosted:
+                    # 加成还在的时候又收到一颗球 = 立刻朝最近的敌人放电球
                     fire_electric_ball(to_ball)
             elif to_ball["id"] == "block_positive":
                 # 正极方块收到球：有概率"立刻再生成一轮球"，相当于电顺着导线
@@ -4242,8 +4766,14 @@ def main():
                 if member["id"] != "block_positive":
                     continue        # 只给正极方块回血（负极方块不在这个效果里）
                 if member["hp"] < member["max_hp"]:
+                    group_heal_before = member["hp"]
                     member["hp"] = min(member["max_hp"],
                                        member["hp"] + config.POSITIVE_FULL_HEAL)
+                    # 作战记录：同一个电集团的正极方块一起回血（写明是谁充满的）
+                    battle_record_hp(
+                        member, group_heal_before,
+                        "{} 充满：同一电集团的正极方块回血 +{}".format(
+                            ball["display_name"], _br_number(config.POSITIVE_FULL_HEAL)))
 
         def trigger_positive_full_heal(ball):
             """
@@ -4328,6 +4858,9 @@ def main():
                             broken = True
                             break
                 if broken:
+                    # 作战记录：球飞到一半路径没了（方块死亡/导线断开），球消失
+                    battle_record_event("{} 发出的充能球因为路径上的方块或导线没了而消失".format(
+                        cb.get("owner_name", "正极方块")))
                     continue
                 hop = cb["hop"]
                 from_ball = path[hop]           # 这一段的起点
@@ -4361,12 +4894,22 @@ def main():
                         if pass_chance > 0 and random.random() < pass_chance:
                             cb["pass_charge_used"] = True
                             charge_ball_hit_once(to_ball)
+                            # 作战记录：充能球穿过中间方块，按概率把它充能一次
+                            battle_record_event(
+                                "充能球穿过 {}：{} 被充能一次（当前 {}/{}）".format(
+                                    to_ball["display_name"], to_ball["display_name"],
+                                    to_ball["charge_count"], to_ball["charge_max"]))
                     cb["hop"] += 1
                     cb["progress"] = 0.0
                     surviving_balls.append(cb)
                     continue
                 # ---- 最后一段飞完：真的到达终点方块，触发正常的接收功能 ----
                 charge_ball_hit_once(to_ball)
+                # 作战记录：充能球到达（物品消失 + 接收方被充能一次）
+                battle_record_event(
+                    "充能球到达 {}：{} 被充能一次（当前 {}/{}），球消失".format(
+                        to_ball["display_name"], to_ball["display_name"],
+                        to_ball["charge_count"], to_ball["charge_max"]))
                 on_charge_ball_arrive(to_ball, ropes[0])
                 continue    # 到达的球消失（不再加进 surviving_balls）
             charge_ball_list[:] = surviving_balls
@@ -4989,6 +5532,8 @@ def main():
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
                 rope_warning_timer
             # ---- 1. 双击参战名单，重新创建所有方块 ----
+            # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
+            battle_record_end("整局重置")
             # 用 小球列表[:] = ... 原地覆盖：调用方手里的同一个列表对象
             # 直接换成新内容（和 创建球/retire_ball 的写法一致）。
             小球列表[:] = []
@@ -5076,6 +5621,8 @@ def main():
                     for 球 in 小球列表)), "操作")
             # AI 日志：E 行 START = 比赛开始（参战方块数）
             ai_log("E", "START", len(小球列表))
+            # 作战记录：本场从这一刻开始攒记录（抓一份参战方块的初始属性）
+            battle_record_begin(小球列表)
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
@@ -5175,6 +5722,7 @@ def main():
             # 暂停时不走；战斗结束（胜利/平局的文字已经出现）后也不再累计，停在最终值。
             if 已开始 and not paused and victory_text_image is None:
                 battle_timer += frame_dt
+                battle_record_tick(frame_dt)   # 作战记录的比赛计时同步往前走
 
             # 连接失败提示文字倒计时：时间到了就自动消失。
             if rope_warning_timer > 0:
@@ -5182,6 +5730,11 @@ def main():
                 if rope_warning_timer <= 0:
                     rope_warning_text = None
                     rope_warning_ball = None
+            # 作战记录按钮旁边的提示文字（"已经完成标记"）：显示几秒后自动消失
+            if battle_record_hint_timer > 0:
+                battle_record_hint_timer -= frame_dt
+                if battle_record_hint_timer <= 0:
+                    battle_record_hint_text = ""
 
             # --- 处理事件：鼠标点击、关闭窗口 ---
             # 先假设鼠标不在判定区里（每帧重新判断）
@@ -5248,6 +5801,28 @@ def main():
                             if paused else "比赛继续"), "操作")
                         # AI 日志：E 行 PAUSE / RESUME = 暂停 / 继续
                         ai_log("E", "PAUSE" if paused else "RESUME")
+                    # ---- 处理"作战记录"按钮（面板正中间，战斗开始后才出现）----
+                    # 还没开始记录 → 建一份 .md 作战记录（把比赛开始以来的过程先补写出来）；
+                    # 已经开始记录 → 在当前时刻插一条"第 x 次标记"，旁边弹出提示（按钮不消失）。
+                    elif (battle_record_has_battle() and not editor_mode
+                            and not rope_editor_active
+                            and battle_record_button_rect.collidepoint(event.pos)):
+                        if battle_record_is_active():
+                            mark_index = battle_record_mark()
+                            if mark_index > 0:
+                                battle_record_hint_text = config.BATTLE_RECORD_MARK_HINT_TEXT
+                                battle_record_hint_timer = config.BATTLE_RECORD_HINT_SECONDS
+                                log("作战记录：第 {} 次标记".format(mark_index), "操作")
+                        else:
+                            record_ok, record_message = battle_record_start()
+                            if record_ok:
+                                log("作战记录：开始记录（{}）".format(record_message), "操作")
+                                battle_record_hint_text = ""
+                                battle_record_hint_timer = 0.0
+                            else:
+                                log("作战记录：创建失败（{}）".format(record_message), "错误")
+                                battle_record_hint_text = config.BATTLE_RECORD_FAIL_TEXT
+                                battle_record_hint_timer = config.BATTLE_RECORD_HINT_SECONDS
                     elif not 已开始:
                         # ---- 还没开始游戏时的鼠标点击 ----
                         if editor_mode:
@@ -5494,12 +6069,18 @@ def main():
                         config.VICTORY_DELAY), "战斗")
                     # AI 日志：W 行 CD = 进入结局倒计时
                     ai_log("W", "CD", "{:.2f}".format(config.VICTORY_DELAY))
+                    # 作战记录：结局倒计时开始
+                    battle_record_event("场上只剩 1 个势力了，进入 {} 秒结局倒计时".format(
+                        _br_number(config.VICTORY_DELAY)))
                 elif side_count == 0:
                     victory_side = None                     # 一个势力都不剩 = 平局
                     victory_countdown = config.VICTORY_DELAY
                     log("场上一个方块都不剩了，进入 {} 秒结局倒计时（同归于尽 = 平局）".format(
                         config.VICTORY_DELAY), "战斗")
                     ai_log("W", "CD", "{:.2f}".format(config.VICTORY_DELAY))
+                    battle_record_event(
+                        "场上一个方块都不剩了（同归于尽），进入 {} 秒结局倒计时".format(
+                            _br_number(config.VICTORY_DELAY)))
 
             # 倒计时：每帧扣掉真实经过的时间，扣完就显示"xx胜利了！"或"平局"并冻结游戏。
             # 倒计时期间游戏照常运行：剩下来的那个方块（如果有）还能继续在场上乱跑。
@@ -5541,6 +6122,13 @@ def main():
                         ai_log("W", "WIN", winner_name, "{:.2f}".format(battle_timer))
                     else:
                         ai_log("W", "DRAW", "{:.2f}".format(battle_timer))
+                    # 作战记录：最终结局（人类可读）
+                    if winner_name is not None:
+                        battle_record_event("**结局：{}胜利了！**（比赛用时 {}）".format(
+                            winner_name, format_battle_time(battle_timer)))
+                    else:
+                        battle_record_event("**结局：平局**（比赛用时 {}）".format(
+                            format_battle_time(battle_timer)))
 
             # --- 运行日志：每隔几秒写一条"运行状态" ---
             # 每隔 config.LOG_HEARTBEAT_SECONDS 秒写一条（写 0 = 不要这种状态行）。
@@ -6208,6 +6796,44 @@ def main():
                                    reset_rect_canvas[1] + reset_rect_canvas[3] / 2),
                            fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
                            bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
+                # ---- "作战记录"按钮（面板正中间，战斗开始后才出现） ----
+                # 还没记录 → 浅橙的"记录本次作战"；已经开始记录 → 浅绿的"标记当前时刻"。
+                # 每按一次"标记当前时刻"，按钮右边会显示几秒钟"已经完成标记"。
+                if battle_record_has_battle():
+                    record_active = battle_record_is_active()
+                    record_hover = battle_record_button_rect.collidepoint(逻辑鼠标位置())
+                    if record_active:
+                        record_bg = (config.BATTLE_RECORD_ACTIVE_HOVER_COLOR if record_hover
+                                     else config.BATTLE_RECORD_ACTIVE_COLOR)
+                        record_label = config.BATTLE_RECORD_MARK_BUTTON_TEXT
+                    else:
+                        record_bg = (config.BATTLE_RECORD_BUTTON_HOVER_COLOR if record_hover
+                                     else config.BATTLE_RECORD_BUTTON_COLOR)
+                        record_label = config.BATTLE_RECORD_BUTTON_TEXT
+                    record_rect_canvas = (battle_record_button_rect.x * superscale,
+                                          battle_record_button_rect.y * superscale,
+                                          battle_record_button_rect.width * superscale,
+                                          battle_record_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, record_bg, record_rect_canvas)
+                    record_border_px = max(2, int(round(
+                        config.BATTLE_RECORD_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen,
+                                     config.BATTLE_RECORD_BUTTON_BORDER_COLOR,
+                                     record_rect_canvas, record_border_px)
+                    queue_screen_text(record_label,
+                               center=(record_rect_canvas[0] + record_rect_canvas[2] / 2,
+                                       record_rect_canvas[1] + record_rect_canvas[3] / 2),
+                               fontsize=config.BATTLE_RECORD_BUTTON_FONT_SIZE * superscale,
+                               bold=True, color=config.BATTLE_RECORD_BUTTON_TEXT_COLOR)
+                    # 按钮右边的提示文字（"已经完成标记"/"记录创建失败"）
+                    if battle_record_hint_timer > 0 and battle_record_hint_text:
+                        queue_screen_text(
+                            battle_record_hint_text,
+                            midleft=(record_rect_canvas[0] + record_rect_canvas[2]
+                                     + config.BATTLE_RECORD_HINT_GAP * superscale,
+                                     record_rect_canvas[1] + record_rect_canvas[3] / 2),
+                            fontsize=config.BATTLE_RECORD_HINT_FONT_SIZE * superscale,
+                            bold=True, color=config.BATTLE_RECORD_HINT_COLOR)
             elif rope_editor_active:
                 # ---- 绳子选择/连接界面 ----
                 # 连接状态下把整个面板刷成浅绿色，作为明显的“颜色变化”提示。
@@ -6467,6 +7093,8 @@ def main():
         # AI 日志：最后一行 Q（退出原因 + 画面帧数 + 平均帧率 + 运行秒数），写完就关闭文件
         finish_ai_log("test" if IS_SELF_TEST else "quit",
                       log_frame_total, run_average_fps, run_seconds)
+        # 作战记录：程序要退出了，正在写的那份记录收尾关闭
+        battle_record_end("程序退出")
 
     except Exception as e:
         # 如果运行中出了任何错误，把错误信息用中文提示出来
@@ -6485,6 +7113,7 @@ def main():
         # AI 日志：把报错原文压成 ! 行 + + 行，然后写 Q 行收尾（拿不到帧率就写 "-"）
         ai_log_exception(type(e), e, e.__traceback__, "main")
         finish_ai_log("error")
+        battle_record_end("运行出错退出")      # 作战记录也收尾（已经写下的内容留着）
         input("按回车键退出...")
 
 
