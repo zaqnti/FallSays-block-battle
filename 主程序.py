@@ -3659,9 +3659,11 @@ def main():
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
 
-        # 这一步"产出过充能球"的正极方块名单（等这一步走完统一掷"长大分裂"判定）。
+        # 这一步"定时产出过充能球"的正极方块名单（等这一步走完统一掷"长大分裂"判定）。
         # 用 main() 级别的列表而不是 update_charge_system 的局部变量，是因为
-        # "定时产出"和"收到球触发产出"分别写在两个函数里，两边都要往同一个名单里记。
+        # 判定统一写在 update_charge_system 的最后一段，而"产出"分散在好几处。
+        # 注意：只有"定时产出"（每 CHARGE_BALL_INTERVAL 秒）会记进来；
+        # "收到球触发的产出"不记（否则连锁触发会让正极疯狂长大分裂）。
         pending_growth_checks = []
 
         # ---------- 第八点五八步：准备"电球"（电极负极方块专属机制） ----------
@@ -4628,7 +4630,7 @@ def main():
                     return True
             return bool(positive_yellow_targets(ball))
 
-        def produce_charge_balls(ball, exclude_rope=None):
+        def produce_charge_balls(ball, exclude_block=None):
             """
             让一个正极方块"生成一轮充能球"。定时产出、以及"收到球后再触发一次
             产出"都走这里，保证两处的规则完全一样。
@@ -4639,18 +4641,22 @@ def main():
                 · **黄色球**：给每一个"连接距离（只沿导线）不超过
                   config.POSITIVE_YELLOW_BALL_MAX_DISTANCE（默认 3）"的正极方块
                   各发一颗，**顺着判断这次连接距离的那条最短路径**飞过去——
-                  路上"被穿过"的中间方块各有 PASS_THROUGH_CHARGE_CHANCE
-                  的概率被充能一次（见飞行那一段）。
+                  路上"被穿过"的中间方块**不再充能**（一颗球只有"到达"这一次充能，
+                  开关见 config.PASS_THROUGH_CHARGE_CHANCE，现在是 0/0）。
 
-            参数：exclude_rope —— 给定时，**不发回"从这条导线出发"的那些球**
-                  （收到球触发产出时用它实现"B 不会把新球发回给 A"）。
+            参数：exclude_block —— 给定时，**不给这个方块发黄色充能球**
+                  （收到球触发产出时传"发球的那颗正极方块"，实现"B 不会把新球发回给 A"）。
+                  注意排除的是"方块"，不是"导线"：正极之间按规定不能直连，黄球永远
+                  是多段路径（A-负极-B），按"球出发的那根导线"排除永远匹配不上，
+                  两个正极就会互相弹球——2026-10-17 那场"充能突然飞快"的根因就是这个。
             返回：真的发出去几颗球（0 = 一颗都没发）。
             """
             count = 0
             # ---- 蓝球：直接连接的负极方块 ----
             for rope in charge_target_ropes(ball):
-                if rope is exclude_rope:
-                    continue
+                # 蓝球一律照发，不参与"排除"：充能球只可能由正极方块发出，
+                # 而蓝球的接收方一定是负极方块，发球人（正极）和接收人（负极）
+                # 不可能是同一个方块，所以这条路不存在"发回给发球人"的问题。
                 other = (rope["ball_b"] if rope["ball_a"] is ball
                          else rope["ball_a"])
                 if other["id"] != "block_negative":
@@ -4659,9 +4665,11 @@ def main():
                     count += 1
             # ---- 黄球：连接距离 ≤ 上限的正极方块（顺着最短路径飞） ----
             for target, path in positive_yellow_targets(ball):
-                if exclude_rope is not None:
-                    if find_wire_between(path[0], path[1]) is exclude_rope:
-                        continue    # 这条路径的第一步就是"球来的那条导线"：不原路发回去
+                if exclude_block is not None and target is exclude_block:
+                    # 这个正极方块就是"发这颗球给我的那颗"：不把球原样弹回去。
+                    # （以前这里是拿"球出发的那根导线"来比，多段路径永远比不中，
+                    #   护栏形同虚设，两个正极会互相弹球 → 连锁爆炸）
+                    continue
                 if spawn_charge_ball(ball, path):
                     count += 1
             return count
@@ -4708,7 +4716,7 @@ def main():
                         ball, charge_heal_before,
                         "充满效果：回血 +{}".format(_br_number(config.CHARGE_HEAL)))
 
-        def on_charge_ball_arrive(to_ball, source_rope):
+        def on_charge_ball_arrive(to_ball, from_ball):
             """
             一颗充能球**真正到达终点方块**之后，除"充能一次"以外的接收效果
             （"充能一次"由 charge_ball_hit_once 负责，调用处已经做过了）：
@@ -4716,10 +4724,11 @@ def main():
                 · 负极方块：获得"充能加成"；如果身上本来就带着加成
                   （= 1.2 秒内第二次收到球）→ 朝最近的敌方方块发射一颗电球；
                 · 正极方块：按 POSITIVE_TRIGGER_CHANCE（默认 50%）当场
-                  "再生成一轮球"，但**不发回这颗球来的那条导线**。
+                  "再生成一轮球"，但**不给发球的那颗正极方块再发黄球**。
 
-            参数：to_ball     —— 接到球的方块
-                  source_rope —— 这颗球飞的第一段导线（判断"球是从哪条导线来的"）
+            参数：to_ball   —— 接到球的方块
+                  from_ball —— 发出这颗球的方块（= 球的 path[0]，一定是正极方块；
+                               用它实现"B 不会把新球发回给 A"）
             """
             if to_ball["id"] == "block_negative":
                 # 冰冻规则（"冰冻时暂停"）：充能加成 + 发电球都是**正面效果**，
@@ -4743,14 +4752,16 @@ def main():
                     fire_electric_ball(to_ball)
             elif to_ball["id"] == "block_positive":
                 # 正极方块收到球：有概率"立刻再生成一轮球"，相当于电顺着导线
-                # 又往下传了一站；唯一的限制是不发回球来的那条导线。
+                # 又往下传了一站；唯一的限制是不给"发球的那颗正极方块"再发黄球。
                 # 冰冻规则（"冰冻时暂停"）：这也是正面效果，冻住时不做、解冻也不补做。
                 if has_status(to_ball, "frozen"):
                     return
                 if random.random() < config.POSITIVE_TRIGGER_CHANCE:
-                    if produce_charge_balls(to_ball, exclude_rope=source_rope) > 0:
-                        # 真的发出去了才算"产出一次"（要参与长大分裂的判定）
-                        pending_growth_checks.append(to_ball)
+                    # 注意：这次产出**不记进 pending_growth_checks**——长大分裂只认
+                    # "定时产出"（每 CHARGE_BALL_INTERVAL 秒一次）。以前这里也记，
+                    # 连锁触发时产量被放大几十倍，正极方块就会疯狂长大分裂
+                    #（2026-10-17 实测 53 秒分裂 32 次）。连锁产出只发球，不算长大机会。
+                    produce_charge_balls(to_ball, exclude_block=from_ball)
 
         def heal_positive_group(ball):
             """
@@ -4801,14 +4812,14 @@ def main():
                各发一颗**黄球**（黄球顺着最短路径飞，会穿过中间的方块）。
             2. 飞行：每颗充能球以 config.CHARGE_BALL_SPEED 的速度，沿路径一段一段飞；
                路径/导线中途被删、路上任何方块死亡，球自动消失。
-               黄球飞到中间方块时算"穿过"：那个方块有 PASS_THROUGH_CHARGE_CHANCE
-               的概率被充能一次（充能次数 +1，攒满同样触发充满效果）。
+               黄球飞到中间方块时算"穿过"，但**穿过不再充能**（一颗球只有"到达"
+               这一次充能；开关是 config.PASS_THROUGH_CHARGE_CHANCE，现在是 0/0）。
             3. 到达终点方块：充能次数 +1；攒满上限时立刻归 0 并触发"充满效果"
                （正极 = 给所在电集团的所有正极方块回血、负极 = 自己回血），另外负极还有充能加成/电球、
                正极还有"按概率再生成一轮"（见 on_charge_ball_arrive）。
             """
             # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
-            pending_growth_checks[:] = []   # 本步"产出过充能球"的正极方块名单（末尾统一判定）
+            pending_growth_checks[:] = []   # 本步"定时产出过充能球"的正极方块名单（末尾统一判定）
             for ball in 小球列表:
                 # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
                 if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
@@ -4831,11 +4842,13 @@ def main():
                     # 黄球送给连接距离 ≤ 上限的正极方块，见 produce_charge_balls）。
                     ball["charge_timer"] -= config.CHARGE_BALL_INTERVAL
                     if produce_charge_balls(ball) > 0:
-                        # 这一次"产出"要不要掷长大判定：等这一步的循环走完再统一判定，
+                        # 这一次"定时产出"要不要掷长大判定：等这一步的循环走完再统一判定，
                         # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
                         # 的过程中加（会打乱这一步的遍历）。
-                        # 注意：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
+                        # 注意①：一次产出**不管发了几颗球**都只记一次（掷一次硬币）——
                         # 同时连两条导线一次发两颗球时，也只算一次机会。
+                        # 注意②：**只有这里的定时产出才记**。"收到球触发的产出"
+                        # 不记（见 on_charge_ball_arrive），否则连锁时长大速度会翻几十倍。
                         pending_growth_checks.append(ball)
 
             # ---- 2. 充能球飞行：按速度沿路径的每一段推进 ----
@@ -4883,11 +4896,14 @@ def main():
                 # ---- 走到了这一段的末尾 ----
                 if hop + 1 < len(ropes):
                     # 后面还有路：球只是"穿过"了 to_ball 这个中间方块。
-                    # "穿过充能"按方块类型抽概率（config.PASS_THROUGH_CHARGE_CHANCE：
-                    # 负极方块 15%、正极方块 5%，表里没有的方块不抽），
-                    # 中了就把这个方块充能一次（= 充能次数 +1；正好攒满则充满效果照常触发）。
-                    # **一颗球最多只能这样成功一次**：只要成功过一次，这颗球后面
-                    # 再穿过别的方块就不抽概率了（见 cb["pass_charge_used"]）。
+                    # 【当前规则】穿过**不再**给这个方块充能：一颗充能球只有
+                    # "真正到达终点"这一次充能（用户 2026-10-17 的要求）。
+                    # 理由：终点方块本来就会收到这颗球的充能，路上"穿过"再白给一次，
+                    # 等于让同一个方块被反复充能——实测那一下每秒白送给负极十几次充能。
+                    # 开关在 config.PASS_THROUGH_CHARGE_CHANCE（现在是 0/0，代码逻辑
+                    # 还留着，把两个数字改回 0.15 / 0.05 就恢复）。
+                    # 恢复时仍然遵守老规则：**一颗球最多只能这样成功一次**
+                    #（见 cb["pass_charge_used"]）。
                     if not cb["pass_charge_used"]:
                         pass_chance = config.PASS_THROUGH_CHARGE_CHANCE.get(
                             to_ball["id"], 0.0)
@@ -4910,15 +4926,15 @@ def main():
                     "充能球到达 {}：{} 被充能一次（当前 {}/{}），球消失".format(
                         to_ball["display_name"], to_ball["display_name"],
                         to_ball["charge_count"], to_ball["charge_max"]))
-                on_charge_ball_arrive(to_ball, ropes[0])
+                on_charge_ball_arrive(to_ball, cb["from_ball"])
                 continue    # 到达的球消失（不再加进 surviving_balls）
             charge_ball_list[:] = surviving_balls
 
-            # ---- 3. 这一步"产出过充能球"的正极方块，统一掷"长大"判定 ----
+            # ---- 3. 这一步"定时产出过充能球"的正极方块，统一掷"长大"判定 ----
             # 放在整个函数的最后：因为"长满分裂"会往 小球列表 里加新方块，
             # 不能在遍历 小球列表（第 1 段）或遍历充能球（第 2 段）的过程中加。
-            # 第 1 段的"定时产出"和第 2 段的"收到球触发产出"都记进
-            # pending_growth_checks，在这里一起判定。
+            # 只有第 1 段的"定时产出"会记进 pending_growth_checks；
+            # "收到球触发的产出"（on_charge_ball_arrive）**不记**，见那里的说明。
             for ball in pending_growth_checks:
                 try_positive_growth(ball)
             pending_growth_checks[:] = []
