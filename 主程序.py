@@ -186,6 +186,12 @@
           config.CHARGE_BALL_INTERVAL 秒沿每条导线发一颗蓝色充能球；
           球飞到负极方块 → 负极充能次数 +1，攒到上限归 0 并触发充满效果
           （当前 = 回复 config.CHARGE_HEAL 点生命）；
+        - 额外蓝球（2026-10-18 新机制）：正极方块每轮产出还额外掷一次
+          config.INDIRECT_BALL_CHANCE（默认 25%）的硬币，中了就给"同一电集团里
+          间接连接（只沿导线算的距离 ≥ 2）的负极方块"随机挑一个满足条件的
+          （最近 config.INDIRECT_BALL_COOLDOWN_SECONDS 秒内既没收到过球、也没有球
+          以它为最终目的地）补发一颗蓝球；这颗粒穿过中间方块时按
+          config.INDIRECT_BALL_PASS_CHARGE_CHANCE 概率充能（这颗球专属的概率表）。
         - 充能加成：负极方块每收到一颗充能球，就获得（或重新数满）
           config.NEGATIVE_BOOST_SECONDS 秒的"充能加成"状态
           （速度 +10、攻击力 +2，数值在 STATUS_DEFS["charge_boost"] 里调，
@@ -2560,6 +2566,14 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
+                # charge_recv_cooldown / charge_target_cooldown（2026-10-18 "额外蓝球"用）：
+                #   两个倒计时（秒），每物理步减 dt，见 update_charge_system 第 0 段。
+                #   · charge_recv_cooldown   = 距离"上一次收到充能球"还剩多少秒（收到就重置）；
+                #   · charge_target_cooldown = 距离"上一次有充能球以它为最终目的地"还剩多少秒
+                #     （有球以它为终点时就重置，球还在飞也算）。
+                #   "额外蓝球"挑目标时，这两个都 > 0 才跳过它（= 最近既没收到、也没有球正在飞向它）。
+                "charge_recv_cooldown": 0.0,
+                "charge_target_cooldown": 0.0,
                 # charge_dodge_times = "充能闪避"本场已经成功触发了几次
                 #   （用一层充能闪掉一次伤害）：只有正/负极方块会用到，
                 #   上限 = config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5 次）；
@@ -5297,7 +5311,7 @@ def main():
                 ropes.append(rope)
             return ropes
 
-        def spawn_charge_ball(from_ball, path_blocks):
+        def spawn_charge_ball(from_ball, path_blocks, pass_charge_chances=None):
             """
             沿一条"路径"发一颗充能球。
 
@@ -5306,6 +5320,11 @@ def main():
                 path_blocks —— 依次要经过的方块列表：第 0 个是起点，
                                最后一个是终点，中间的方块是"被穿过"的方块
                                （例如 A-B-C-D 就是穿过 B、C）。
+                pass_charge_chances —— 可选：这颗球"穿过中间方块"时用的概率表
+                               （键 = 被穿过方块的 id，值 = 概率）。**不传 = 用全局的
+                               config.PASS_THROUGH_CHARGE_CHANCE**（现在是 0/0 = 穿过不充能）。
+                               "额外蓝球"会传自己的表（config.INDIRECT_BALL_PASS_CHARGE_CHANCE），
+                               让它在穿过时也能按概率充能。
 
             单段路径（[起点, 终点]）就是原来那种"点对点"的球（蓝球）；
             黄球是发给"连接距离 ≤3 的正极方块"的，路径可能有好几段。
@@ -5319,6 +5338,9 @@ def main():
                 if rope is None:
                     return False    # 路径中间断了（导线被删/方块没了）：这颗球就不发了
                 ropes.append(rope)
+            # "有球以它为最终目的地"的倒计时：从这一刻起算（球还在飞也算），
+            # 供"额外蓝球"挑目标时避开它（见 config.INDIRECT_BALL_COOLDOWN_SECONDS）。
+            path_blocks[-1]["charge_target_cooldown"] = config.INDIRECT_BALL_COOLDOWN_SECONDS
             charge_ball_list.append({
                 "path": list(path_blocks),   # 依次经过的方块（画图、判断有效都用它）
                 "ropes": ropes,              # 相邻两个方块之间的导线（比方块少一段）
@@ -5330,6 +5352,8 @@ def main():
                 # 一旦成功过一次，这颗球后面再穿过别的方块就不抽概率了
                 #（数值和规则见 config.PASS_THROUGH_CHARGE_CHANCE 的说明）。
                 "pass_charge_used": False,
+                # 这颗球自己的"穿过充能概率表"；None = 用全局那份（见上面的参数说明）。
+                "pass_charge_chances": pass_charge_chances,
                 # 作战记录用：发球的正极方块名字（球消失时要写"谁发的球"）
                 "owner_name": path_blocks[0]["display_name"],
             })
@@ -5474,12 +5498,45 @@ def main():
                 return None
             return random.choice(candidates)
 
+        def pick_indirect_negative_target(ball):
+            """
+            "额外蓝球"（2026-10-18 新机制）挑目标：从**同一个电集团里、
+            **间接连接**（只沿导线算的连接距离 ≥ 2）的负极方块"里随机挑一个
+            "最近没被充过"的，返回 (目标负极方块, 路径方块列表)；没有就返回 None。
+
+            "最近没被充过"（用户规定，两条**任意一条命中就跳过它**）：
+                ① 前 config.INDIRECT_BALL_COOLDOWN_SECONDS 秒内收到过充能球
+                   （球到达、或穿过它时按概率充能了，都算）；
+                ② 前 config.INDIRECT_BALL_COOLDOWN_SECONDS 秒内有充能球的
+                   **最终目的地**是它（球还在飞也算）。
+            两条都用方块身上的倒计时判断（见 update_charge_system 第 0 段）。
+            """
+            cooldown = config.INDIRECT_BALL_COOLDOWN_SECONDS
+            candidates = []
+            for other_id, dist in ball["wire_distances"].items():
+                if dist < 2:
+                    continue            # 直接连接的负极由普通蓝球负责，这里只挑"间接连接"的
+                other = ball_by_id_lookup(other_id)
+                if other is None or other["id"] != "block_negative":
+                    continue            # 只给负极方块补球
+                # 条件①：最近收到过球；条件②：最近有球以它为最终目的地。
+                # 任意一条命中 → 说明"刚充过 / 马上要充"，跳过它。
+                if (other["charge_recv_cooldown"] > 0.0
+                        or other["charge_target_cooldown"] > 0.0):
+                    continue
+                path = wire_path_between(ball, other)
+                if path is not None:
+                    candidates.append((other, path))
+            if not candidates:
+                return None
+            return random.choice(candidates)
+
         def produce_charge_balls(ball, exclude_block=None):
             """
             让一个正极方块"生成一轮充能球"。定时产出、以及"收到球后再触发一次
             产出"都走这里，保证两处的规则完全一样。
 
-            发两种球（颜色只是区分，规则一样）：
+            发三种球（颜色只是区分，规则一样）：
                 · **蓝色球**：沿每一条"直接连着负极方块"的导线各发一颗，
                   点对点飞过去（连接距离 1），**当步就出发**；
                 · **黄色球**：只给**随机一个**"连接距离（只沿导线）不超过
@@ -5491,6 +5548,13 @@ def main():
                   **黄球会晚 config.CHARGE_BALL_YELLOW_DELAY（默认 0.6 秒）才出发**：
                   它和蓝球的第一步走的是同一根导线，同时发出去会叠在一起、
                   画面上只看得见一颗（用户反馈的问题），错开时间就不会叠了。
+                · **额外蓝球（2026-10-18 新机制）**：一轮只掷**一次**硬币，
+                  config.INDIRECT_BALL_CHANCE（默认 25%）中了，就给"同一个电集团里
+                  **间接连接的负极方块**"（连接距离 ≥ 2）随机挑一个满足条件的
+                  （见 pick_indirect_negative_target）补发一颗蓝球；
+                  它顺着最短路径飞、**路上穿过中间方块时也会按"概率充能"给它们充能**
+                  （概率表见 config.INDIRECT_BALL_PASS_CHARGE_CHANCE，
+                  和全局的 PASS_THROUGH_CHARGE_CHANCE 分开）。
 
             参数：exclude_block —— 给定时，**不给这个方块发黄色充能球**
                   （收到球触发产出时传"发球的那颗正极方块"，实现"B 不会把新球发回给 A"）。
@@ -5527,6 +5591,24 @@ def main():
                     count += 1
                 elif spawn_charge_ball(ball, path):
                     count += 1
+            # ---- 额外蓝球：概率给"间接连接的负极"补一颗（一轮只掷一次） ----
+            if (config.INDIRECT_BALL_CHANCE > 0
+                    and random.random() < config.INDIRECT_BALL_CHANCE):
+                picked_indirect = pick_indirect_negative_target(ball)
+                if picked_indirect is not None:
+                    target, path = picked_indirect
+                    # 这颗球带自己的"穿过充能概率表"（穿过中间方块时可以按概率充能）
+                    if spawn_charge_ball(
+                            ball, path, config.INDIRECT_BALL_PASS_CHARGE_CHANCE):
+                        count += 1
+                        # 作战记录：说明这是"额外蓝球"（普通发球记录已经在
+                        # spawn_charge_ball 里写过一条了，这里补一句为什么发）
+                        battle_record_event(
+                            "{} 额外掷中 {}% 概率：给间接连接的负极 {} 补发一颗充能球"
+                            "（穿过 {} 个方块）".format(
+                                ball["display_name"],
+                                _br_number(config.INDIRECT_BALL_CHANCE * 100),
+                                target["display_name"], len(path) - 2))
             return count
 
         def charge_ball_hit_once(ball):
@@ -5538,7 +5620,13 @@ def main():
 
             黄球"穿过"路径中间的方块时走的也是这里（只是外面套了一层
             PASS_THROUGH_CHARGE_CHANCE 的概率）。
+
+            2026-10-18：这里也负责把 `charge_recv_cooldown` 重置成
+            config.INDIRECT_BALL_COOLDOWN_SECONDS——"额外蓝球"挑目标时，
+            要看它"最近 1 秒内有没有收到过充能球"（穿过充能给的那一次也算收到，
+            因为对"别连着充同一个方块"来说效果是一样的）。
             """
+            ball["charge_recv_cooldown"] = config.INDIRECT_BALL_COOLDOWN_SECONDS
             ball["charge_count"] += 1
             if not (ball["charge_max"] > 0
                     and ball["charge_count"] >= ball["charge_max"]):
@@ -5721,6 +5809,19 @@ def main():
                         ball["yellow_charge_chance"]
                         + config.POSITIVE_YELLOW_CHARGE_RECOVER_SPEED * dt)
 
+            # ---- 0.5 "额外蓝球"的筛选倒计时：收到球 / 有球以它为终点时重置，每步 -dt ----
+            # 这两个倒计时只给"额外蓝球"挑目标用（见 pick_indirect_negative_target）：
+            #   ① charge_recv_cooldown   = 最近收到充能球之后还剩多少秒
+            #   ② charge_target_cooldown = 最近的充能球以它为最终目的地之后还剩多少秒
+            # 两个都 > 0 = "最近既收到过、也有球正在/刚飞向它" → 这次跳过它。
+            for ball in 小球列表:
+                if ball["charge_recv_cooldown"] > 0.0:
+                    ball["charge_recv_cooldown"] = max(
+                        0.0, ball["charge_recv_cooldown"] - dt)
+                if ball["charge_target_cooldown"] > 0.0:
+                    ball["charge_target_cooldown"] = max(
+                        0.0, ball["charge_target_cooldown"] - dt)
+
             # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
             pending_growth_checks[:] = []   # 本步"定时产出过充能球"的正极方块名单（末尾统一判定）
             for ball in 小球列表:
@@ -5825,9 +5926,12 @@ def main():
                     # 还留着，把两个数字改回 0.15 / 0.05 就恢复）。
                     # 恢复时仍然遵守老规则：**一颗球最多只能这样成功一次**
                     #（见 cb["pass_charge_used"]）。
+                    # 2026-10-18：每颗球可以带自己的概率表（"额外蓝球"带的是
+                    # config.INDIRECT_BALL_PASS_CHARGE_CHANCE），没带就用全局那份。
                     if not cb["pass_charge_used"]:
-                        pass_chance = config.PASS_THROUGH_CHARGE_CHANCE.get(
-                            to_ball["id"], 0.0)
+                        pass_table = (cb.get("pass_charge_chances")
+                                      or config.PASS_THROUGH_CHARGE_CHANCE)
+                        pass_chance = pass_table.get(to_ball["id"], 0.0)
                         if pass_chance > 0 and random.random() < pass_chance:
                             cb["pass_charge_used"] = True
                             charge_ball_hit_once(to_ball)

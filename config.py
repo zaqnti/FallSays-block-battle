@@ -198,6 +198,28 @@ CHARGE_NUM_COLOR = (55, 130, 255)        # 充能次数数字的颜色（蓝色�
 CHARGE_NUM_OUTLINE_COLOR = (10, 35, 80)  # 充能次数数字的描边颜色（深蓝，保证在白色/彩色贴图上都看得清）
 CHARGE_NUM_OUTLINE_WIDTH = 1.3           # 充能次数数字的描边粗细（数字越大边越粗一起放大；写 0 = 不描边）
 
+# ---------- 正极"额外蓝球"设置（2026-10-18 新机制：给间接连接的负极补一颗） ----------
+# 正极方块每"生成一轮充能球"（见 produce_charge_balls）时，除了沿每条直接连着
+# 负极方块的导线各发一颗蓝球，还会**额外掷一次硬币**：中了就从"**同一个电集团里、
+# 间接连接**（只沿导线算的连接距离 ≥ 2）的负极方块"里随机挑一个，也给它发一颗蓝球。
+#   · 这颗球顺着最短路径飞过去，**路上会穿过中间的方块**；穿过时按
+#     INDIRECT_BALL_PASS_CHARGE_CHANCE 的"概率充能"给被穿过的那个方块充能
+#     （这是这颗球专属的概率表；全局的 PASS_THROUGH_CHARGE_CHANCE 仍然是 0/0 关闭）。
+#   · 挑目标时要"最近没被充过"（用户规定：下面两条**任意一条命中就跳过它**）：
+#       ① 前 INDIRECT_BALL_COOLDOWN_SECONDS 秒内**收到过**充能球；
+#       ② 前 INDIRECT_BALL_COOLDOWN_SECONDS 秒内**有充能球的最终目的地是它**。
+#     （实现：方块身上 charge_recv_cooldown / charge_target_cooldown 两个倒计时，
+#      收到球 / 有球以它为终点时重置成这个秒数，每物理步减 dt。）
+#   · 没有满足条件的负极方块 → 这次不发（硬币白掷）。
+#   · 定时产出和"收到球再触发一轮"都会走 produce_charge_balls，所以两种产出都会掷；
+#     想关掉就把 INDIRECT_BALL_CHANCE 写成 0。
+INDIRECT_BALL_CHANCE = 0.25               # 每轮产出额外给"间接连接的负极"补一颗球的概率（0.25 = 25%）
+INDIRECT_BALL_COOLDOWN_SECONDS = 1.0      # 挑目标时的"最近没被充过"时间窗（秒）
+INDIRECT_BALL_PASS_CHARGE_CHANCE = {      # 这颗球穿过中间方块时的"概率充能"（键 = 被穿过方块的 id）
+    "block_positive": 0.05,               # 穿过正极方块：5% 概率把它充能一次
+    "block_negative": 0.15,               # 穿过负极方块：15% 概率把它充能一次
+}
+
 # ---------- 电极方块"充能闪避"设置（2026-10-18 新机制，原名"充能护盾"） ----------
 # 电极方块（正极 block_positive / 负极 block_negative）**收到伤害**时，
 # 如果身上还带着充能层数（charge_count ≥ 1），就有一定概率**消耗 1 层充能**，
