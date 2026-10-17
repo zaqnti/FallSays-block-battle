@@ -83,15 +83,21 @@
   - `"bad"` = **负面 debuff**：完全不受冰冻影响，倒计时照常走、效果照常生效；
   - `"good"` = **正面 buff**：方块被冻住时倒计时**暂停**（不是清零，解冻后接着数）、期间效果不生效；
   - `"delay"` = **冻结结束后生效**：冻住期间**先不做，但也不白费**——记在账上，解冻那一刻自动补做一次。
-- 判断口全在 `主程序.py` 模块级，**不要在别处再写一遍冻没冻住的判断**：`status_polarity(id)` / `skill_polarity(id)`（查正负面）、`frozen_blocks_effect(球, 状态id)`（状态/倒计时版：该不该跳过）、`frozen_blocks_skill(球)`（技能版：技能是不是被冻住施展不出来）。`polarity` 写漏或写错（包括拼错 `"good"`）会在启动时报**中文 ValueError**，这是刻意的——不许"猜一个默认值"，否则规则会悄悄失效。
+- 判断口全在 `主程序.py` 模块级，**不要在别处再写一遍冻没冻住的判断**：`status_polarity(id)` / `skill_polarity(id)`（查正负面）、`frozen_blocks_effect(球, 状态id)`（状态/倒计时版：该不该跳过）、`status_is_delayed(球, 状态id)`（跳过之后要不要"解冻补做"）、`frozen_blocks_skill(球)`（技能版：技能是不是被冻住施展不出来）。`polarity` 写漏或写错（包括拼错 `"good"`）会在启动时报**中文 ValueError**，这是刻意的——不许"猜一个默认值"，否则规则会悄悄失效。
+- **启动校验**：`main()` 一进门就调 `validate_polarity_settings()`（模块级），把 `STATUS_DEFS` 里每个状态、`SPECIAL_ABILITIES` 里每个技能的 polarity 全查一遍。以后新增状态/技能**必须**写 polarity，否则游戏启动直接报中文错误（2026-10-17 补，见检查报告 M2）。
+- **每个开关都必须有真正的读取点**（2026-10-17 补齐，不许再留"死开关"）：
+  - 状态倒计时：`ice_slow`、`frozen`、`charge_boost` 的 `time_left -= dt` 全部先过 `frozen_blocks_effect`（`"good"/"delay"` 时暂停；`frozen` 自己保持 `"bad"`，否则会永久冻住）；
+  - 烧伤周期：`burn` 的 tick 也过 `frozen_blocks_effect`；`"delay"` 时倒计时照走、到点只 `queue_pending_effect(球, "burn_tick")`，解冻时由 `flush_pending_effects` 调 `apply_burn_tick` 补烧一次；
+  - 技能：`apply_collision_skill` 开头过 `frozen_blocks_skill`；`"delay"` 时把目标记进 `球["pending_skills"]`，解冻分支里对着存活目标补做一次；
+  - 一次性好事（充满回血、烈焰升级、烧伤回血）固定按 `"delay"` 处理（记 `"charge_heal"` / `"flame_upgrade"` / `pending_heal_hp`）。
 - 当前各机制的归类（改归类就改 config 里那一行 polarity，主程序不用动）：
   - `"bad"`：`ice_slow`、`frozen`、`burn`（三个状态）；`block_ice`、`block_fire`（两个技能）。所以烧伤**照常在冻住的方块身上烧**、冰冻自己的剩余时间照常倒数（方块一定会解冻，不会被永久冻住）；
   - `"good"`：`charge_boost`（充能加成的剩余时间冻住期间暂停）；
-  - `"delay"`：充满回血（`update_charge_system` 里记 `"charge_heal"`）、烈焰升级（`try_flame_upgrade` 里记 `"flame_upgrade"`）、烧伤层数每次 -1 的回血（记 `pending_heal_hp` 数字）。
+  - `"delay"`：充满回血（`update_charge_system` 里记 `"charge_heal"`）、烈焰升级（`try_flame_upgrade` 里记 `"flame_upgrade"`）、烧伤层数每次 -1 的回血（记 `pending_heal_hp` 数字）、冻住期间欠下的一次烧伤（记 `"burn_tick"`）、冻住期间没施展出来的技能（记 `pending_skills` 目标列表）。
 - **正极方块的发球倒计时**（`球["charge_timer"]`，在 `update_charge_system` 里）冻住时**连 `+= dt` 都不做**（暂停，不是清零）；已经在飞的充能球照常飞完（用户明确要求）。
 - **负极方块被冻住时**：球到达后充能次数照常 +1，但不给充能加成、不发电球（这一段在 `update_charge_system` 的到达分支里提前 `continue`）。
-- **"延迟生效"的记账本**是方块字段 `球["pending_effects"]`（效果名单，同一种效果**只记一笔**，否则升级会越级跳）和 `球["pending_heal_hp"]`（欠下的回血总额，按次数累加，所以用数字不用名单）。补做统一走模块级函数 `flush_pending_effects(球)`，它在 `step_physics` 的**解冻分支**里、且必须在 `remove_status(球, "frozen")` **之后**调用（否则补做的效果一看"还冻着"又会把自己记回账上、永远做不成）；函数返回 True 表示"还欠一次充满回血"，由调用处按 `config.CHARGE_HEAL` 加上（回血算法只写在充能机制旁边，不重复）。
-- **碰撞技能**统一在 `apply_collision_skill` 开头用 `frozen_blocks_skill(caster)` 拦（注意参数：`caster` 是施术者）。同队火焰方块互烧那条额外通道在主碰撞段 `same_team` 分支里，也要各自判断"技能主人"有没有被冻住（传给 `apply_burn` 的那个方块是**被烧的对象**，另一个才是技能主人）。
+- **"延迟生效"的记账本**是方块字段 `球["pending_effects"]`（效果名单，同一种效果**只记一笔**，否则升级会越级跳；写名单统一用 `queue_pending_effect`）、`球["pending_heal_hp"]`（欠下的回血总额，按次数累加，所以用数字不用名单）和 `球["pending_skills"]`（冻住期间没施展出来的技能目标，按对象 `is` 比较去重）。补做统一走模块级函数 `flush_pending_effects(球)`（在 `step_physics` 的**解冻分支**里、且必须在 `remove_status(球, "frozen")` **之后**调用，否则补做的效果一看"还冻着"又会把自己记回账上、永远做不成）；技能补做由解冻分支自己循环 `pending_skills`（因为 `apply_collision_skill` 是 main() 里的嵌套函数，模块级函数调不到）。`flush_pending_effects` 返回 True 表示"还欠一次充满回血"，由调用处按 `config.CHARGE_HEAL` 加上（回血算法只写在充能机制旁边，不重复）。
+- **碰撞技能**统一在 `apply_collision_skill` 开头用 `frozen_blocks_skill(caster)` 拦（注意参数：`caster` 是施术者），`"delay"` 的技能记进 `caster["pending_skills"]` 等解冻补做。同队火焰方块互烧那条额外通道在主碰撞段 `same_team` 分支里，也要各自判断"技能主人"有没有被冻住（传给 `apply_burn` 的那个方块是**被烧的对象**，另一个才是技能主人）。
 - **测试这条机制时务必让冰冻自然到期**（用短时长，如 `do_freeze(球, 1.0, 0.0)` 再推物理步），**不要用 `remove_status(球, "frozen")` 手动解除**——手动解除**不会**触发解冻分支，欠下的"延迟生效"效果不会补做，会误判成功能坏了。
 - 已知现状：能冻住的方块目前都是普通方块（`block_ice` / `block_fire` 有特殊技能，互相免疫冰冻），所以"冻住就施展不出技能"这条现在实际拦不到东西（`block_fire` 的技能还是 `"bad"`，冻住也照常烧人），它是为以后新增方块预留的规则。
 
@@ -101,7 +107,7 @@
 - 施加统一用主程序模块级函数 `apply_burn(球, 等级, 层数)`：等级、层数先四舍五入再夹在 0 ~ `max_level` / `max_stacks` 之间（上限在 config 里调）；**等级 ≤ 0 才不施加**（烧了也没用）；**"获得 x 级 y 层" = 累加**——已经带着烧伤的方块再获得时等级 +x、层数 +y（各自夹在 0 ~ 上限之间），还没烧伤的方块 = 从 0 开始加。**只加等级的特殊用法（层数参数给 0）**：目标已带着烧伤 → 等级照常 +x、层数保持不变；目标还没烧伤 → 自动补 1 层"点着"（不会出现有等级却 0 层、烧不起来的烧伤）。火焰区常用这个配法（`enter_burn_stacks` 写 0 = 只加强度）。施术者只负责"给谁、多少等级、多少层"，掉血效果全读 `STATUS_DEFS["burn"]`。
 - 火焰方块（block_fire）**免疫烧伤的"伤害"**（任何队伍的火焰方块都一样，主程序按方块 id 判断，不看队伍）：主程序烧伤周期结算时跳过它的掉血，但它照样获得/显示/消耗烧伤等级与层数（层数照常烧完、烧伤照常结束）。**碰撞施加不认"有技能的方块互相免疫"**：被火焰方块撞到的任何"非队友"方块（冰块、其他火焰方块都一样）都会获得烧伤等级/层数。**同一个队伍的火焰方块互相撞** → 因为是同队，普通碰撞的掉血/技能结算照常跳过（见阵营约定），但主碰撞里另有一条通道：刚撞上那一刻双方都互相叠加烧伤等级与层数（火焰方块免掉血所以不掉血、也不在碰撞中心种火）。**任何队伍的火焰区**（含自己队伍留下的）烧到火焰方块也会给它叠加烧伤等级/层数（见"火焰方块"约定）。火焰方块永远响应：**获得照常、只是免掉血**。
 - 烧伤实例的参数存 `状态实例["params"]`：`level`（等级）、`stacks`（层数）、`tick_timer`（下一次烧的倒计时秒数，每物理步 -dt，到 0 烧一次并重置为 `tick_interval`）。
-- 显示：烧伤图标和文字都进**状态栏（buff栏）**（图标 = `STATUS_DEFS["burn"]["icon"]`，和别的状态图标一起缩存在 `球["buff_icons"]` 里，格子大小随方块变大）；但烧伤图标**在格子里占得比普通状态图标更大**——缩放尺寸 = 格子边长 × `config.BURN_ICON_GRID_RATIO`（想更醒目就调大它）；主程序画 buff栏时对烧伤图标特殊处理——在上面叠两个数字：**左下角 = 等级、右下角 = 层数**。数字"想要的字号" = 图标尺寸 × `config.BURN_NUM_FONT_SIZE_RATIO`（想数字在图标里占更多位置就调大它）；画面上带**自动适配**：每轮用 `ptext.layout`（参数与 `ptext.draw` 完全一致）实测两个数字加边距的真实总宽，若超过图标宽度就按比例缩小字号，直到放下为止——所以该比例随便调大，两个数字也只会尽量大地填满图标、绝不互相重叠（等级、层数上限在 config 里调，保证数字不会超过 2 位挤在一起）。数字颜色 = `config.BURN_NUM_COLOR` 黄橙色、不透明度固定写满；因为图标本身是红/橙/黄火苗、和数字颜色太接近，而战场背景/方块又多白色，程序再给数字勾一圈**深色描边**（颜色 = `config.BURN_NUM_OUTLINE_COLOR`，粗细 = 数字字号 × `config.BURN_NUM_OUTLINE_WIDTH` 的比例算），深色边在白色背景和橙红火苗背景上都清楚、把数字从背景里"抠"出来。**自动缩字号适配数字大小时，描边厚度也一起计入实测宽度**，描边不会把数字挤出图标。
+- 显示：烧伤图标和文字都进**状态栏（buff栏）**（图标 = `STATUS_DEFS["burn"]["icon"]`，和别的状态图标一起缩存在 `球["buff_icons"]` 里，格子大小随方块变大）；但烧伤图标**在格子里占得比普通状态图标更大**——缩放尺寸 = 格子边长 × `config.BURN_ICON_GRID_RATIO`（想更醒目就调大它）；主程序画 buff栏时对烧伤图标特殊处理——在上面叠两个数字：**左下角 = 等级、右下角 = 层数**。数字"想要的字号" = 图标尺寸 × `config.BURN_NUM_FONT_SIZE_RATIO`（想数字在图标里占更多位置就调大它）；画面上带**自动适配**：每轮用 `ptext.layout`（参数与 `ptext.draw` 完全一致）实测两个数字加边距的真实总宽，若超过图标宽度就按比例缩小字号，直到放下为止——所以该比例随便调大，两个数字也只会尽量大地填满图标、绝不互相重叠（等级、层数上限在 config 里调——上限 999 就是 3 位数，靠上面的自动缩放保证不会挤在一起）。数字颜色 = `config.BURN_NUM_COLOR` 黄橙色、不透明度固定写满；因为图标本身是红/橙/黄火苗、和数字颜色太接近，而战场背景/方块又多白色，程序再给数字勾一圈**深色描边**（颜色 = `config.BURN_NUM_OUTLINE_COLOR`，粗细 = 数字字号 × `config.BURN_NUM_OUTLINE_WIDTH` 的比例算），深色边在白色背景和橙红火苗背景上都清楚、把数字从背景里"抠"出来。**自动缩字号适配数字大小时，描边厚度也一起计入实测宽度**，描边不会把数字挤出图标。
 
 ### 火焰方块（block_fire）与地面火焰区约定
 
@@ -109,8 +115,8 @@
 - 火焰区 = 有自己 id（`"fire_zone"`）的**独立地面对象**（不是方块、不占参战名单），字段：`x`/`y`（圆心显示坐标）、`radius`（触发半径）、`team`（继承种火方块的队伍）、`time_left`（剩余秒数，每物理步 -dt，减到 0 从 `fire_zone_list` 移除 = 熄灭）、`texture`（已缩放贴图）、`inside_ids`（当前在范围内的方块 id 集合）。数值全在 `SPECIAL_ABILITIES["block_fire"]` 里调：`fire_zone_size_ratio`（直径 = 火焰方块宽 × 比例）、`fire_zone_duration`（"默认时间"）、`fire_zone_wall_radius_multiplier`（撞墙火半径倍数）、`fire_zone_wall_duration_multiplier`（撞墙火持续时间倍数，撞墙火持续 = 默认时间 × 倍数）、`enter_burn_level` / `enter_burn_stacks`（走进火焰每次累加的等级/层数）。
 - 火焰区用**"调用贴图"的方式绘制**（画画面阶段把 `texture` 中心对准 `x`/`y` blit，画在方块下面一层 = 贴在地上），不是"等别的方块到达指定坐标再触发"。
 - 触发靠每个物理步的距离判定（两方块中心距离 ≤ `radius` + 方块的半径），每个火焰区记录当前在范围内的方块（`inside_ids`），只有"上一步不在 → 这一步进去了"才触发一次叠加烧伤（`enter_burn_level`/`enter_burn_stacks`）；一直在范围内不重复触发，走出再走进会再次触发。
-- 火焰区"非队友"判定：`team` 不为 None 且与球的 `team` 相同 = 队友，不触发——**普通方块照此判断**（普通队伍队友走进自家队伍的火焰区不会被烧）；**火焰方块例外**：不管火焰区是谁留下的（自己队伍的也一样），火焰方块走进去都会叠加烧伤等级/层数（它只免疫伤害、不免获得，见烧伤约定）。
-- 撞墙种火只在"**刚撞上墙那一刻**"触发，不会顺墙滑动时反复种火：每个方块在 `wall_touch_state` 里记录"上一步有没有贴墙"，只有 False → True 才种一次。
+- **同地点、同队伍的火焰区会合并**：`spawn_fire_zone` 先查"半径 2 像素内、同队伍"是否已经有火团，有就只把剩余时间刷成两者中更久的那个、不再新增一团。两个不同阵营的火焰方块相撞时双方各放一团、圆心几乎重合，不合并的话同一块地方的效果会被算两遍（检查报告 L24）。\n- 火焰区"非队友"判定：`team` 不为 None 且与球的 `team` 相同 = 队友，不触发——**普通方块照此判断**（普通队伍队友走进自家队伍的火焰区不会被烧）；**火焰方块例外**：不管火焰区是谁留下的（自己队伍的也一样），火焰方块走进去都会叠加烧伤等级/层数（它只免疫伤害、不免获得，见烧伤约定）。
+- 撞墙种火只在"**刚撞上墙那一刻**"触发，不会顺墙滑动时反复种火：每个方块在 `wall_touch_state` 里记录"上一步有没有贴墙"，只有 False → True 才种一次。**注意顺序**：必须"先读旧状态 → 做判断 → 最后才写本步状态"，反过来写会让条件永远不成立（撞墙防卡死偏转就踩过这个坑，见检查报告 H1）。\n- **火焰方块会被自己刚种下的火立刻罩住**：新火焰区的 `inside_ids` 是空的，而火焰方块自己就在范围里，所以"撞墙/撞方块"下一次就会额外 +1 级烧伤。这是"火焰方块获得烧伤照常"的直接结果，属正常行为（文档已写明）。
 
 ### 烈焰升级（block_fire 专属）约定
 
@@ -135,7 +141,7 @@
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `POSITIVE_FULL_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `CHARGE_NUM_*`），主程序不用动。
 - 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
-- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.0 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
+- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.5 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
   - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1），**当步就出发**。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
   - **黄球** = **一轮只发一颗**：先 `pick_positive_yellow_target(球, exclude_block)` 从"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的其他正极方块**"里 `random.choice` **随机挑一个**（用户规定：不管电集团里有几个正极方块，都只发一颗；一个候选都没有就不发），然后**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
   - **黄球要晚一点出发（`config.CHARGE_BALL_YELLOW_DELAY`，默认 0.6 秒）**：黄球的**第一段和蓝球走的是同一根导线**，同时发会在画面上完全叠成一颗（用户反馈"只看得见一个球"）。做法 = 排进 `pending_yellow_balls`（每项 `from_ball` / `path` / `delay`），在 `update_charge_system` 的**第 1.5 段**倒计时：发球方块死了就作废、被冻住就暂停倒计时（和发球倒计时一致）、到点才真的 `spawn_charge_ball`。**目标/路径在"排队那一刻"就定好**，所以 `produce_charge_balls` 的返回值仍然准（长大判定不受影响）。`reset_game` 要一起清空这个队列。
@@ -193,7 +199,7 @@
 - **追踪与命中**：只在 `homing_left > 0` 且 `target` 仍在 `小球列表` 里时追踪（每步把方向重新指向目标中心）；锁定时间用完或目标已死 → 保持当前方向直线飞。飞行中碰到**任意**敌方方块（谁先碰到算谁，不限于最初锁定的那个）→ 扣 `ELECTRIC_BALL_DAMAGE` 并让电球消失；电球边缘碰到战斗场景四边墙壁也立刻消失（不反弹）。命中判定用"两圆心距离 ≤ 电球半径 + 方块半径"，和火焰区一致。
 - **绘制**：电球画在方块之上、墙壁之下（与充能球同一层，战斗效果裁切区内），由外到内三层同心圆（`ELECTRIC_BALL_GLOW_COLOR` → `ELECTRIC_BALL_COLOR` → `ELECTRIC_BALL_CORE_COLOR`）。**电球是蓝色的**（2026-10-17 用户要求，原来是金黄色、容易和黄色充能球看混），蓝色 = 负极这边的东西，黄色 = 正极那边。
 - `reset_game()` 会清空 `electric_ball_list`，重开一局后正在飞的电球和所有充能加成都不复存在。
-- **已知限制**：`CHARGE_BALL_INTERVAL`（2.0 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
+- **已知限制**：`CHARGE_BALL_INTERVAL`（当前 2.5 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
 
 ### 正极方块"长大分裂"约定
 
@@ -240,7 +246,7 @@
 ### 窗口结构约定
 
 - 窗口被分成上下两部分：**上半 = 战斗场景**（宽 800、高 600，四周有黑墙，所有物理/碰撞/方块/火焰区只在这里发生），**下半 = 面板**（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2 = 300，暂时不放任何单位、只铺基地底色，颜色在 config.py 的 `PANEL_BG_COLOR` 里调）。三个尺寸在 main() 第二步里定义为 `battle_width` / `battle_height` / `panel_height`，窗口总大小 `window_size = (battle_width, battle_height + panel_height)`（**逻辑尺寸**）。
-- **实际窗口自动适配屏幕**：所有逻辑（按钮矩形、绘制位置、判定）一律用逻辑尺寸 `window_size`（800 × 900）计算；但真正创建窗口前先用 `pygame.display.Info()` 读屏幕分辨率，屏幕放不下时按比例整体缩小（上下留 130 / 左右留 80 像素边距，保证标题栏和任务栏不遮挡），算出的实际窗口尺寸是 `窗口尺寸`，**只有三处使用它**：`pygame.display.set_mode(窗口尺寸, vsync=1)`、主循环最后 `pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)`、胜利文字居中 `(窗口尺寸[0]/2, 窗口尺寸[1]/2)`。**鼠标坐标必须换算**：实际窗口像素 → 逻辑坐标（乘 `鼠标比例x` / `鼠标比例y`，在 main() 第二步里随窗口尺寸一起算好）；事件循环入口把 MOUSEMOTION / MOUSEBUTTONDOWN / MOUSEBUTTONUP 的 `event.pos` 统一乘回逻辑坐标，其余读取鼠标位置的地方一律调用自定义函数 `逻辑鼠标位置()`（**禁止**直接使用 `pygame.mouse.get_pos()`，否则窗口缩小后点按钮/方块会点偏）。
+- **实际窗口自动适配屏幕**：所有逻辑（按钮矩形、绘制位置、判定）一律用逻辑尺寸 `window_size`（800 × 900）计算；但真正创建窗口前先用 `pygame.display.Info()` 读屏幕分辨率，屏幕放不下时按比例整体缩小（上下留 130 / 左右留 80 像素边距，保证标题栏和任务栏不遮挡），算出的实际窗口尺寸是 `窗口尺寸`。**用它的地方**：`pygame.display.set_mode(窗口尺寸, vsync=1)`、主循环最后 `pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)`、胜利文字居中 `(窗口尺寸[0]/2, 窗口尺寸[1]/2)`、以及直接画在窗口上的三处文字（胜利文字 / "正在连接"提示 / 红色警告）的坐标与字号（**字号必须乘 `window_text_scale = 窗口尺寸[0]/window_size[0]`**，否则小屏上会显得特别大）。**鼠标坐标必须换算**：实际窗口像素 → 逻辑坐标（乘 `鼠标比例x` / `鼠标比例y`，在 main() 第二步里随窗口尺寸一起算好）；事件循环入口把 MOUSEMOTION / MOUSEBUTTONDOWN / MOUSEBUTTONUP 的 `event.pos` 统一乘回逻辑坐标，其余读取鼠标位置的地方一律调用自定义函数 `逻辑鼠标位置()`（**禁止**直接使用 `pygame.mouse.get_pos()`，否则窗口缩小后点按钮/方块会点偏）。
 - **缩小显示必须整数倍，否则文字发虚**：窗口缩放比 < 1 时，超采样倍数改为动态小数 `superscale = 窗口缩放比 × ceil(config.SUPERSCALE / 窗口缩放比)`（画布 = 逻辑尺寸 × superscale，四舍五入成整数像素），保证"画布 → 窗口"的缩小倍数是**整数**（非整数倍缩小会把文字笔画插值糊掉）。绘制坐标/字号允许浮点（pygame 2 自动取整），但两处必须取整：`_safe_sysfont` 入口先 `size = int(round(size))`；`pygame.transform.scale / smoothscale` 的尺寸参数一律 `int(round(...))`（贴图缩放与图鉴格子贴图两处已如此处理，**新增贴图缩放时同样处理**）。
 - 墙壁碰撞箱、活动范围、出生位置修正、撞墙反弹（下墙）全部只按"战斗场景"的高度（`battle_height`）算；面板没有墙，方块永远到不了面板。`开始游戏`文字居中在战斗场景内（算位置用 `battle_height`，不用 `window_size[1]`）。
 - **战斗效果不越过下墙**：画画面时先用 `internal_screen.set_clip(Rect(0, 0, battle_width*superscale, battle_height*superscale))` 把"地面、火焰区、方块（含冰冻小数字、队伍边框）、墙壁"四层裁切在战斗场景内，画完墙壁立刻 `set_clip(None)`。
@@ -252,7 +258,7 @@
 
 - 编辑器 = 面板里"创建方块"按钮点出来的**阵容编辑工具**，只在还没点"开始游戏"时可用（开局后按钮灰色不可点，编辑器里也不显示按钮）；开局那一刻由 `start_battle()` 自动关闭编辑器。
 - 状态全在 main() 里：`editor_mode`（布尔，True = 编辑器界面）、`palette_tiles`（图鉴格子列表）、`drag_template`（正在拖的图鉴格子字典）、`create_button_rect`（"创建方块"按钮矩形）、`back_button_rect`（"返回"按钮矩形，左上角、位置同暂停按钮）。
-- 进入编辑器：点"创建方块"按钮 → `editor_mode = True`、`palette_tiles[:] = build_palette_tiles()`（把 config.py `小球图鉴` 里的每种方块自动排成格子：子路径在 config 的 EDITOR_GRID_LEFT_MARGIN 等里调，从"返回"按钮下方一行开始，从左到右、从上到下，格间空隙 `EDITOR_TILE_GAP`，大格子边长封顶 `EDITOR_TILE_MAX_SIZE`）。编辑器里暂停/计时器/创建按钮隐藏，换上"返回"按钮 + 图鉴格子 + 底部提示文字。
+- 进入编辑器：点"创建方块"按钮 → `editor_mode = True`、`palette_tiles[:] = build_palette_tiles()`（把 config.py `小球图鉴` 里的每种方块自动排成格子：子路径在 config 的 EDITOR_GRID_LEFT_MARGIN 等里调，从"返回"按钮下方一行开始，从左到右、从上到下，格间空隙 `EDITOR_TILE_GAP`，大格子边长封顶 `EDITOR_TILE_MAX_SIZE`）。**格子大小会按面板高度自动缩小**：先按 `EDITOR_TILE_MAX_SIZE` 排，放不下就每次减 2 像素（最小 40），直到所有图鉴方块都完整落在面板里——这样图鉴加到十几个也不会排到窗口外面、拖不出来（检查报告 M14）。编辑器里暂停/计时器/创建按钮隐藏，换上"返回"按钮 + 图鉴格子 + 底部提示文字。
 - **图鉴格子 = 纯展示贴图**：`build_palette_tiles` 返回的 dict 含 `id` / `数据`（图鉴原属性） / `texture`（缩放到格子大小的贴图）/ `tile_px` / `rect`（窗口坐标矩形，点按判定用）；格子**不是真方块**——没有碰撞箱、不碰撞、不掉血、不触发技能。
 - **拖图鉴格子 → 战场**：按住格子（`drag_template = 格子`，`find_palette_tile(pos)` 判定）、拖动时贴图跟鼠标（半透明预览，见绘制 3.8 段）；松手由 `handle_drag_release(鼠标位置)` 统一处理——松手在战场里（y < battle_height）→ `spawn_from_template(格子, x, y)` 在鼠标落点（中心对齐、自动夹回墙内）生成同 id 同属性的全新方块；松手还在面板里 → 不生成。生成统一走 `创建球("显示名字", 坐标x, 坐标y, "球id")`（编辑器生成的新方块直接用图鉴 id 当显示名字）。
 - **拖战场方块回面板**：按住战场方块（`被拖动的球`）+ 编辑器模式 → 拖动用 `拖动小球(球, dt, 自由模式=True)`——**自由模式 = 长按选中时碰撞箱临时失效**（不受墙/方块阻挡），方便直接拖进面板；松手在面板（y ≥ battle_height）→ `retire_ball(方块)` 从战场回收（从 `小球列表`、`碰撞状态`、`wall_touch_state`、伤害/回血数字列表全部移除，`显示坐标的球` 同步清空）；松手还在战场 → 停在落点（重新摆放）。
@@ -273,7 +279,7 @@
   - **三个函数分工固定**：`apply_team_value(球, 阵营值)` = 只改这一个方块（含队伍边框，正常队伍画边框、隐藏电极阵营和 None 都不画）；`wire_connected_group(球)` = 沿导线做 BFS 找出整条链（直接 + 间接，含它自己）；`sync_team_along_wires(球)` = 把整条链统一成该方块的阵营。**方块阵营只能通过 `set_ball_team` 改**，不要在其他地方直接写 `球["team"] = ...`（`创建球` 里给电极正/负极初始化隐藏阵营那两处是唯一例外，那时还没有绳子）。
   - **胜利文字兜底**：`faction_display_name` 在"场上已经没有带着该隐藏阵营的方块"时，会从阵营 id 还原可读名字（去掉 `#` 唯一编号、再去掉 `config.ELECTRODE_FACTION_SUFFIX` 后缀，例如 `电极A电极阵营#12345` → `电极A`）——因为被导线同步进隐藏阵营的可能是普通方块（它没有 `electrode_parent_name`），万一它活到最后，胜利文字不能显示带 `#` 的内部编号。
 - **电极方块自动接线**：`auto_connect_electrode_wires()`（数值见 config 的"电极方块自动接线设置" `ELECTRODE_AUTO_WIRE_RANGE`，默认 200 像素）——同阵营的电极方块（`block_positive` / `block_negative`）之间，两个方块**中心的距离**小于触发距离时，再交给 `can_auto_connect_poles(a, b)` 判断"按连接距离/电荷/电集团那套规则能不能连"，能连才 `create_rope("wire", a, b)`。两个都"没阵营"的方块各自算一个势力、不算同阵营，所以不连。调用点在 `step_physics` 里、`update_charge_system(dt)` **之前**（这一小步刚连上的导线同一步就能被充能机制用上），因此**只在开打之后生效**，开局前摆放方块时不会偷偷连线。**具体规则见上面"电荷 / 连接距离 / 电集团"一节**，不要在这里再写一遍。
-- **方向自动变化（重要，但尽量少干预）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长、或绕着绳子转圈时，不能再只改位置不改速度，否则会原地不动/一直转圈；但也不能强制所有方块朝同一个方向走，否则每组方块全部同方向、太无聊。`apply_rope_physics` 每步只消掉"向外拉长"的速度，并用每条绳子的 `stuck_time` 记录僵持时间；**只有两个方块确实在“原地转圈”或“整体几乎没动”时**才累计僵持时间，超过 `config.ROPE_DIRECTION_CHANGE_INTERVAL` 后，在各自原有方向附近做小角度偏转（按 `ROPE_DIRECTION_CHANGE_RATIO` 控制最大偏转角度），而不是强制同方向。两个方块整体正在匀速移动时不能触发方向变化。修改绳子物理时务必保留这个"少干预、只破僵局、不打断匀速运动"的方向。
+- **创建时两个方块就隔得比"最大长度"还远**：`create_rope` 会按当时的实际中心距离把这条绳子的 `default_length` / `max_length` 一起放大，让它一出生就是"刚好拉直、不施加拉力"的状态。**不要**让它按原最大长度硬拽（那会在下一个物理步把方块瞬移一大段、`will_break=1` 的绳子还会刚连上就断，见检查报告 M13）。\n- **僵持判定阈值**（`ROPE_STUCK_SPIN_TAN_SPEED` / `ROPE_STUCK_SPIN_CM_SPEED` / `ROPE_STUCK_STOP_CM_SPEED` / `ROPE_STUCK_STOP_AVG_SPEED`）在 config.py 的"绳子（Rope）机制配置"一节，**不要**再在 `apply_rope_physics` 里写死数字（检查报告 L26）。\n- **方向自动变化（重要，但尽量少干预）**：当绳子被拉长且两个方块正在朝相反方向把绳子拉长、或绕着绳子转圈时，不能再只改位置不改速度，否则会原地不动/一直转圈；但也不能强制所有方块朝同一个方向走，否则每组方块全部同方向、太无聊。`apply_rope_physics` 每步只消掉"向外拉长"的速度，并用每条绳子的 `stuck_time` 记录僵持时间；**只有两个方块确实在“原地转圈”或“整体几乎没动”时**才累计僵持时间，超过 `config.ROPE_DIRECTION_CHANGE_INTERVAL` 后，在各自原有方向附近做小角度偏转（按 `ROPE_DIRECTION_CHANGE_RATIO` 控制最大偏转角度），而不是强制同方向。两个方块整体正在匀速移动时不能触发方向变化。修改绳子物理时务必保留这个"少干预、只破僵局、不打断匀速运动"的方向。
 
 ### 碰撞系统约定
 
@@ -298,10 +304,10 @@
 - **人类可读日志（`logs\*.log`）：当前已禁用、代码完整保留、将来另有用途。** 总开关 `config.LOG_ENABLED = False`，`start_run_log()` 一看没开就直接返回，程序里所有 `log(...)` 调用自动变成空动作。想复活只把开关改回 `True`，**不要删代码**；它会写中文句子、方块用中文名。
 - **AI 日志（`logs\*.ailog`）：当前生效、记录动作走 `ai_log(标签, 字段…)`。** 内容只写给"查看项目的 AI"看：一行 = `标签|启动后秒数|字段…`，方块用日志编号 `i`（方块字典的 `log_id`，创建时由 `ai_log_new_id()` 发放）代替中文名，队伍压成 `A`~`D`/`E1`…，没有中文说明句。**标签与字段的完整约定写在 `运行日志.md`**：改格式必须先改那份文档，读法变了就把 `H` 行的格式版本号 +1。
 - **两套日志共用主程序开头的"日志公共设施"段**：`_make_log_file_name`（按启动时间起名，带扩展名参数）、`_clean_old_logs`（按扩展名只数/只删自己那种，超上限删最旧）、`_write_log_line`（写一行 + 立刻 flush + 失败静默）、`log_snapshot_balls`（快照：方块、血、状态、尺寸、队伍）。新写日志功能一律复用这四个零件，不要再实现一份。
-- **战斗事件（掉血/回血/状态/尺寸/队伍/被消灭）不散写在各扣血处**：主循环每帧只拍**一份**快照（`need_log_snapshot` 判断：两套日志谁开着就拍），走完物理后分别交给 `log_ball_changes`（人类可读）/ `ai_log_ball_changes`（AI）对比输出；快照里必须留着方块对象本身，防止 `id()` 被新方块顶替。以后新增任何扣血/回血/上状态机制都不用再改日志代码。战死只认 `生命 ≤ 0`（`K` 行），被回收走 `R` 行、整局重置走 `E RESET` 行。
-- **清理互不干扰**：每次启动各数各的扩展名，超过 `LOG_MAX_FILES` / `AI_LOG_MAX_FILES`（默认各 10 个）就从最旧的开始删（排序 = 修改时间 + 文件名）；本次正在写的文件永不删除，别的扩展名一律不动，删不掉的文件跳过不报错。
+- **战斗事件（掉血/回血/状态/尺寸/队伍/被消灭）不散写在各扣血处**：**每个物理步**拍一份快照（`need_log_snapshot` 判断：两套日志谁开着就拍；快照放在 `while accum_time >= fixed_dt` 循环里面，一步一张，不能按帧拍——一帧跑两步会把两步的变化合并、掉血+回血还会互相抵消成 0、整条 `D` 行消失，见检查报告 M11），走完这一小步物理后分别交给 `log_ball_changes`（人类可读）/ `ai_log_ball_changes`（AI）对比输出；快照里必须留着方块对象本身，防止 `id()` 被新方块顶替。以后新增任何扣血/回血/上状态机制都不用再改日志代码。战死只认 `生命 ≤ 0`（`K` 行），被回收走 `R` 行、整局重置走 `E RESET` 行。
+- **清理互不干扰**：每次启动各数各的扩展名，超过 `LOG_MAX_FILES` / `AI_LOG_MAX_FILES`（默认各 10 个）就从最旧的开始删（排序 = 修改时间 + 文件名）；本次正在写的文件永不删除，别的扩展名一律不动，删不掉的文件跳过不报错。**上限写 0（或负数）= 只留本次正在写的这一份**（旧的都会被删），这是 help.md 承诺的行为（2026-10-17 修，见检查报告 M8）。
 - **报错有两个出口**：`main()` 的 `except`（两套日志各记一份）和模块级 `sys.excepthook`（`_ai_log_uncaught_exception` 先写 AI 日志、再交给 `_log_uncaught_exception`，最后仍调用 `sys.__excepthook__`，用户看到的行为不变）。正常结束走 `finish_run_log(原因)` / `finish_ai_log(原因)` 写最后一行并关闭文件。
-- 设置项：人类可读日志在 config.py 的"运行日志设置"（`LOG_ENABLED` / `LOG_DIR_NAME` / `LOG_MAX_FILES` / `LOG_HEARTBEAT_SECONDS` / `LOG_BATTLE_EVENTS`），AI 日志在"AI 运行日志设置"（`AI_LOG_ENABLED` / `AI_LOG_DIR_NAME` / `AI_LOG_MAX_FILES` / `AI_LOG_HEARTBEAT_SECONDS`）。`logs/` 已加入 `.gitignore`：属于运行记录，不参与版本备份和打包（打包后的新文件夹首次启动会自动重建）。
+- **血量/伤害允许一位小数**：冰-减速会让攻击力打折（10×0.8=8.0）、充能加成是 +2.0，所以 `球["hp"]` 本来就是小数。`B`/`D` 行的血量用 `ai_log_number` / `ai_log_signed_number` 写（整数不带小数点、有小数保留一位），**不要再用 `{:.0f}` 强行取整**（否则"变化量"和"当前血量"各自取整、加不起来，见检查报告 M12；用户已确认血量保持小数）。\n- **`T` 行只在一个地方写**：`apply_team_value`（真正改阵营的那一处）。编队/离队/导线同步/重置重建/隐藏电极阵营都会自动记上；B 行是"刚创建"那一刻写的，所以队伍列多半是 `-`，真正的队伍看紧跟着的 `T` 行。**不要**再在别处各个操作里手写 `ai_log("T", ...)`（2026-10-17 修，见检查报告 H2）。\n- **`Q` 行的退出原因**用 `set_ai_log_quit_reason` 在事件处理时记下来（点叉号 = `quit`、按 ESC = `esc`、自测 = `test`、出错 = `error`），不要在结尾硬写 `quit`（见检查报告 M9）。\n- 设置项：人类可读日志在 config.py 的"运行日志设置"（`LOG_ENABLED` / `LOG_DIR_NAME` / `LOG_MAX_FILES` / `LOG_HEARTBEAT_SECONDS` / `LOG_BATTLE_EVENTS`），AI 日志在"AI 运行日志设置"（`AI_LOG_ENABLED` / `AI_LOG_DIR_NAME` / `AI_LOG_MAX_FILES` / `AI_LOG_HEARTBEAT_SECONDS`）。`logs/` 已加入 `.gitignore`：属于运行记录，不参与版本备份和打包（打包后的新文件夹首次启动会自动重建）。
 - 本轮"禁用 / 转移 / 删除 / 新增"的完整清单（含哪些函数从旧日志段搬到了公共设施段）记在 `运行日志.md` 的第三节，动手改日志前先看那一节。
 
 ### 作战记录约定
@@ -311,7 +317,7 @@
 - **内容与结构**（改结构要同步 `help.md` 第六节和 `运行日志.md` 第六节）：开头是"参战方块与初始属性"（每个方块一段：图鉴、队伍、初始生命、攻击力、速度、质量、碰撞箱、初始位置、技能），然后"作战过程"按时间顺序一行为一件事（碰撞、生命变化+原因、技能触发、方块死亡/生成、火焰区/充能球/电球的生成与消失、绳子连接/断开、标记、结局），最后一行"（作战记录到此结束：原因）"。每行开头是比赛计时（分:秒.百分秒）。
 - **实现方式**：比赛开始后事件一直攒在内存（`_BR_LINES`，没按按钮也不丢）；按按钮才建文件（先写头部 + 参战方块 + 补写攒下的事件），之后每件事立刻 `flush`；`battle_record_tick(frame_dt)` 由主循环推进比赛计时（暂停时不走）。
 - **新机制要接的两个口子**：在事件真正发生的地方加 `battle_record_event("中文句子")`；生命变化一律用 `battle_record_hp(方块, 变化前的生命, "原因")`（它自己算差值、没变化就不记）。**不要绕开这两个口子自己写文件**，也不要在记录里写内部变量名/id（要写中文名）。
-- **收尾**：`reset_game()` 开头 / 程序正常退出 / 运行出错 都调 `battle_record_end(原因)`，写一行"（作战记录到此结束：原因）"并关闭文件；`battle_record_begin` 发现上一场还开着也会先收尾，避免文件一直不关。
+- **收尾**：`reset_game()` 开头 / 程序正常退出 / 运行出错 都调 `battle_record_end(原因)`，写一行"（作战记录到此结束：原因）"并关闭文件；`battle_record_begin` 发现上一场还开着也会先收尾（原因 = "新的一场比赛开始了"），避免文件一直不关。**所以收尾原因一共四种**：整局重置 / 程序退出 / 运行出错退出 / 新的一场比赛开始了。\n- **写文件失败要算失败**：`battle_record_start()` 头部或补写写失败时返回 `False`、不切"标记当前时刻"、也不清空内存里攒的事件（以前会"假装成功"并把事件丢掉，见检查报告 L20）。
 - 按钮的设置项全在 config.py 的"面板：作战记录按钮设置"（两种状态的文字、提示文字与秒数、尺寸、位置、颜色、文件夹名）。
 
 ### 嵌入式 Python 坑
@@ -363,3 +369,57 @@
 - 需要装新库时用：`runtime\python.exe -m pip install 库名`。
 - 快速验证环境：`runtime\python.exe 主程序.py --selftest`（1 秒自动关闭窗口，打印 SELFTEST OK）。
 - 编码约定：.py 源码用 UTF-8；.bat 文件必须用 GBK 编码 + CRLF 换行保存（否则 cmd 中文会乱码、命令会被解析错误），不要用 chcp 65001。
+
+## 2026-10-17 例行检查与修复清单
+
+> 这一轮按 检查报告_2026-10-17.md 把"检查出来的问题"全部修完。以后改相关代码前先看这一节，
+> 避免又把已经修好的坑写回去。报告里的编号（H1/M2/L16…）仍可用于对照。
+
+### 已修复的代码问题
+
+- **H1 撞墙防卡死偏转**：step_physics 里先把 was_touching 读出来、再判断、**最后**才写 wall_touch_state。
+- **H2 AI 日志 T 行**：pply_team_value 里统一写 T（编队/离队/导线同步/重置/隐藏阵营全覆盖），
+  电极对创建时也补两条 T；start_battle 里原来那段"开局补记"已删掉（会重复）。
+- **H3 电球打自己**：电球字典新增 shooter，命中循环里 if ball is eb.get("shooter"): continue。
+- **M2 polarity 真开关**：见上面"冰冻时暂停"一节；新增 status_is_delayed / queue_pending_effect /
+  pply_burn_tick / alidate_polarity_settings，启动时全量校验。
+- **M3 烧伤回血封顶**：pply_burn_tick 里 min(max_hp, …)。
+- **M4 火焰方块首层烧伤**：pply_burn 按方块 id 用 	ick_interval + tick_interval_fire_extra 初始化。
+- **M5 冻住的方块不被绳子拖**：pply_rope_physics 里冻住的一方位移权重清零、速度段整段跳过。
+- **M6 性能**：update_pole_milestones 只在"这一步真有方块死掉"时调；charge_has_any_target 改用
+  wire_distances 查表，不再每步建邻接表跑 BFS。
+- **M7 文字缩放**：胜利文字 / 连接提示 / 红色警告的字号都乘 window_text_scale（含 layout 测量）。
+- **M8 AI_LOG_MAX_FILES = 0**：只留本次正在写的这一份。
+- **M9 Q 行退出原因**：set_ai_log_quit_reason 记 quit/esc，结尾读它。
+- **M10 作战记录**：烈焰升级第 2 次的回血补上 attle_record_hp。
+- **M11 D 行按物理步**：快照挪进 while accum_time >= fixed_dt 里，一步一张。
+- **M12 血量小数**：B/D 行改用 i_log_number / i_log_signed_number；文档改成"允许一位小数"。
+- **M13 绳子创建长度**：超长创建时按实际距离放大 default_length / max_length。
+- **M14 图鉴格子容量**：uild_palette_tiles 按面板高度自动缩小槽位（最小 40 像素）。
+- **L16** ROPE_EDITOR_HINT_TEXT 真正用上了（绳子选择界面顶部一行 + 底部一行）。
+- **L19/L20/L21** 作战记录：收尾原因补第 4 种；写失败不再"假装成功"；重置清提示文字。
+- **L23/L24** 火焰：火焰方块被自己种的火罩住、同点同队合并，文档已写明。
+- **L25** 已被打到 0 血的方块不再参与同一步后续碰撞。
+- **L26** 绳子僵持阈值进 config（ROPE_STUCK_*）。
+- **L27** start_battle 清 drag_template / 被拖动的球。
+- **L28/L29** config 与主程序的过期注释、数值说明全部同步。
+
+### 这一轮新增/改名的可用零件（以后直接用，别重写）
+
+| 名字 | 作用 |
+| --- | --- |
+| alidate_polarity_settings() | 启动时校验所有状态/技能的 polarity，写漏/拼错直接中文报错 |
+| status_is_delayed(球, 状态id) | 这个效果是不是"冻住先不做、解冻补做一次"（polarity = delay） |
+| queue_pending_effect(球, 效果名) | 记一笔延迟补做的账（同一种只记一笔） |
+| pply_burn_tick(球) | 烧伤"烧一次"的唯一实现（周期结算 + 解冻补做都走它） |
+| i_log_number(v) / i_log_signed_number(v) | AI 日志里血量/伤害的写法（整数不带小数点、小数保留一位） |
+| set_ai_log_quit_reason(r) / get_ai_log_quit_reason() | 记/取 Q 行的退出原因 |
+
+### 这一轮的验证方式
+
+- untime\python.exe 主程序.py --selftest → SELFTEST OK。
+- 无头（SDL_VIDEODRIVER=dummy + 假时钟）在 %TEMP% 的**游戏副本**里跑了 4 个场景：
+  96 秒多机制混战（含记录/标记/暂停）、图鉴编辑器、绳子编辑器、胜负 + ESC。
+  结果：无崩溃、无 ! 行；T 行 21 条（含 E1/E2 隐藏阵营）、D 行出现 -2.5 这种小数、
+  ESC 退出时 Q|…|esc|…、作战记录里能看到"烈焰升级第 2 次的奖励"。
+  测试副本和脚本已删除，项目文件不受影响。
