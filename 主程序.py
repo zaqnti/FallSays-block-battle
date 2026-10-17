@@ -199,10 +199,12 @@
           立刻消失；队友（含搭档极方块）不算敌人，电球直接穿过去。
           数值全在 config.py 的"电球（电极负极方块专属机制）设置"里调。
         - 充能闪避（2026-10-18 新机制，原名"充能护盾"）：电极方块**收到伤害**时，
-          如果身上还带着充能层数，就有 config.ELECTRODE_CHARGE_DODGE_CHANCE（默认 15%）
+          如果身上还带着充能层数，就有 config.ELECTRODE_CHARGE_DODGE_CHANCE（当前 60%）
           的概率**消耗 1 层充能**、让这一次伤害完全无效；每个电极方块每场游戏最多
           闪避 config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次。
           碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定。
+          **闪避了碰撞 = 也不触发对方的碰撞技能**（火焰的烧伤/种火、冰冻的减速/冻住
+          都不生效）；场地效果和不造成伤害的效果闪避不了（用户明确说明）。
         - 充能护盾（2026-10-18 新机制，**闪避成功后发的"护盾"**）：电极方块闪避成功时，
           给"和它**直接连接**（连接距离 1）的一个方块"加 config.CHARGE_SHIELD_PER_DODGE
           （默认 20）点护盾；方块受到伤害时**先扣护盾**、护盾扣完剩下的才扣生命
@@ -1434,7 +1436,7 @@ def try_charge_dodge(ball, damage, source, balls):
 
         电极方块（正极 block_positive / 负极 block_negative）**收到伤害**时，
         如果身上还带着充能层数（charge_count ≥ 1），就有
-        ELECTRODE_CHARGE_DODGE_CHANCE（默认 15%）的概率**消耗 1 层充能**，
+        ELECTRODE_CHARGE_DODGE_CHANCE（当前 60%）的概率**消耗 1 层充能**，
         让**这一次伤害完全不生效**（一点血都不掉）。
         每个电极方块**每场游戏最多触发
         ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次**。
@@ -1445,6 +1447,11 @@ def try_charge_dodge(ball, damage, source, balls):
 
     **闪避成功之后**还会调 grant_charge_shield：给"和它直接相连的一个方块"
     加 20 点护盾（那就是"充能护盾"机制）。
+
+    **闪避成功也等于"没被这一下打中"**：碰撞那边拿到 True 之后会跳过施术者的
+    碰撞技能（火焰的烧伤/种火、冰冻的冰-减速/冻住、冰冻时间的延长），
+    这是用户 2026-10-18 要求的增强。**被护盾吃掉的伤害不算闪避**，技能照常生效；
+    **场地效果（火焰区）和不造成伤害的效果闪避不了**（它们也不走这里）。
 
     参数：
         ball   —— 受到伤害的方块
@@ -1532,7 +1539,7 @@ def apply_damage_to_ball(ball, damage, source, balls):
     """
     "一个方块受到一次伤害"的统一处理（**所有会掉血的地方都必须走这里**）：
 
-        1. **充能闪避**（只有电极方块有）：15% 概率消耗 1 层充能、这次伤害无效，
+        1. **充能闪避**（只有电极方块有）：60% 概率消耗 1 层充能、这次伤害无效，
            闪避成功还会给"和它直接相连的一个方块"发 20 点护盾（见 grant_charge_shield）；
         2. **充能护盾**：如果这个方块身上有护盾，**先扣护盾**；
         3. 护盾扣完还剩的伤害，才**扣生命**（hp）。
@@ -1545,14 +1552,19 @@ def apply_damage_to_ball(ball, damage, source, balls):
         damage —— 这次本来要扣掉的生命值（> 0 才处理）
         source —— 这次伤害来源的中文说明（写作战记录用）
         balls  —— 场上所有方块（主程序的 小球列表；闪避发护盾时要用）
-    返回：这次**真正从 hp 里扣掉**了多少（0 = 一点血都没掉）。
+    返回：(这次真正从 hp 里扣掉多少, 这次是不是被"充能闪避"躲掉的)
+          · 第一项 0 = 一点血都没掉（闪避成功 / 护盾全吃掉 / 伤害本来就是 0）；
+          · 第二项 True 只表示**闪避**成功（护盾吸收、或本来就没伤害都不算）。
+            碰撞那边用它决定"这次要不要顺带放对方的技能"——用户要求：
+            **闪避了就"不会触发别人的技能"**（火焰的烧伤/种火、冰冻的减速/冻住都不生效）；
+            被护盾吃掉的伤害不算闪避，技能照常生效。
          调用方照常用 battle_record_hp 记录生命变化（没掉血时它自己会跳过）。
     """
     if damage <= 0:
-        return 0
+        return 0, False
     # 1. 充能闪避：成功的这次伤害直接无效（护盾不会被消耗）
     if try_charge_dodge(ball, damage, source, balls):
-        return 0
+        return 0, True
     # 2. 充能护盾：先扣护盾
     shield = ball["shield"]
     remaining = damage
@@ -1573,7 +1585,7 @@ def apply_damage_to_ball(ball, damage, source, balls):
     # 3. 护盾顶不住的才扣生命
     if remaining > 0:
         ball["hp"] -= remaining
-    return remaining
+    return remaining, False
 
 
 def apply_burn_tick(ball, balls):
@@ -4032,16 +4044,18 @@ def main():
                         a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
                         # b 打 a：若 a 在 b 的背面，b 的伤害减半
                         a_collide_damage = collide_damage(b, a, b_vx0, b_vy0)
-                        # 统一走"闪避 → 护盾 → 生命"的结算
-                        apply_damage_to_ball(a, a_collide_damage,
-                                             "被{}撞中".format(b["display_name"]),
-                                             小球列表)
+                        # 统一走"闪避 → 护盾 → 生命"的结算；
+                        # 第二个返回值 a_dodged = 这次是不是被"充能闪避"躲掉的
+                        # （后面决定"a 要不要挨 b 的碰撞技能"）
+                        _, a_dodged = apply_damage_to_ball(
+                            a, a_collide_damage,
+                            "被{}撞中".format(b["display_name"]), 小球列表)
                         b_hp_before = b["hp"]
                         # a 打 b：若 b 在 a 的背面，a 的伤害减半
                         b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
-                        apply_damage_to_ball(b, b_collide_damage,
-                                             "被{}撞中".format(a["display_name"]),
-                                             小球列表)
+                        _, b_dodged = apply_damage_to_ball(
+                            b, b_collide_damage,
+                            "被{}撞中".format(a["display_name"]), 小球列表)
                         # 作战记录：碰撞伤害（写明是被谁撞的）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
                             b["display_name"]))
@@ -4078,7 +4092,10 @@ def main():
                         # 才会延长它的冰冻时间；其他特殊方块（如火焰方块
                         # block_fire）撞到被冻住的方块不会延长冰冻，
                         # 只按普通碰撞处理。
-                        if a["id"] == "block_ice" and has_status(b, "frozen"):
+                        # 另外（2026-10-18）：**被冻住的那一方闪避了这一撞 → 不延长**
+                        # （用户要求"闪避不触发别人的技能"；被护盾吃掉不算闪避，照常延长）。
+                        if (a["id"] == "block_ice" and has_status(b, "frozen")
+                                and not b_dodged):
                             b_frozen = get_status(b, "frozen")
                             b_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
                             b_frozen["params"]["freeze_hit_count"] += 1
@@ -4088,7 +4105,8 @@ def main():
                                     a["display_name"], b["display_name"],
                                     _br_number(config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]),
                                     b_frozen["params"]["freeze_hit_count"]))
-                        elif b["id"] == "block_ice" and has_status(a, "frozen"):
+                        elif (b["id"] == "block_ice" and has_status(a, "frozen")
+                              and not a_dodged):
                             a_frozen = get_status(a, "frozen")
                             a_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
                             a_frozen["params"]["freeze_hit_count"] += 1
@@ -4105,10 +4123,26 @@ def main():
                         #   block_fire（烧伤）→ 任何非队友方块都会获得烧伤
                         #     等级/层数（冰块、其他火焰方块也一样；火焰方块
                         #     只是免疫烧伤的"伤害"，见烧伤周期结算）。
+                        # 用户要求（2026-10-18）：**闪避了就不触发别人的技能**——
+                        #   · 躲掉火焰方块的这一撞 → 不获得这次碰撞的烧伤，也不在碰撞处种火；
+                        #   · 躲掉冰冻方块的这一撞 → 不会被冰-减速/冻住（上面的"延长冰冻"也跳过了）。
+                        # 注意：**被护盾吃掉伤害不算闪避**，技能照常生效；
+                        # **场地效果**（比如站在已有的火焰区里被烧）和**不造成伤害的效果**
+                        # 都不经过这里，闪避管不了它们（用户明确说明）。
                         if a["id"] in config.SPECIAL_ABILITIES:
-                            apply_collision_skill(b, a)  # a 施术，对 b 生效
+                            if b_dodged:
+                                battle_record_event(
+                                    "{} 闪避了 {} 的碰撞技能：这次不附加任何技能效果".format(
+                                        b["display_name"], a["display_name"]))
+                            else:
+                                apply_collision_skill(b, a)  # a 施术，对 b 生效
                         if b["id"] in config.SPECIAL_ABILITIES:
-                            apply_collision_skill(a, b)  # b 施术，对 a 生效
+                            if a_dodged:
+                                battle_record_event(
+                                    "{} 闪避了 {} 的碰撞技能：这次不附加任何技能效果".format(
+                                        a["display_name"], b["display_name"]))
+                            else:
+                                apply_collision_skill(a, b)  # b 施术，对 a 生效
                     # 记下这一步的叠着状态，供下一物理步判断用
                     碰撞状态[pair_key] = colliding_now
 
