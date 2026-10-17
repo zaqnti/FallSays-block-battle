@@ -218,10 +218,17 @@
   - `faction_pole_members(球, pole_id)` = 同 `球["team"]`、还活着、id 匹配的方块；**`team` 为 None 时只算它自己**（和"结局判定"里"没阵营各自一个势力"一致）。
   - 生成成功后**立刻**调一次 `update_pole_milestones()`。
   - **"禁用生成"只拦这一步**：`try_positive_growth` 里前面的"长大 / 体型复原"照旧执行，用户明确要求不许因为到上限就取消变大效果。
-- **阵营里程碑奖励（`update_pole_milestones()` + main() 级 `milestone_done` 集合）**：某阵营存活友方**正极**第一次 ≥ `POSITIVE_MILESTONE_COUNT`(6) → 该阵营里 `wire_distances` 非空（= 已加入任意电集团）的正极方块 `max_hp += POSITIVE_MILESTONE_HP_BONUS`(25)；某阵营存活友方**负极**第一次 ≥ `NEGATIVE_MILESTONE_COUNT`(3) → 同一条 `+NEGATIVE_MILESTONE_HP_BONUS`(20)。**只加 `max_hp`、不加 `hp`**。每个 `(pole_id, 阵营值)` 只发一次（`milestone_done` 记着，`reset_game` 里 `clear()`；没阵营的用字符串 `"无阵营"` 当键）。调用点（用户要求的"只在生成、死亡时判定"）：`spawn_from_positive` 生成成功后、step_physics 清掉死亡方块后、`retire_ball` 回收后、`start_battle`（开局就凑够了也要发）。
+- **阵营增幅（`update_pole_milestones()` + main() 级 `milestone_bonus` 字典）**（2026-10-18 用户改：从"触发时给已连导线的方块加一次"改成"阵营级、每个阵营每种极各只触发一次"）：
+  - 键 = `(pole_id, 阵营键)`，值 = 加了多少 `max_hp`。`pole_faction_key(球)` 把 `球["team"]` 变成可哈希的键（没阵营的统一用字符串 `"无阵营"`）。
+  - 某阵营存活友方**正极**第一次 ≥ `POSITIVE_MILESTONE_COUNT`(6) → 该阵营**所有**正极方块 `max_hp += POSITIVE_MILESTONE_HP_BONUS`(25)；某阵营存活友方**负极**第一次 ≥ `NEGATIVE_MILESTONE_COUNT`(3) → 该阵营**所有**负极方块 `max_hp += NEGATIVE_MILESTONE_HP_BONUS`(20)。
+  - **正极和负极是两本独立的账**：正极的增幅只加正极、负极的增幅只加负极。改造前那段代码只 `if ball["id"] != "block_positive": continue`，等于**负极里程碑也把 +20 加到了正极身上**，这是 bug，不要再写回去。
+  - **不再要求 `wire_distances` 非空**：增幅是整个阵营的；新生成的方块出生时本来就没导线，要求连线会和"新方块直接带增幅"自相矛盾。
+  - 触发这一刻在场的方块**只加 `max_hp`、不加 `hp`**（和原来一样）。**触发后永久生效**：`milestone_bonus[done_key]` 记着加了多少，`spawn_pole_clone` 用 `faction_pole_hp_bonus(pole_id, 母体["team"])` 查出来、作为 `创建球(..., hp_bonus)` 的参数传进去，新方块 `hp` / `max_hp` **一起加**（按新上限满血出生）。**每个阵营的每种极只会触发一次**，不会因为后来数量再次凑够而重新触发。
+  - `reset_game` 里 `milestone_bonus.clear()`。调用点（用户要求的"只在生成、死亡时判定"）：`spawn_from_positive` 生成成功后、step_physics 清掉死亡方块后、`retire_ball` 回收后、`start_battle`（开局就凑够了也要触发）。
+  - `创建球(显示名字, x, y, 球id, hp_bonus=0)` 的 `hp_bonus` 就是给这条规则用的：在**创建时**一次算好出生血量，AI 日志 `B` 行写出来才是真实血量（`创建球` 里 `出生生命 = 数据["hp"] + hp_bonus`、`出生上限 = 数据["max_hp"] + hp_bonus`）；**绝不许改图鉴 `球["数据"]` 里的 hp / max_hp**。
 - **`apply_ball_size(球, 新尺寸)`**：以**方块中心**为基准改尺寸（中心不动，看起来从中心往外长），要一起重算的东西：碰撞箱（`hitbox_size` / `width` / `height`）、贴图（从图鉴 `texture` 路径重新加载原图再拉伸）、两张冰染色贴图、烈焰贴图变体、buff栏格子与图标、队伍边框，最后把位置夹回 `活动范围` 内。**血量 / 攻击力 / 质量等其它属性一律不动。**
 - **`build_buff_icons(方块宽度)`**：buff栏"格子边长 + 图标缩放"的算法已抽成这个公用函数，`创建球` 与 `apply_ball_size` 共用一份——以后改格子算法只改它一处，不要在两处各写一遍。
-- **`spawn_pole_clone(母体, pole_id)`**（原来叫 `spawn_positive_clone`，现在正/负极都能生成）：先 `find_free_spawn_position`（随机试若干次，找一个不压墙、不和任何方块外接正方形重叠的位置；找不到就返回 None、这次不生成），再走 `创建球(..., pole_id)` 建新方块（尺寸按 `config.小球图鉴[pole_id]` 的初始值）。新方块**除阵营外全部是图鉴初始值**。
+- **`spawn_pole_clone(母体, pole_id)`**（原来叫 `spawn_positive_clone`，现在正/负极都能生成）：先 `find_free_spawn_position`（随机试若干次，找一个不压墙、不和任何方块外接正方形重叠的位置；找不到就返回 None、这次不生成），再走 `创建球(..., pole_id, faction_hp_bonus)` 建新方块（尺寸按 `config.小球图鉴[pole_id]` 的初始值）。新方块**除阵营和"阵营增幅"外全部是图鉴初始值**（增幅见上面那条）。
   - **阵营**：母体有阵营 → 新方块 `apply_team_value` 成同一个；母体**没有阵营** → 现造一个新隐藏阵营（名字 = 电极名 + `ELECTRODE_FACTION_SUFFIX`，唯一 id 用新方块的 `id()` 当后缀），**母体和新方块都要进这个阵营**（母体用 `apply_team_value` + `sync_team_along_wires`，让整条导线链一起跟上、一对正负极不被拆散；新方块刚出生没导线、同步扫不到它，必须**单独再赋值一次**——这里漏过一次，实测才发现新方块停在"没阵营"）。
   - **名字**：`电极名 + "正极"/"负极" + 全局递增编号`（`clone_index`，例如"电极A正极2"、"电极A负极5"）。**必须保证不重名**——显示名字仍然用于按名字查方块（`find_ball_by_display_name`、参战名单），重名会让查找出错。
   - **冲刺速度**：新方块 `speed_bonus_left = POSITIVE_CHILD_SPEED_BONUS`，初速度大小 = `speed + 冲刺`、方向随机（照 `start_battle` 那样再来一次 `nudge_axis_aligned_direction`）。**生成负极时也用这同一套冲刺**（同一个生成机制，用户没另外规定）。
