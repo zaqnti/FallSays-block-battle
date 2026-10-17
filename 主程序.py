@@ -3677,6 +3677,12 @@ def main():
         # "收到球触发的产出"不记（否则连锁触发会让正极疯狂长大分裂）。
         pending_growth_checks = []
 
+        # 已经"安排出去、但还没出发"的黄色充能球：
+        # 蓝球和黄球的第一步走的是同一根导线，同时发出去会在画面上叠成一颗
+        #（用户反馈"只能看见一个球"），所以黄球晚 config.CHARGE_BALL_YELLOW_DELAY 秒出发。
+        # 每项：{"from_ball": 谁发的, "path": 已经定好的路径, "delay": 还剩几秒出发}
+        pending_yellow_balls = []
+
         # ---------- 第八点五八步：准备"电球"（电极负极方块专属机制） ----------
         # 电球 = 负极方块在"1.2 秒内第二次收到充能球"时，朝最近的敌方方块发射的
         # 一颗金色小球（负极方块唯一的攻击手段）。数值（速度 100、伤害 20、
@@ -4641,6 +4647,24 @@ def main():
                     return True
             return bool(positive_yellow_targets(ball))
 
+        def pick_positive_yellow_target(ball, exclude_block=None):
+            """
+            给这个正极方块**随机挑一个**"可以发黄球的正极方块"。
+
+            用户规定：不管电集团里有几个正极方块，这个正极方块**每次发黄球
+            都只会给随机一个其他正极方块发一颗**（不是每个都发）。
+
+            候选 = `positive_yellow_targets(球)` 里除了 exclude_block 的那些
+            （exclude_block = "发这颗球给我的那颗正极方块"，实现"B 不发回给 A"）。
+            返回 (目标方块, 路径方块列表)；一个候选都没有时返回 None。
+            """
+            candidates = [(target, path)
+                          for target, path in positive_yellow_targets(ball)
+                          if target is not exclude_block]
+            if not candidates:
+                return None
+            return random.choice(candidates)
+
         def produce_charge_balls(ball, exclude_block=None):
             """
             让一个正极方块"生成一轮充能球"。定时产出、以及"收到球后再触发一次
@@ -4648,22 +4672,27 @@ def main():
 
             发两种球（颜色只是区分，规则一样）：
                 · **蓝色球**：沿每一条"直接连着负极方块"的导线各发一颗，
-                  点对点飞过去（连接距离 1）；
-                · **黄色球**：给每一个"连接距离（只沿导线）不超过
+                  点对点飞过去（连接距离 1），**当步就出发**；
+                · **黄色球**：只给**随机一个**"连接距离（只沿导线）不超过
                   config.POSITIVE_YELLOW_BALL_MAX_DISTANCE（默认 3）"的正极方块
-                  各发一颗，**顺着判断这次连接距离的那条最短路径**飞过去——
+                  发一颗（见 pick_positive_yellow_target），
+                  **顺着判断这次连接距离的那条最短路径**飞过去——
                   路上"被穿过"的中间方块**不再充能**（一颗球只有"到达"这一次充能，
                   开关见 config.PASS_THROUGH_CHARGE_CHANCE，现在是 0/0）。
+                  **黄球会晚 config.CHARGE_BALL_YELLOW_DELAY（默认 0.6 秒）才出发**：
+                  它和蓝球的第一步走的是同一根导线，同时发出去会叠在一起、
+                  画面上只看得见一颗（用户反馈的问题），错开时间就不会叠了。
 
             参数：exclude_block —— 给定时，**不给这个方块发黄色充能球**
                   （收到球触发产出时传"发球的那颗正极方块"，实现"B 不会把新球发回给 A"）。
                   注意排除的是"方块"，不是"导线"：正极之间按规定不能直连，黄球永远
                   是多段路径（A-负极-B），按"球出发的那根导线"排除永远匹配不上，
                   两个正极就会互相弹球——2026-10-17 那场"充能突然飞快"的根因就是这个。
-            返回：真的发出去几颗球（0 = 一颗都没发）。
+            返回：这一轮真安排出去几颗球（0 = 一颗都没发）。
+                  （黄球虽然要晚 0.6 秒才出发，但目标已经定好了，也算在这一轮里。）
             """
             count = 0
-            # ---- 蓝球：直接连接的负极方块 ----
+            # ---- 蓝球：直接连接的负极方块（当步出发） ----
             for rope in charge_target_ropes(ball):
                 # 蓝球一律照发，不参与"排除"：充能球只可能由正极方块发出，
                 # 而蓝球的接收方一定是负极方块，发球人（正极）和接收人（负极）
@@ -4671,17 +4700,23 @@ def main():
                 other = (rope["ball_b"] if rope["ball_a"] is ball
                          else rope["ball_a"])
                 if other["id"] != "block_negative":
-                    continue    # 连到正极的导线不由这条路发球（下面黄球那条路会管）
+                    continue    # 连到正极的导线不由这条路发球（黄球那条路会管）
                 if spawn_charge_ball(ball, [ball, other]):
                     count += 1
-            # ---- 黄球：连接距离 ≤ 上限的正极方块（顺着最短路径飞） ----
-            for target, path in positive_yellow_targets(ball):
-                if exclude_block is not None and target is exclude_block:
-                    # 这个正极方块就是"发这颗球给我的那颗"：不把球原样弹回去。
-                    # （以前这里是拿"球出发的那根导线"来比，多段路径永远比不中，
-                    #   护栏形同虚设，两个正极会互相弹球 → 连锁爆炸）
-                    continue
-                if spawn_charge_ball(ball, path):
+            # ---- 黄球：随机挑一个正极方块，顺着最短路径飞（晚一点出发） ----
+            picked = pick_positive_yellow_target(ball, exclude_block)
+            if picked is not None:
+                target, path = picked
+                if config.CHARGE_BALL_YELLOW_DELAY > 0:
+                    # 先排进"待发"名单，等 delay 秒过去再真的出发
+                    #（目标/路径现在就定好，途中导线断了这颗球就作废）
+                    pending_yellow_balls.append({
+                        "from_ball": ball,          # 谁发的
+                        "path": path,               # 已经定好的路径
+                        "delay": config.CHARGE_BALL_YELLOW_DELAY,
+                    })
+                    count += 1
+                elif spawn_charge_ball(ball, path):
                     count += 1
             return count
 
@@ -4909,6 +4944,24 @@ def main():
                         # 注意②：**只有这里的定时产出才记**。"收到球触发的产出"
                         # 不记（见 on_charge_ball_arrive），否则连锁时长大速度会翻几十倍。
                         pending_growth_checks.append(ball)
+
+            # ---- 1.5 排队的黄球：等够 delay 秒再真的出发（和蓝球错开，不叠在一起） ----
+            still_waiting = []
+            for item in pending_yellow_balls:
+                if item["from_ball"] not in 小球列表:
+                    continue        # 发球的方块已经不在场上了：这颗球作废
+                # 冰冻规则（"冰冻时暂停"）：发球是正极方块的主动技能，
+                # 冻住期间连"还剩几秒出发"都不数，解冻后接着数（和发球倒计时一致）。
+                if has_status(item["from_ball"], "frozen"):
+                    still_waiting.append(item)
+                    continue
+                item["delay"] -= dt
+                if item["delay"] > 0:
+                    still_waiting.append(item)
+                    continue
+                # 到点了：真的发出去（路径上的导线/方块没了的话会自己失败、这颗球就废了）
+                spawn_charge_ball(item["from_ball"], item["path"])
+            pending_yellow_balls[:] = still_waiting
 
             # ---- 2. 充能球飞行：按速度沿路径的每一段推进 ----
             # 一颗球可能有好几段（黄球送给"连接距离 ≤3 的正极方块"时要穿过中间方块）：
@@ -5635,6 +5688,7 @@ def main():
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
             fire_zone_list[:] = []    # 地面火焰区全部熄灭
             charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
+            pending_yellow_balls[:] = []  # 还没出发的（排队的）黄球也一起作废
             electric_ball_list[:] = []  # 正在飞的电球也全部清掉（负极方块的加成/电球重新开始）
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
