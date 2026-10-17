@@ -2186,6 +2186,17 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
+                # yellow_charge_chance = 这个正极方块"接收黄色充能球时，这一次真的能充上"的概率：
+                #   初始 = config.POSITIVE_YELLOW_CHARGE_CHANCE_START（默认 1.0）；
+                #   每**成功**充上一次就减去 config.POSITIVE_YELLOW_CHARGE_CHANCE_STEP（默认 0.05）；
+                #   每**失败**一次就加回 config.POSITIVE_YELLOW_CHARGE_FAIL_BONUS（默认 0.025）；
+                #   连续 POSITIVE_YELLOW_CHARGE_RECOVER_DELAY 秒没成功，就按
+                #   POSITIVE_YELLOW_CHARGE_RECOVER_SPEED 每秒慢慢爬回 1.0（见 update_charge_system 开头）。
+                #   每个方块各记一份；只有正极方块用得到（其他方块恒为 1.0、不抽概率）。
+                "yellow_charge_chance": config.POSITIVE_YELLOW_CHARGE_CHANCE_START,
+                # yellow_charge_idle = 距离"上一次成功充上"已经过了多少秒（只在概率 < 1 时才往上数），
+                #   用来判断"是不是很久没成功过了、该开始缓慢恢复了"。
+                "yellow_charge_idle": 0.0,
                 # ---- 正极方块"长大分裂"（见 config 的"正极方块长大分裂设置"） ----
                 "grow_count": 0,          # 已经"长大"了几次（0 ~ POSITIVE_GROW_TIMES-1）；
                                           # 只有正极方块会用到，长满就复原并分裂出新方块
@@ -4716,6 +4727,37 @@ def main():
                         ball, charge_heal_before,
                         "充满效果：回血 +{}".format(_br_number(config.CHARGE_HEAL)))
 
+        def try_positive_yellow_charge(ball):
+            """
+            正极方块"接收黄色充能球"时的那一次充能——用户要求改成**按概率触发**：
+
+                · 每个正极方块身上记一份自己的概率 球["yellow_charge_chance"]，
+                  初始 = config.POSITIVE_YELLOW_CHARGE_CHANCE_START（默认 1.0 = 必充上）；
+                · **抽中** → 真的充能一次（走 charge_ball_hit_once，充满效果照常），
+                  然后概率减去 config.POSITIVE_YELLOW_CHARGE_CHANCE_STEP（默认 0.05），
+                  并把"多久没成功"的计时器清零（充得越多、以后越难充上）；
+                · **没抽中** → 这一次球白跑一趟：次数不涨、充满效果不触发，
+                  球照样消失（它已经飞到了）；同时概率**加**回
+                  config.POSITIVE_YELLOW_CHARGE_FAIL_BONUS（默认 0.025）——
+                  失败越多下次越容易充上，和"成功就变难"互相拉扯。
+                  注意"多久没成功"的计时器**不会**因为失败而清零（用户说的是"没有成功"）。
+
+            概率不会超过 1.0、也不会低于 0（概率为 0 时每次都会判成"没抽中"，
+            于是靠上面的失败奖励 + 下面 update_charge_system 开头的"缓慢恢复"往回爬）。
+            返回 True = 这次抽中并充上了，False = 没充上。
+            """
+            chance = ball["yellow_charge_chance"]
+            if random.random() < chance:
+                charge_ball_hit_once(ball)
+                ball["yellow_charge_chance"] = max(
+                    0.0, chance - config.POSITIVE_YELLOW_CHARGE_CHANCE_STEP)
+                ball["yellow_charge_idle"] = 0.0    # 刚刚成功过：重新开始数"多久没成功"
+                return True
+            # ---- 没抽中（概率是 0 时也一定走这里）：失败奖励一点概率 ----
+            ball["yellow_charge_chance"] = min(
+                1.0, chance + config.POSITIVE_YELLOW_CHARGE_FAIL_BONUS)
+            return False
+
         def on_charge_ball_arrive(to_ball, from_ball):
             """
             一颗充能球**真正到达终点方块**之后，除"充能一次"以外的接收效果
@@ -4818,6 +4860,23 @@ def main():
                （正极 = 给所在电集团的所有正极方块回血、负极 = 自己回血），另外负极还有充能加成/电球、
                正极还有"按概率再生成一轮"（见 on_charge_ball_arrive）。
             """
+            # ---- 0. 正极方块"接收黄球概率"的缓慢恢复 ----
+            # 用户要求：如果**一段时间内都没有成功充能**，这个概率就慢慢爬回 1.0。
+            # 做法：只要这个正极方块的概率还没回到 1.0，就给它攒"多久没成功"的秒数；
+            # 攒够 config.POSITIVE_YELLOW_CHARGE_RECOVER_DELAY 秒之后，
+            # 每物理步按 config.POSITIVE_YELLOW_CHARGE_RECOVER_SPEED 往上加（最多到 1.0）。
+            # 这个恢复是"被动回血"式的，被冻住时也照样慢慢爬（它不产出任何东西，
+            # 只是让这个方块以后更容易接上球）。
+            for ball in 小球列表:
+                if ball["yellow_charge_chance"] >= 1.0:
+                    continue        # 已经是满概率了，没什么可恢复的
+                ball["yellow_charge_idle"] += dt
+                if ball["yellow_charge_idle"] >= config.POSITIVE_YELLOW_CHARGE_RECOVER_DELAY:
+                    ball["yellow_charge_chance"] = min(
+                        1.0,
+                        ball["yellow_charge_chance"]
+                        + config.POSITIVE_YELLOW_CHARGE_RECOVER_SPEED * dt)
+
             # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
             pending_growth_checks[:] = []   # 本步"定时产出过充能球"的正极方块名单（末尾统一判定）
             for ball in 小球列表:
@@ -4920,12 +4979,26 @@ def main():
                     surviving_balls.append(cb)
                     continue
                 # ---- 最后一段飞完：真的到达终点方块，触发正常的接收功能 ----
-                charge_ball_hit_once(to_ball)
-                # 作战记录：充能球到达（物品消失 + 接收方被充能一次）
-                battle_record_event(
-                    "充能球到达 {}：{} 被充能一次（当前 {}/{}），球消失".format(
-                        to_ball["display_name"], to_ball["display_name"],
-                        to_ball["charge_count"], to_ball["charge_max"]))
+                # 这一次"充能"：负极方块照旧必定充上；**正极方块收到的是黄球**，
+                # 要按它自己身上那份概率抽一次（见 try_positive_yellow_charge，
+                # 抽中一次之后它以后就更难充上，概率会一次次往下掉）。
+                if to_ball["id"] == "block_positive":
+                    charged = try_positive_yellow_charge(to_ball)
+                else:
+                    charge_ball_hit_once(to_ball)
+                    charged = True
+                if charged:
+                    # 作战记录：充能球到达（物品消失 + 接收方被充能一次）
+                    battle_record_event(
+                        "充能球到达 {}：{} 被充能一次（当前 {}/{}），球消失".format(
+                            to_ball["display_name"], to_ball["display_name"],
+                            to_ball["charge_count"], to_ball["charge_max"]))
+                else:
+                    # 作战记录：没充上（把当前概率也记下来，方便对照）
+                    battle_record_event(
+                        "充能球到达 {}：这次没充上（它接收黄球的概率已降到 {:.0f}%），球消失".format(
+                            to_ball["display_name"],
+                            to_ball["yellow_charge_chance"] * 100))
                 on_charge_ball_arrive(to_ball, cb["from_ball"])
                 continue    # 到达的球消失（不再加进 surviving_balls）
             charge_ball_list[:] = surviving_balls
