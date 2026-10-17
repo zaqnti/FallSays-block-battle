@@ -129,13 +129,13 @@
 - **球色（只是区分，规则完全一样）**：球要飞去给**正极方块**充能 → 黄色（`CHARGE_BALL_POSITIVE_COLOR` / `_GLOW_` / `_CORE_`）；给负极 → 默认蓝色（`CHARGE_BALL_*`）。**颜色不存进球的字段**：画画面时看 `cb["to_ball"]["id"] == "block_positive"` 现算，保证和"终点是谁"永远一致。
 - **飞行**：充能球以 `CHARGE_BALL_SPEED` 沿**当前这一段的两个方块中心连线**推进（速度按当前段长度换算，导线拉长也保持画面速度）；路径上任何方块死亡、或任何一段导线被删，球立即作废消失。**画画面也要按 `path[hop]` / `path[hop+1]` 取当前段**，不要再用旧的 `cb["rope"]`。
 - **"穿过"与到达**：
-  - 飞完**中间**某一小段（`hop + 1 < len(ropes)`）时算"**穿过**"那个中间方块：先看 `cb["pass_charge_used"]`——**一颗球最多只能靠"穿过"成功充能一次**（抽中过一次就置 True，这颗球之后穿过任何方块都**不再抽概率**；下一颗新球重新从 False 开始）；没抽过才按 **`config.PASS_THROUGH_CHARGE_CHANCE.get(方块id, 0.0)`** 抽一次——**它是个"按方块类型分开"的字典**（负极 15%、正极 5%，表里没有的方块永远不抽），中了才 `charge_ball_hit_once(那个方块)`；然后 `hop += 1`、`progress = 0` 接着飞下一段；
-  - 飞完**最后一段**才叫"到达"终点方块：先 `charge_ball_hit_once(终点)`，再调 `on_charge_ball_arrive(终点, ropes[0])`（`ropes[0]` = 球是从哪条导线出发的，给"再传一站"排除用）。
+  - 飞完**中间**某一小段（`hop + 1 < len(ropes)`）时算"**穿过**"那个中间方块，但**穿过不再给它充能**（2026-10-17 用户要求：一颗充能球只有"到达"这**一次**充能，不许路上白给）。代码逻辑还留着：先看 `cb["pass_charge_used"]`（"一颗球最多只能成功一次"的老规则保留），再按 **`config.PASS_THROUGH_CHARGE_CHANCE.get(方块id, 0.0)`** 抽一次——**但现在字典里负极、正极都是 0.0（已关闭）**，所以永远抽不中。**想恢复就只改 config 那两个数字**（0.15 / 0.05），主程序不用动。
+  - 飞完**最后一段**才叫"到达"终点方块：先 `charge_ball_hit_once(终点)`，再调 `on_charge_ball_arrive(终点, cb["from_ball"])`（`from_ball` = **发球的那颗正极方块** = 球的 `path[0]`，给"再传一站"排除用）。**必须传"发球方块"，不要传 `ropes[0]`（出发的那根导线）**——正极之间不能直连，黄球永远是多段路径（A-负极-B），拿"出发导线"去比"自己出球的第一步"永远比不中，护栏等于没有，两个正极会互相弹球（2026-10-17 实测：负极从 10 秒充满一次变成 0.1 秒一次、每秒 38 次充能）。
 - **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = `trigger_positive_full_heal`、负极 = 自己回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
-- **`on_charge_ball_arrive(终点, 来源导线)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_rope=来源导线)`，实现"B 不会把新球发回给 A"），真的发出去了才算一次产出（记进 `pending_growth_checks`）。
+- **`on_charge_ball_arrive(终点, 发球方块)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_block=发球方块)`，实现"B 不会把新球发回给 A"：**黄球目标里跳过"这颗球是谁发的"**；蓝球照发、不受排除影响）。**这一轮连锁产出不记 `pending_growth_checks`（不算长大机会）**，见下一条。
 - **正极方块"充满效果" = 给整个电集团的正极方块回血**（用户明确要求，**不是**"快速连发几颗球"——那套旧代码已经删掉了，见本节末尾）：`trigger_positive_full_heal(球)`（负责冻结的记账/延迟）→ `heal_positive_group(球)`：遍历 `wire_group_members(球)`（**只认导线**），只要成员 `id == "block_positive"` 且没满血，就 `hp = min(max_hp, hp + config.POSITIVE_FULL_HEAL)`（默认 10）。**负极少回、别的电集团的正极也不回**；绿色回血数字由 step_physics 的"自动检测回血"统一弹出，不用另外写。
-- **`pending_growth_checks` 必须是 main() 级的列表**（不是 `update_charge_system` 的局部变量）：因为"定时产出"（第 1 段）和"收到球触发产出"（`on_charge_ball_arrive`，另一个函数）都要往同一个名单里记；`update_charge_system` 开头清空、末尾统一 `try_positive_growth`。
-- **"产出判定"（长大分裂用）**：第 1 段（定时产出）和"收到球触发的产出"都往**同一个 `pending_growth_checks` 列表**里记，在 `update_charge_system` 的最后统一 `try_positive_growth`——因为分裂会往 `小球列表` 里加新方块，不能在遍历 `小球列表`（第 1 段）或遍历充能球（第 2 段）的中途加。**漏记就会"发了球却不长大"**；一次产出不管发了几颗球都只记一次。
+- **`pending_growth_checks` 必须是 main() 级的列表**（不是 `update_charge_system` 的局部变量）：判定统一写在 `update_charge_system` 的最后一段，而"定时产出"写在同一个函数的第 1 段；`update_charge_system` 开头清空、末尾统一 `try_positive_growth`。**只有"定时产出"（第 1 段）会记进这个名单**，`on_charge_ball_arrive` 里的连锁产出**不记**。
+- **"产出判定"（长大分裂用）**：只有"定时产出"（第 1 段，每 `CHARGE_BALL_INTERVAL` 秒一轮）记进 `pending_growth_checks`，在 `update_charge_system` 的最后统一 `try_positive_growth`——因为分裂会往 `小球列表` 里加新方块，不能在遍历 `小球列表`（第 1 段）或遍历充能球（第 2 段）的中途加。**一次产出不管发了几颗球都只记一次**。**"收到球触发的连锁产出"不算长大机会**（2026-10-17 用户要求）：以前也算，结果连锁时产量被放大几十倍，正极方块疯狂长大分裂（实测 53 秒分裂 32 次、场上 33 个正极）。
 - **冰冻规则（和上面"正负面"一节的对应关系）**：
   - 正极方块被冻住 → 发球倒计时暂停（照旧）；**收到球时的"再传一站"是正面效果 → 直接不做，解冻也不补做**（和负极冻住时不发电球同一种处理）；
   - **冻住期间真的充满了** → 正极的"集团回血"记在 `球["pending_full_count"]`（+1），负极的回血记 `pending_effects` 里的 `"charge_heal"`；两者的补做都在 step_physics 的解冻分支里、**必须在 `remove_status(球, "frozen")` 之后**：回血照旧由 `flush_pending_effects` 的返回值决定，正极的集团回血用 `while 球["pending_full_count"] > 0: 减 1 并 heal_positive_group(球)` 逐次补做（按**解冻那一刻**的集团成员算，集团可能已经变了）。
@@ -177,7 +177,7 @@
 ### 正极方块"长大分裂"约定
 
 - 数值全在 `config.py` 的"正极方块长大分裂设置"一节（`POSITIVE_GROW_CHANCE` / `POSITIVE_GROW_AMOUNT` / `POSITIVE_GROW_TIMES` / `POSITIVE_CHILD_SPEED_BONUS` / `POSITIVE_CHILD_SPEED_DECAY`），主程序不用动。
-- **判定入口**：`update_charge_system` 里，正极方块每"产出一次充能球"就把自己记进 `pending_growth_checks`（main() 级列表），等**遍历 `小球列表` 的循环和充能球飞行都走完**再在函数末尾统一调 `try_positive_growth(球)`——因为分裂会往 `小球列表` 里加新方块，不能在遍历它的过程中加。**一次产出不管发了几颗球都只记一次**（用户明确要求：同时连两条导线也只算一次机会）。
+- **判定入口**：`update_charge_system` 里，正极方块每"**定时**产出一次充能球"就把自己记进 `pending_growth_checks`（main() 级列表），等**遍历 `小球列表` 的循环和充能球飞行都走完**再在函数末尾统一调 `try_positive_growth(球)`——因为分裂会往 `小球列表` 里加新方块，不能在遍历它的过程中加。**一次产出不管发了几颗球都只记一次**（用户明确要求：同时连两条导线也只算一次机会）。**"收到球触发的连锁产出"不算**（2026-10-17 用户要求，原因见"充能约定"里那两条）。
 - `try_positive_growth` 只做三件事：掷 `POSITIVE_GROW_CHANCE` 的硬币 → 中了就长大一档（`apply_ball_size(球, 球["hitbox_size"] + POSITIVE_GROW_AMOUNT)`）→ 长满 `POSITIVE_GROW_TIMES` 时先 `apply_ball_size(球, 球["数据"]["size"])`（**尺寸按图鉴初始值复原**，不是减回去）、`grow_count` 清零，再 `spawn_positive_clone(球)`。
 - **`apply_ball_size(球, 新尺寸)`**：以**方块中心**为基准改尺寸（中心不动，看起来从中心往外长），要一起重算的东西：碰撞箱（`hitbox_size` / `width` / `height`）、贴图（从图鉴 `texture` 路径重新加载原图再拉伸）、两张冰染色贴图、烈焰贴图变体、buff栏格子与图标、队伍边框，最后把位置夹回 `活动范围` 内。**血量 / 攻击力 / 质量等其它属性一律不动。**
 - **`build_buff_icons(方块宽度)`**：buff栏"格子边长 + 图标缩放"的算法已抽成这个公用函数，`创建球` 与 `apply_ball_size` 共用一份——以后改格子算法只改它一处，不要在两处各写一遍。
