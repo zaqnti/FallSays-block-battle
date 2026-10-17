@@ -2321,25 +2321,126 @@ def main():
                     return (x, y)
             return None
 
-        def spawn_positive_clone(parent):
+        def faction_pole_members(ball, pole_id):
+            """
+            找出和 ball **同一个阵营**、还活着、而且 id == pole_id 的方块
+            （pole_id 传 "block_positive" 或 "block_negative"）。
+
+            "同一个阵营"就是 球["team"] 相同；**team 为 None 的方块算它自己一个势力**
+            （和"结局判定"里"没有阵营的方块各自算一个势力"完全一致）。
+            """
+            if ball["team"] is None:
+                return [ball] if ball["id"] == pole_id else []
+            return [other for other in 小球列表
+                    if other["id"] == pole_id and other["team"] == ball["team"]]
+
+        def pole_spawn_allowed(parent, pole_id):
+            """
+            判断"这个正极方块长满之后，能不能生成一个 pole_id 方块"
+            （数值在 config 的"电极方块生成上限 / 阵营里程碑奖励"一节）。
+
+            按用户规定的**顺序**逐条判定，全过才算允许：
+                1. **电集团内**同极方块的数量 < 上限（默认 正极 6 / 负极 3）；
+                2. **场上存活的友方**同极方块的数量 < 上限（同上）。
+            注意"上限"是按"数量不超过它"实现的：数量到了上限就不再生成，
+            所以场上永远不会有第 7 个正极 / 第 4 个负极（这样"第一次刚好为 6 / 3"
+            的那个里程碑才成立）。
+
+            返回 True = 可以生成，False = 这次不许生成。
+            """
+            if pole_id == "block_positive":
+                group_limit = config.POSITIVE_SPAWN_GROUP_LIMIT
+                faction_limit = config.POSITIVE_SPAWN_FACTION_LIMIT
+            else:
+                group_limit = config.NEGATIVE_SPAWN_GROUP_LIMIT
+                faction_limit = config.NEGATIVE_SPAWN_FACTION_LIMIT
+            # 判定 1：电集团内（只算导线连着的这一团）同极方块的数量
+            group_count = sum(1 for member in wire_group_members(parent)
+                              if member["id"] == pole_id)
+            if group_count >= group_limit:
+                return False
+            # 判定 2：场上存活的友方同极方块的数量
+            if len(faction_pole_members(parent, pole_id)) >= faction_limit:
+                return False
+            return True
+
+        def update_pole_milestones():
+            """
+            "阵营里程碑奖励"（用户新加的机制，数值在 config 的
+            "电极方块生成上限 / 阵营里程碑奖励"一节）：
+
+                · 某个阵营"场上存活的友方正极方块"**第一次**达到 6 个 →
+                  该阵营**所有已经加入任意电集团**的正极方块**生命上限 +25**；
+                · 某个阵营"场上存活的友方负极方块"**第一次**达到 3 个 →
+                  同上，生命上限 **+20**。
+
+            "已经加入任意电集团" = 这个正极方块身上至少连着一条导线
+            （`wire_distances` 不为空）——只长上限、不加当前生命。
+            每个阵营的每种奖励**只发一次**（记在 main() 级的 milestone_done 里）。
+
+            什么时候调用：方块**生成**之后、方块**死亡**之后、以及开战时各调一次
+            （用户建议的"在生成、死亡的时候判定"，不要每帧都算）。
+            """
+            # 先把"场上还活着的电极方块"按 阵营 + 正/负极 分组数一遍
+            for pole_id, count_needed, hp_bonus, tag in (
+                    ("block_positive", config.POSITIVE_MILESTONE_COUNT,
+                     config.POSITIVE_MILESTONE_HP_BONUS, "正极"),
+                    ("block_negative", config.NEGATIVE_MILESTONE_COUNT,
+                     config.NEGATIVE_MILESTONE_HP_BONUS, "负极")):
+                counted = {}
+                for ball in 小球列表:
+                    if ball["id"] != pole_id:
+                        continue
+                    key = ball["team"] if ball["team"] is not None else "无阵营"
+                    counted[key] = counted.get(key, 0) + 1
+                for faction_key, count in counted.items():
+                    if count < count_needed:
+                        continue
+                    done_key = (pole_id, faction_key)
+                    if done_key in milestone_done:
+                        continue        # 这个阵营的这项奖励已经发过了
+                    milestone_done.add(done_key)
+                    # 发奖：这个阵营里、已经连着导线（= 已在某个电集团里）的正极方块
+                    for ball in 小球列表:
+                        if ball["id"] != "block_positive":
+                            continue
+                        ball_team_key = (ball["team"] if ball["team"] is not None
+                                         else "无阵营")
+                        if ball_team_key != faction_key:
+                            continue
+                        if not ball["wire_distances"]:
+                            continue    # 还没加入任何电集团：领不到这份奖励
+                        ball["max_hp"] += hp_bonus
+                        # 作战记录：生命上限提升（这不是回血，当前生命不变）
+                        battle_record_event(
+                            "{}：友方{}方块第一次达到 {} 个 → {} 生命上限 +{}（现在 {}/{}，当前生命不变）".format(
+                                "阵营里程碑", tag, count_needed,
+                                ball["display_name"], _br_number(hp_bonus),
+                                _br_number(ball["hp"]), _br_number(ball["max_hp"])))
+
+        def spawn_pole_clone(parent, pole_id):
             """
             正极方块"长大满若干次"后调用：在场上随机找个放得下的位置，
-            生成一个全新的正极方块（"长大分裂"机制，见 config 的设置一节）。
+            生成一个全新的电极方块（`pole_id` = "block_positive" 生成正极、
+            "block_negative" 生成负极）。
 
             新方块：
                 · 除阵营外所有属性都是图鉴初始值（尺寸、血量、攻击力、速度……）；
                 · 阵营跟母体一样；
                 · 母体"没有阵营"时：现造一个只属于它们俩的隐藏电极阵营
                   （名字 = 母体的电极名 + 电极阵营后缀），母体和它一起进这个阵营；
-                · 出生时带一段"冲刺速度"（比正常速度快一截，之后逐渐恢复正常）。
+                · 出生时带一段"冲刺速度"（比正常速度快一截，之后逐渐恢复正常，
+                  正极、负极生成的新方块都一样）。
 
-            参数：parent —— 分裂出它的那个正极方块
-            返回：新生成的正极方块；场上实在找不到空位时返回 None（这次不生成）。
+            参数：parent  —— 分裂出它的那个正极方块（母体）
+                  pole_id —— 要生成的方块 id（"block_positive" / "block_negative"）
+            返回：新生成的方块；场上实在找不到空位时返回 None（这次不生成）。
             """
             nonlocal clone_index
             # 新方块按图鉴初始尺寸占位置（"除阵营外所有属性都为初始值"）
-            初始尺寸 = config.小球图鉴["block_positive"]["size"]
-            if config.小球图鉴["block_positive"]["hitbox_type"] == "square":
+            图鉴属性 = config.小球图鉴[pole_id]
+            初始尺寸 = 图鉴属性["size"]
+            if 图鉴属性["hitbox_type"] == "square":
                 初始宽 = 初始高 = 初始尺寸
             else:
                 初始宽 = 初始高 = 初始尺寸 * 2
@@ -2350,12 +2451,13 @@ def main():
                     "{} 想分裂出新方块，但场上找不到空位，这次没有生成".format(
                         parent["display_name"]))
                 return None      # 场上挤满了，这次就不生成（母体照样已经复原）
-            # 显示名字 = 电极名 + "正极" + 编号。编号是全游戏递增的，保证不重名——
+            # 显示名字 = 电极名 + "正极"/"负极" + 编号。编号是全游戏递增的，保证不重名——
             # 绳子的"连接状态"是按显示名字记的，重名会让连接判断出错。
             clone_index += 1
             base_name = parent.get("electrode_parent_name") or parent["display_name"]
-            clone = 创建球(base_name + "正极" + str(clone_index),
-                          position[0], position[1], "block_positive")
+            极名 = "正极" if pole_id == "block_positive" else "负极"
+            clone = 创建球(base_name + 极名 + str(clone_index),
+                          position[0], position[1], pole_id)
             # 继承"来自哪个电极方块"的信息（隐藏阵营胜利时显示的名字要用它）
             clone["electrode_parent_name"] = parent.get("electrode_parent_name")
             if parent["team"] is None:
@@ -2388,12 +2490,40 @@ def main():
             nudge_axis_aligned_direction(clone)   # 正好是正横/正竖时偏一点，防止直线来回
             # 作战记录：分裂出新方块（方块"生成"）
             battle_record_event(
-                "{} 分裂出新的正极方块 **{}**（出生位置 ({}, {})，生命 {}/{}，带 {} 冲刺速度）".format(
-                    parent["display_name"], clone["display_name"],
+                "{} 分裂出新的{}方块 **{}**（出生位置 ({}, {})，生命 {}/{}，带 {} 冲刺速度）".format(
+                    parent["display_name"], 极名, clone["display_name"],
                     _br_number(clone["x"]), _br_number(clone["y"]),
                     _br_number(clone["hp"]), _br_number(clone["max_hp"]),
                     _br_number(config.POSITIVE_CHILD_SPEED_BONUS)))
             return clone
+
+        def spawn_from_positive(parent):
+            """
+            正极方块"长满"之后要生成方块——按用户规定的**顺序**判定：
+
+                1. 先试着生成一个**正极方块**（判定见 pole_spawn_allowed：
+                   电集团内正极 < 6 且 场上存活友方正极 < 6）；
+                2. 正极不通过（或场上没空位）→ 再试着生成一个**负极方块**
+                   （判定：电集团内负极 < 3 且 场上存活友方负极 < 3）；
+                3. 两种都不许 → 这次**不生成**（只是禁用"生成方块"，
+                   正极方块自己"变大 / 体型复原"的效果照旧，不受影响）。
+
+            生成成功后会顺手跑一次 update_pole_milestones（阵营里程碑奖励）。
+            返回：新生成的方块；没生成就返回 None。
+            """
+            for pole_id, tag in (("block_positive", "正极"), ("block_negative", "负极")):
+                if not pole_spawn_allowed(parent, pole_id):
+                    continue        # 这种方块到上限了，试下一种
+                clone = spawn_pole_clone(parent, pole_id)
+                if clone is not None:
+                    update_pole_milestones()   # 生成完立刻查一次里程碑奖励
+                    return clone
+            # 两种都不许生成（或者场上真的挤不下）：这一轮只长大、不生成
+            battle_record_event(
+                "{} 长满 {} 次想生成新方块，但友方正极 / 负极都到上限了，这次不生成"
+                "（它自己变大、体型复原的效果照常）".format(
+                    parent["display_name"], config.POSITIVE_GROW_TIMES))
+            return None
 
         def try_positive_growth(ball):
             """
@@ -2402,7 +2532,7 @@ def main():
                    掷一次硬币，没中就直接返回（什么都不做，体型保持原样）；
                 2. 中了就"长大一次"：尺寸 +POSITIVE_GROW_AMOUNT（碰撞箱、贴图一起
                    变大，质量/血量/攻击力不变），长大次数 +1；
-                3. 长大次数满 POSITIVE_GROW_TIMES（默认 5）时：体型**立刻恢复成图鉴
+                # 3. 长大次数满 POSITIVE_GROW_TIMES（默认 5）时：体型**立刻恢复成图鉴
                    初始尺寸**，长大次数清零，并生成一个同阵营的新正极方块
                    （见 spawn_positive_clone，找不到空位就不生成）。
 
@@ -2426,7 +2556,9 @@ def main():
                     ball["display_name"], config.POSITIVE_GROW_TIMES,
                     _br_number(size_before), _br_number(ball["hitbox_size"])))
                 ball["grow_count"] = 0
-                spawn_positive_clone(ball)
+                # 长满之后按"正极 → 负极 → 都不生成"的顺序试着生成新方块
+                #（只是禁用生成方块；上面"体型复原"的效果照旧、不受影响）
+                spawn_from_positive(ball)
             else:
                 # 还没满：往大里长一档
                 size_before = ball["hitbox_size"]
@@ -3630,6 +3762,9 @@ def main():
             for rope in list(rope_list):
                 if rope["ball_a"] not in 小球列表 or rope["ball_b"] not in 小球列表:
                     remove_rope(rope)
+            # 有电极方块死掉了 → 重新查一次"阵营里程碑奖励 / 生成上限"
+            #（用户建议：只在"生成、死亡"这种事件发生时判定，不用每帧都算）。
+            update_pole_milestones()
             # 顺手清理 碰撞状态 里跟已消失方块有关的记录，
             # 防止记录越攒越多占内存（键里存的是方块对象的编号）。
             live_ids = {id(球) for 球 in 小球列表}
@@ -3708,6 +3843,11 @@ def main():
         # 编号全游戏递增，保证不会和别的方块重名——绳子的"连接状态"是按
         # 显示名字记的，一旦重名，连接/间接连接的判断就会出错。
         clone_index = 0
+
+        # "阵营里程碑奖励"已经发过的记录（见 update_pole_milestones）：
+        # 每个 (哪种极方块, 哪个阵营) 只发一次，存成 {(pole_id, 阵营值), ...}。
+        # 阵营值用 球["team"]，没阵营的用字符串 "无阵营" 代替（字典/set 的键要能哈希）。
+        milestone_done = set()
 
         def spawn_fire_zone(creator, center_x, center_y, from_wall):
             """
@@ -5656,6 +5796,8 @@ def main():
                 partner["electrode_partner"] = None
             小球列表[:] = [b for b in 小球列表 if b is not ball]
             remove_ropes_with_ball(ball)
+            # 有电极方块被回收掉了 → 重新查一次"阵营里程碑奖励 / 生成上限"
+            update_pole_milestones()
             for key in list(碰撞状态):
                 if id(ball) in key:
                     del 碰撞状态[key]
@@ -5745,6 +5887,7 @@ def main():
             charge_ball_list[:] = []  # 正在飞的充能球全部清掉（新方块的充能次数从 0 开始）
             pending_yellow_balls[:] = []  # 还没出发的（排队的）黄球也一起作废
             electric_ball_list[:] = []  # 正在飞的电球也全部清掉（负极方块的加成/电球重新开始）
+            milestone_done.clear()    # "阵营里程碑奖励"的发放记录也清空，新一局可以重新拿
             伤害数字列表[:] = []      # 红色伤害数字全部消失
             回血数字列表[:] = []      # 绿色回血数字全部消失
             accum_time = 0.0          # 物理攒下的时间清零（防止重置后猛跑一步）
@@ -5821,6 +5964,9 @@ def main():
             ai_log("E", "START", len(小球列表))
             # 作战记录：本场从这一刻开始攒记录（抓一份参战方块的初始属性）
             battle_record_begin(小球列表)
+            # 开局也查一次"阵营里程碑奖励"：万一一开局友方就已经凑够 6 个正极 / 3 个负极，
+            # 那"第一次达到"这一刻就是现在（否则因为生成上限已经卡住、永远也发不出来）。
+            update_pole_milestones()
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
