@@ -2216,6 +2216,11 @@ def main():
                 # 冻住时充满一次就 +1，解冻那一刻由 step_physics 的解冻分支
                 # 一次性补做（和负极方块"充满回血"同一种"冻结结束后生效"处理）。
                 "pending_full_count": 0,
+                # 负极方块专属：电球"连发惩罚"名单。每成功发射一颗电球就往里加一条
+                # （值 = 还剩多少秒），每条各减各的、到 0 就删掉（各自恢复）；
+                # 名单里有几条，再发射电球的失败概率就叠加几份
+                # （见 fire_electric_ball / electric_ball_fail_chance）。
+                "electric_heat": [],
                 # ---- 运行日志用 ----
                 # 这个方块的"日志编号"（1、2、3…）：AI 日志里一律用它代替中文名，省地方。
                 "log_id": ai_log_new_id(),
@@ -3690,6 +3695,10 @@ def main():
         # 专属机制）设置"一节里调，主程序不用改。
         # 每颗电球记录：发射者的阵营（判断谁是敌人）、当前位置和方向、
         # 锁定的目标方块、还剩多少秒"锁定追踪"。
+        # 负极方块自己身上还有一个 球["electric_heat"] 列表 = "连发惩罚"：
+        # 每成功发射一颗电球就往里加一条（config.ELECTRIC_BALL_HEAT_SECONDS 秒），
+        # 每条各减各的秒数、到 0 就消失（= 各自恢复），条数越多再发越容易失败
+        #（见 fire_electric_ball / electric_ball_fail_chance）。
         electric_ball_list = []
 
         # ---------- 第八点五九步：准备"正极方块长大分裂"机制 ----------
@@ -4161,6 +4170,24 @@ def main():
             """
             return not (team is not None and ball["team"] == team)
 
+        def electric_ball_fail_chance(shooter):
+            """
+            算这个负极方块"现在想再发一颗电球"的**失败概率**。
+
+            用户新加的连发限制：每**成功**发射一颗电球之后，接下来
+            config.ELECTRIC_BALL_HEAT_SECONDS（默认 0.5 秒）之内想再发，
+            就有 config.ELECTRIC_BALL_HEAT_FAIL_CHANCE（默认 0.4 = 40%）的失败概率；
+            这段时间里又发出去了一颗，就再加 40%（可叠加，最多 100% 必失败）。
+            每一发的惩罚都**各自计时、分开恢复**（见 球["electric_heat"]：里面每一条
+            就是一个还没过期的惩罚，剩下的秒数各算各的）。
+
+            返回 0 ~ 1 的失败概率（0 = 不受限，1 = 这段时间内必失败）。
+            """
+            active = len(shooter["electric_heat"])   # 还没恢复的惩罚条数
+            if active <= 0:
+                return 0.0
+            return min(1.0, active * config.ELECTRIC_BALL_HEAT_FAIL_CHANCE)
+
         def fire_electric_ball(shooter):
             """
             负极方块朝"最近的敌方方块"发射一颗电球。
@@ -4168,11 +4195,24 @@ def main():
             什么时候调用：负极方块在充能加成还没消失时又收到一颗充能球
             （也就是 1.2 秒内第二次收到充能球），见 update_charge_system。
 
+            **连发限制（用户新加的）**：刚发过电球的一小段时间里，再发有概率失败
+            （见 electric_ball_fail_chance）。失败时这颗电球就不出现（这次机会白费），
+            也不会再加新的惩罚；成功才记一条新的惩罚（各自计时、分开恢复）。
+
             参数：
                 shooter —— 发射电球的负极方块
-            返回：无。电球被加进 electric_ball_list，之后每个物理步由
+            返回：True = 真的发射出去了；False = 被连发限制拦下（或没有敌人目标）。
+                  电球被加进 electric_ball_list，之后每个物理步由
                   update_electric_balls 负责推进、判定命中。
             """
+            # ---- 0. 连发限制：刚发过就再发，有概率失败（失败 = 这次不发射） ----
+            fail_chance = electric_ball_fail_chance(shooter)
+            if fail_chance > 0 and random.random() < fail_chance:
+                # 作战记录：发射失败（方便对照"为什么这次没出电球"）
+                battle_record_event(
+                    "{} 想发射电球，但刚连发过（失败概率 {:.0f}%），这次没发出来".format(
+                        shooter["display_name"], fail_chance * 100))
+                return False
             # 发射点 = 负极方块的正中心（和画导线、画充能球用的是同一套坐标）
             shooter_cx = shooter["x"] + shooter["hitbox_width"] / 2.0
             shooter_cy = shooter["y"] + shooter["hitbox_height"] / 2.0
@@ -4192,7 +4232,7 @@ def main():
                     target = ball
             # 场上一个敌人都没有（比如只剩自己这一方了）：没有目标就不发射
             if target is None:
-                return
+                return False
             # ---- 2. 方向 = 从自己中心指向目标中心；两点几乎重合时朝随机方向飞 ----
             dx = (target["x"] + target["hitbox_width"] / 2.0) - shooter_cx
             dy = (target["y"] + target["hitbox_height"] / 2.0) - shooter_cy
@@ -4223,6 +4263,12 @@ def main():
             battle_record_event("{} 发射电球，锁定最近的敌人 {}（伤害 {}）".format(
                 shooter["display_name"], target["display_name"],
                 _br_number(config.ELECTRIC_BALL_DAMAGE)))
+            # ---- 4. 记一条"连发惩罚"：从现在起这段时间内再发有概率失败 ----
+            # 每发一条、各自计时（update_electric_balls 里每步各减 dt，到 0 就删掉），
+            # 所以连发几颗就有几条惩罚同时在跑，各自到点恢复（用户要的"分开恢复"）。
+            if config.ELECTRIC_BALL_HEAT_SECONDS > 0:
+                shooter["electric_heat"].append(config.ELECTRIC_BALL_HEAT_SECONDS)
+            return True
 
         def update_electric_balls(dt):
             """
@@ -4240,6 +4286,15 @@ def main():
             掉血的红色数字不用另外写：主程序每物理步结束会自动对比生命值，
             谁掉血就给谁弹数字（见 step_physics 的"自动检测伤害"一段）。
             """
+            # ---- 0. 连发惩罚计时：每条惩罚各减各的、到 0 就删掉（"分开恢复"） ----
+            # 球["electric_heat"] 里每一条都是"某一次成功发射留下的惩罚，还剩几秒"，
+            # 所以连发 3 颗就是 3 条同时倒计时，最早的先恢复、不会一起清空。
+            # 跟着物理步走（暂停时也停、被冻住时照常走表，和别的冷却一致）。
+            for ball in 小球列表:
+                if not ball["electric_heat"]:
+                    continue                # 没有惩罚的方块直接跳过（绝大多数）
+                left = [t - dt for t in ball["electric_heat"] if t - dt > 0]
+                ball["electric_heat"] = left
             surviving_balls = []   # 这一步结束后还留在场上的电球（消失的不加进来）
             for eb in electric_ball_list:
                 # ---- 1. 追踪：锁定时间内一直转向目标 ----
