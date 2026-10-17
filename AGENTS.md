@@ -200,13 +200,18 @@
 - 数值全在 `config.py` 的"正极方块长大分裂设置"一节（`POSITIVE_GROW_CHANCE` / `POSITIVE_GROW_AMOUNT` / `POSITIVE_GROW_TIMES` / `POSITIVE_CHILD_SPEED_BONUS` / `POSITIVE_CHILD_SPEED_DECAY`）**和"电极方块生成上限 / 阵营里程碑奖励"一节**（`*_SPAWN_*_LIMIT` / `*_MILESTONE_*`），主程序不用动。
 - **判定入口**：`update_charge_system` 里，正极方块每"**定时**产出一次充能球"就把自己记进 `pending_growth_checks`（main() 级列表），等**遍历 `小球列表` 的循环和充能球飞行都走完**再在函数末尾统一调 `try_positive_growth(球)`——因为分裂会往 `小球列表` 里加新方块，不能在遍历它的过程中加。**一次产出不管发了几颗球都只记一次**（用户明确要求：同时连两条导线也只算一次机会）。**"收到球触发的连锁产出"不算**（2026-10-17 用户要求，原因见"充能约定"里那两条）。
 - `try_positive_growth` 只做三件事：掷 `POSITIVE_GROW_CHANCE` 的硬币 → 中了就长大一档（`apply_ball_size(球, 球["hitbox_size"] + POSITIVE_GROW_AMOUNT)`）→ 长满 `POSITIVE_GROW_TIMES` 时先 `apply_ball_size(球, 球["数据"]["size"])`（**尺寸按图鉴初始值复原**，不是减回去）、`grow_count` 清零，再 `spawn_from_positive(球)`（**不是**直接生成，见下面"生成上限"）。**"禁用生成"只拦最后这一步：前面"长大 / 体型复原"照旧，用户明确要求不许因此取消变大效果。**
-- **生成上限（`spawn_from_positive(母体)`）**：按用户规定的**顺序**试，数值在 config 的"电极方块生成上限"一节：
-  1. `pole_spawn_allowed(母体, "block_positive")` 通过 → `spawn_pole_clone(母体, "block_positive")`；
-  2. 不通过（或场上没空位）→ `pole_spawn_allowed(母体, "block_negative")` 通过 → 生成**负极**；
-  3. 都不许 → 什么都不生成（只写一条作战记录）。
+- **生成哪种方块（`spawn_pole_type_by_charge(母体)`，2026-10-18 用户改的规则）**：不再"固定先试正极"，改成**按所在电集团的电荷**抽：
+  - `母体["wire_distances"]` 为空（不在任何电集团里）→ **无法判定电荷 → 直接返回 `"block_positive"`**；
+  - 否则 `charge = wire_group_charge(wire_group_members(母体))`，`p_负极 = clamp((charge - SPAWN_CHARGE_MIN) / (SPAWN_CHARGE_MAX - SPAWN_CHARGE_MIN), 0, 1)`；`random() < p_负极` → 负极，否则正极。所以电荷 ≥ `SPAWN_CHARGE_MAX`(4) 必出负极、≤ `SPAWN_CHARGE_MIN`(-2) 必出正极、正中间(1)是 50/50。
+  - `SPAWN_CHARGE_MAX - SPAWN_CHARGE_MIN <= 0`（配置写反）时退化成"`charge >= max` 就负极"，不会除零崩掉。
+- **生成上限（`spawn_from_positive(母体)`）**：先抽"想要哪一种"，再看数量够不够：
+  1. `pole_spawn_allowed(母体, 抽出来的那种)` 通过 → `spawn_pole_clone(母体, 那种)`；
+  2. 那种不通过（数量到上限、或场上没空位）→ **直接试另一种**（用户明确要求：这时**电荷判定暂时作废、不再重新抽**）；
+  3. 两种都不许 → 什么都不生成（只写一条作战记录）。
   - `pole_spawn_allowed(母体, pole_id)` 两道判定，**都要 `数量 < 上限`**（不是 `≤`，这样"数量不超过 6/3"才成立、场上永远不会有第 7 个正极）：① `wire_group_members(母体)` 里同极方块数量 < `*_SPAWN_GROUP_LIMIT`；② `faction_pole_members(母体, pole_id)` 数量 < `*_SPAWN_FACTION_LIMIT`。
   - `faction_pole_members(球, pole_id)` = 同 `球["team"]`、还活着、id 匹配的方块；**`team` 为 None 时只算它自己**（和"结局判定"里"没阵营各自一个势力"一致）。
   - 生成成功后**立刻**调一次 `update_pole_milestones()`。
+  - **"禁用生成"只拦这一步**：`try_positive_growth` 里前面的"长大 / 体型复原"照旧执行，用户明确要求不许因为到上限就取消变大效果。
 - **阵营里程碑奖励（`update_pole_milestones()` + main() 级 `milestone_done` 集合）**：某阵营存活友方**正极**第一次 ≥ `POSITIVE_MILESTONE_COUNT`(6) → 该阵营里 `wire_distances` 非空（= 已加入任意电集团）的正极方块 `max_hp += POSITIVE_MILESTONE_HP_BONUS`(25)；某阵营存活友方**负极**第一次 ≥ `NEGATIVE_MILESTONE_COUNT`(3) → 同一条 `+NEGATIVE_MILESTONE_HP_BONUS`(20)。**只加 `max_hp`、不加 `hp`**。每个 `(pole_id, 阵营值)` 只发一次（`milestone_done` 记着，`reset_game` 里 `clear()`；没阵营的用字符串 `"无阵营"` 当键）。调用点（用户要求的"只在生成、死亡时判定"）：`spawn_from_positive` 生成成功后、step_physics 清掉死亡方块后、`retire_ball` 回收后、`start_battle`（开局就凑够了也要发）。
 - **`apply_ball_size(球, 新尺寸)`**：以**方块中心**为基准改尺寸（中心不动，看起来从中心往外长），要一起重算的东西：碰撞箱（`hitbox_size` / `width` / `height`）、贴图（从图鉴 `texture` 路径重新加载原图再拉伸）、两张冰染色贴图、烈焰贴图变体、buff栏格子与图标、队伍边框，最后把位置夹回 `活动范围` 内。**血量 / 攻击力 / 质量等其它属性一律不动。**
 - **`build_buff_icons(方块宽度)`**：buff栏"格子边长 + 图标缩放"的算法已抽成这个公用函数，`创建球` 与 `apply_ball_size` 共用一份——以后改格子算法只改它一处，不要在两处各写一遍。
