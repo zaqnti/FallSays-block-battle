@@ -140,7 +140,7 @@
 ### 充能（电极正/负极方块专属）约定
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `POSITIVE_FULL_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `CHARGE_NUM_*`），主程序不用动。
-- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`charge_shield_times`（"充能护盾"本场已经挡下了几次伤害，见下面的"充能护盾"约定）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`charge_dodge_times`（"充能闪避"本场已经成功闪避了几次，见下面的"充能闪避 / 充能护盾"约定）、`shield`（"充能护盾"的护盾点数，任何方块都可能有，0 = 没有护盾）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
 - **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.4 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
   - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1），**当步就出发**。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
   - **黄球** = **一轮只发一颗**：先 `pick_positive_yellow_target(球, exclude_block)` 从"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的其他正极方块**"里 `random.choice` **随机挑一个**（用户规定：不管电集团里有几个正极方块，都只发一颗；一个候选都没有就不发），然后**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
@@ -158,12 +158,14 @@
   - **缓慢恢复**写在 `update_charge_system` 的**第 0 段**：只要概率 < 1 就 `idle += dt`，`idle` 超过 `..._RECOVER_DELAY`（默认 6 秒）后每步 `概率 += ..._RECOVER_SPEED * dt`（默认 0.05/秒），最多回到 1.0。所以概率掉到 0 也不会永久废掉。这一段是"被动爬升"，冻住时照常走。
   - **这个概率只管"到达那次充能"**：`on_charge_ball_arrive` 里的"再传一站（50% 产出）"、以及"穿过充能"（现在是 0，已关闭）都是**另外的效果**，不受它影响。返回 True/False 给调用处决定作战记录怎么写。
 - **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = `trigger_positive_full_heal`、负极 = 自己回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
-- **充能护盾（`try_charge_damage_shield(球, 伤害, 来源)`，2026-10-18 用户新机制，模块级函数）**：
-  - **规则**：电极方块（`block_positive` / `block_negative`）**收到伤害**时，只要 `charge_count ≥ 1`，就有 `config.ELECTRODE_CHARGE_SHIELD_CHANCE`（默认 0.15）的概率**消耗 1 层充能**，让**这一次伤害完全不生效**；每个电极方块每场游戏最多触发 `config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES`（默认 5）次（记在 `球["charge_shield_times"]`，重开一局/方块重建时归 0）。
-  - **函数只做"判定 + 扣充能 + 记账"，自己不扣血**：返回 `True` = 挡下了，调用方**必须不要再扣血**；返回 `False` = 照常扣血。**没抽中时不消耗充能、也不占次数**；非电极方块、没充能层数、次数用满 → 直接返回 False（不抽概率）。
-  - **调用点（6 处，都是"真的会掉血"的地方）**：`apply_burn_tick`（烧伤发作，烧伤层数照常 -1）、解冻代价（thaw_damage + 额外损失）、碰撞伤害 ×2（`collide_damage` 两边各一次，`damage > 0` 才判）、被冻住时又被撞的冰冻额外伤害 ×2、电球命中（`ELECTRIC_BALL_DAMAGE`）。**新增任何掉血机制时记得也接上这道判定**；烈焰升级自己扣的 `hp_cost` 不算"收到伤害"，**不要接**。
-  - 挡下时写一条作战记录（"消耗 1 层充能挡住伤害"）+ 一行 AI 日志 `E SHIELD | 方块i | 剩余充能 | 本场已挡次数`；血量没变，所以 `D` 行不会出现、也不弹红色伤害数字。
-  - 护盾和"充满效果"**共用同一个 `charge_count`**：挡一次就少攒一层（这是机制的代价，不要另开一个独立层数）。
+- **充能闪避 + 充能护盾（2026-10-18 用户新机制，模块级函数；**以前那个"消耗充能挡伤害"现在叫"充能闪避"，"充能护盾"这个名字改给下面的护盾**）**：
+  - **充能闪避 `try_charge_dodge(球, 伤害, 来源, balls)`**：电极方块（`block_positive` / `block_negative`）**收到伤害**时，只要 `charge_count ≥ 1`，就有 `config.ELECTRODE_CHARGE_DODGE_CHANCE`（默认 0.15）的概率**消耗 1 层充能**，让**这一次伤害完全不生效**；每个电极方块每场游戏最多闪避 `config.ELECTRODE_CHARGE_DODGE_MAX_TIMES`（默认 5）次（记在 `球["charge_dodge_times"]`，重开一局/方块重建时归 0）。**没抽中时不消耗充能、也不占次数**；非电极方块、没充能层数、次数用满 → 直接返回 False（不抽概率）。闪避成功写作战记录 + AI 日志 `E DODGE | 方块i | 剩余充能 | 本场已闪避次数`；血量没变，所以 `D` 行不会出现、也不弹红色伤害数字。
+  - **充能护盾 `grant_charge_shield(球, balls)`**（闪避成功时自动调用）：从 `球["connection_distances"]` 里 `== 1`（**直接连接**，任意绳子都算；间接连接 > 1 不算）的、仍在 `balls` 里的方块中 `random.choice` **随机挑一个**，给它 `shield += config.CHARGE_SHIELD_PER_DODGE`（默认 20）。没有直接相连的方块 → 不发（闪避本身照常生效）。发放时写作战记录 + AI 日志 `E SHIELD | 方块i | 变化量(+20) | 当前护盾`。
+  - **护盾规则**：`球["shield"]` 是"额外的血"，**先扣护盾、护盾扣完剩下的才扣生命**，护盾没扣完之前不会死；护盾不会自动消失，只有受伤才消耗；任何方块都可能有（只要和电极方块直接相连）；重开一局/方块重建归 0。
+  - **统一入口 `apply_damage_to_ball(球, 伤害, 来源, balls)`**（模块级）：**闪避 → 护盾 → 生命**，返回这次真正从 `hp` 扣掉多少。**所有掉血的地方都必须走它**，不要再各写一份 `if not dodge: hp -= damage`。顺序上**闪避优先于护盾**：闪避成功时这次伤害直接没了、护盾一点不消耗。
+  - **调用点（6 处）**：`apply_burn_tick`（烧伤发作，烧伤层数照常 -1；函数签名因此变成 `apply_burn_tick(球, balls)`，`flush_pending_effects(球, balls)` 也一样带上名单）、解冻代价（thaw_damage + 额外损失）、碰撞伤害 ×2（`collide_damage` 两边各一次）、被冻住时又被撞的冰冻额外伤害 ×2、电球命中（`ELECTRIC_BALL_DAMAGE`）。**新增任何掉血机制时记得也接上它**；烈焰升级自己扣的 `hp_cost` 不算"收到伤害"，**不要接**。
+  - **显示**：画血条那一段在血条**外侧**（血条在上方就画在血条上方，血条被挤到方块下方就画在下方）多画一条蓝色护盾条——宽度 = 血条宽度，高度 = `SHIELD_BAR_HEIGHT`（更细），填充比例 = `护盾 ÷ 最大生命`（x 点护盾和 x 点生命一样长），超过最大生命画满；`shield <= 0` 不画。相关 config：`SHIELD_BAR_HEIGHT` / `SHIELD_BAR_GAP` / `SHIELD_BAR_BORDER_WIDTH` / `SHIELD_BAR_FILL_COLOR` / `SHIELD_BAR_BORDER_COLOR`。
+  - 闪避和"充满效果"**共用同一个 `charge_count`**：闪避一次就少攒一层（这是机制的代价，不要另开一个独立层数）。
 - **`on_charge_ball_arrive(终点, 发球方块)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_block=发球方块)`，实现"B 不会把新球发回给 A"：**黄球目标里跳过"这颗球是谁发的"**；蓝球照发、不受排除影响）。**这一轮连锁产出不记 `pending_growth_checks`（不算长大机会）**，见下一条。
 - **正极方块"充满效果" = 给整个电集团的正极方块回血**（用户明确要求，**不是**"快速连发几颗球"——那套旧代码已经删掉了，见本节末尾）：`trigger_positive_full_heal(球)`（负责冻结的记账/延迟）→ `heal_positive_group(球)`：遍历 `wire_group_members(球)`（**只认导线**），只要成员 `id == "block_positive"` 且没满血，就 `hp = min(max_hp, hp + config.POSITIVE_FULL_HEAL)`（默认 10）。**负极少回、别的电集团的正极也不回**；绿色回血数字由 step_physics 的"自动检测回血"统一弹出，不用另外写。
 - **`pending_growth_checks` 必须是 main() 级的列表**（不是 `update_charge_system` 的局部变量）：判定统一写在 `update_charge_system` 的最后一段，而"定时产出"写在同一个函数的第 1 段；`update_charge_system` 开头清空、末尾统一 `try_positive_growth`。**只有"定时产出"（第 1 段）会记进这个名单**，`on_charge_ball_arrive` 里的连锁产出**不记**。
@@ -254,6 +256,7 @@
 
 画面各元素从下到上的绘制优先级固定为：
 **地面（白色平台）→ 特殊地面召唤物（火焰区等）→ 方块 → 四周的墙壁 → buff栏（状态图标栏）→ 血条（最顶层）**。
+护盾条（"充能护盾"的蓝色细条）和血条在**同一层**、紧贴着血条外侧画（先画护盾条、再画血条），不影响这个顺序。
 也就是说：血条永远挡住所有元素；buff 图标盖在墙壁上、不会被墙挡住；方块贴图伸进墙壁的部分会被墙盖住，看起来像"被墙挡在场上"；火焰区等地面召唤物画在地面之上、方块之下。修改绘制逻辑时保持这个顺序，不要随意调整。
 
 ### 窗口结构约定

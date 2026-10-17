@@ -198,12 +198,18 @@
           方块扣 config.ELECTRIC_BALL_DAMAGE 点生命后自己消失，碰到墙壁
           立刻消失；队友（含搭档极方块）不算敌人，电球直接穿过去。
           数值全在 config.py 的"电球（电极负极方块专属机制）设置"里调。
-        - 充能护盾（2026-10-18 新机制）：电极方块**收到伤害**时，如果身上还带着
-          充能层数，就有 config.ELECTRODE_CHARGE_SHIELD_CHANCE（默认 15%）的概率
-          **消耗 1 层充能**、让这一次伤害完全无效；每个电极方块每场游戏最多触发
-          config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES（默认 5）次。
-          碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定
-          （函数 = try_charge_damage_shield）。
+        - 充能闪避（2026-10-18 新机制，原名"充能护盾"）：电极方块**收到伤害**时，
+          如果身上还带着充能层数，就有 config.ELECTRODE_CHARGE_DODGE_CHANCE（默认 15%）
+          的概率**消耗 1 层充能**、让这一次伤害完全无效；每个电极方块每场游戏最多
+          闪避 config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次。
+          碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定。
+        - 充能护盾（2026-10-18 新机制，**闪避成功后发的"护盾"**）：电极方块闪避成功时，
+          给"和它**直接连接**（连接距离 1）的一个方块"加 config.CHARGE_SHIELD_PER_DODGE
+          （默认 20）点护盾；方块受到伤害时**先扣护盾**、护盾扣完剩下的才扣生命
+          （闪避优先于护盾）。有护盾时血条上方多画一条蓝色护盾条（长度同血条、更细，
+          按 护盾 ÷ 最大生命 的比例填充）。
+          这两个机制的数值都在 config.py 的"充能闪避 / 充能护盾设置"里调；
+          统一入口 = apply_damage_to_ball（闪避 → 护盾 → 生命）。
 
 方块的一切数值属性（初速度、大小、颜色、质量、生命、攻击）都在 config.py 里。
 主程序只负责"随机方向"、"撞墙反向"和"碰撞（速度）结算"这三件事。
@@ -1420,59 +1426,157 @@ def queue_pending_effect(ball, effect):
         ball["pending_effects"].append(effect)
 
 
-def try_charge_damage_shield(ball, damage, source):
+def try_charge_dodge(ball, damage, source, balls):
     """
-    电极方块"充能护盾"（数值在 config 的"电极方块充能护盾设置"一节）：
+    电极方块"充能闪避"（2026-10-18 新机制；数值在 config 的
+    "电极方块充能闪避设置"一节。**这个机制以前叫"充能护盾"，现在改名"充能闪避"**，
+    "充能护盾"这个名字留给下面真正加护盾的那条机制）：
 
         电极方块（正极 block_positive / 负极 block_negative）**收到伤害**时，
         如果身上还带着充能层数（charge_count ≥ 1），就有
-        ELECTRODE_CHARGE_SHIELD_CHANCE（默认 15%）的概率**消耗 1 层充能**，
+        ELECTRODE_CHARGE_DODGE_CHANCE（默认 15%）的概率**消耗 1 层充能**，
         让**这一次伤害完全不生效**（一点血都不掉）。
         每个电极方块**每场游戏最多触发
-        ELECTRODE_CHARGE_SHIELD_MAX_TIMES（默认 5）次**。
+        ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次**。
 
-    这个函数只负责"判定 + 扣充能 + 记账"，**自己不扣血**：
+    这个函数只负责"判定 + 扣充能 + 记账 + 发护盾"，**自己不扣血**：
     返回 True 的调用方**不要再扣血**；返回 False 的调用方照常扣血。
+    （统一的处理入口是 apply_damage_to_ball，一般不用直接调它。）
+
+    **闪避成功之后**还会调 grant_charge_shield：给"和它直接相连的一个方块"
+    加 20 点护盾（那就是"充能护盾"机制）。
 
     参数：
         ball   —— 受到伤害的方块
         damage —— 这次本来要扣掉的生命值（只用来写作战记录，不参与概率计算）
         source —— 这次伤害来源的中文说明（例："被普通方块A1撞中"、"电球"）
-    返回：True = 这次伤害被充能挡下了；False = 没挡下（照常掉血）。
+        balls  —— 场上所有方块（主程序的 小球列表；发护盾时要在里面找直连方块）
+    返回：True = 这次伤害被闪避掉了；False = 没闪避（照常掉血）。
 
     注意：
-        · 非电极方块、没有充能层数、本场已经挡满 5 次 → 直接返回 False（不抽概率）；
-        · **没抽中时不消耗充能、也不占次数**（只有真的挡下了才记账）；
-        · 被挡下的伤害不弹红色伤害数字（血量没变），只写一条作战记录 + 一行 AI 日志；
-        · 护盾和"充满效果"共用同一个充能层数：挡一次伤害就少攒一层，会拖慢攒满。
+        · 非电极方块、没有充能层数、本场已经闪避满 5 次 → 直接返回 False（不抽概率）；
+        · **没抽中时不消耗充能、也不占次数**（只有真的闪避了才记账）；
+        · 被闪避掉的伤害不弹红色伤害数字（血量没变），只写作战记录 + 一行 AI 日志；
+        · 闪避和"充满效果"共用同一个充能层数：闪避一次就少攒一层，会拖慢攒满。
     """
     if ball["id"] not in ("block_positive", "block_negative"):
         return False
     if damage <= 0:
-        return False                 # 本来就不掉血：没什么可挡的（不抽概率、不消耗充能）
-    max_times = config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES
-    if ball["charge_shield_times"] >= max_times:
-        return False                 # 这场已经挡满了 5 次：不再触发
+        return False                 # 本来就不掉血：没什么可躲的（不抽概率、不消耗充能）
+    max_times = config.ELECTRODE_CHARGE_DODGE_MAX_TIMES
+    if ball["charge_dodge_times"] >= max_times:
+        return False                 # 这场已经闪避满 5 次了：不再触发
     if ball["charge_count"] < 1:
-        return False                 # 身上没有充能层数：没法挡
-    if random.random() >= config.ELECTRODE_CHARGE_SHIELD_CHANCE:
+        return False                 # 身上没有充能层数：没法闪避
+    if random.random() >= config.ELECTRODE_CHARGE_DODGE_CHANCE:
         return False                 # 这次没抽中：不消耗充能、也不占次数
     # ---- 触发：消耗 1 层充能，这次伤害无效 ----
     ball["charge_count"] -= 1
-    ball["charge_shield_times"] += 1
+    ball["charge_dodge_times"] += 1
     battle_record_event(
-        "{}：**消耗 1 层充能挡住伤害**（{} 的 {} 点伤害无效；剩余充能 {}，本场还能挡 {} 次）".format(
+        "{}：**消耗 1 层充能闪避**（{} 的 {} 点伤害无效；剩余充能 {}，本场还能闪避 {} 次）".format(
             ball["display_name"], source, _br_number(damage),
             _br_number(ball["charge_count"]),
-            max_times - ball["charge_shield_times"]))
-    # AI 日志：E 行 SHIELD = 充能抵消了一次伤害（血量没变，所以 D 行不会出现）。
-    # 字段：方块编号 | 剩余充能 | 本场已挡次数
-    ai_log("E", "SHIELD", ball.get("log_id", 0),
-           _br_number(ball["charge_count"]), ball["charge_shield_times"])
+            max_times - ball["charge_dodge_times"]))
+    # AI 日志：E 行 DODGE = 充能闪避成功（血量没变，所以 D 行不会出现）。
+    # 字段：方块编号 | 剩余充能 | 本场已闪避次数
+    ai_log("E", "DODGE", ball.get("log_id", 0),
+           _br_number(ball["charge_count"]), ball["charge_dodge_times"])
+    # 闪避成功 → 给"直接相连的一个方块"发 20 点护盾（"充能护盾"机制）
+    grant_charge_shield(ball, balls)
     return True
 
 
-def apply_burn_tick(ball):
+def grant_charge_shield(ball, balls):
+    """
+    "充能护盾"的发放（2026-10-18 新机制，数值在 config 的"充能护盾设置"一节）：
+
+        电极方块"充能闪避"成功之后调用：从"和它**直接连接**"（连接距离 1，
+        任意绳子都算：导线、普通绳子都行）的方块里**随机挑一个**，给它加
+        config.CHARGE_SHIELD_PER_DODGE（默认 20）点**护盾**。
+
+    "直接连接"看的是 球["connection_distances"]（沿所有绳子算的那份，
+    就是"连接距离"的本体），值 == 1 的才是直接连接；间接连接（> 1）不算。
+    自己没有直接相连的方块（比如孤零零一个）→ 这次不发护盾（闪避本身照样生效）。
+
+    参数：ball  —— 闪避成功的那个电极方块
+          balls —— 场上所有方块（主程序的 小球列表；在里面找"直接相连的方块"）
+    返回：拿到护盾的那个方块；没有可发的就返回 None。
+    """
+    connected = ball["connection_distances"]
+    candidates = [other for other in balls
+                  if other is not ball and connected.get(id(other)) == 1]
+    if not candidates:
+        # 作战记录：闪避成功、但旁边没有直接相连的方块，这次护盾没发出去
+        battle_record_event(
+            "{} 消耗充能闪避成功，但它没有直接相连的方块，这次不发护盾".format(
+                ball["display_name"]))
+        return None
+    target = random.choice(candidates)
+    shield_before = target["shield"]
+    target["shield"] = shield_before + config.CHARGE_SHIELD_PER_DODGE
+    # 作战记录：护盾发放（写明是谁的闪避发给谁的）
+    battle_record_event(
+        "{} 的闪避顺带给了直接相连的 {} **{} 点护盾**（{} → {}）".format(
+            ball["display_name"], target["display_name"],
+            _br_number(config.CHARGE_SHIELD_PER_DODGE),
+            _br_number(shield_before), _br_number(target["shield"])))
+    # AI 日志：E 行 SHIELD = 护盾变化（正数 = 获得）；字段：方块编号 | 变化量 | 当前护盾
+    ai_log("E", "SHIELD", target.get("log_id", 0),
+           ai_log_signed_number(config.CHARGE_SHIELD_PER_DODGE),
+           _br_number(target["shield"]))
+    return target
+
+
+def apply_damage_to_ball(ball, damage, source, balls):
+    """
+    "一个方块受到一次伤害"的统一处理（**所有会掉血的地方都必须走这里**）：
+
+        1. **充能闪避**（只有电极方块有）：15% 概率消耗 1 层充能、这次伤害无效，
+           闪避成功还会给"和它直接相连的一个方块"发 20 点护盾（见 grant_charge_shield）；
+        2. **充能护盾**：如果这个方块身上有护盾，**先扣护盾**；
+        3. 护盾扣完还剩的伤害，才**扣生命**（hp）。
+
+    为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
+    碰撞 / 冰冻额外伤害 / 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏。
+
+    参数：
+        ball   —— 受到伤害的方块
+        damage —— 这次本来要扣掉的生命值（> 0 才处理）
+        source —— 这次伤害来源的中文说明（写作战记录用）
+        balls  —— 场上所有方块（主程序的 小球列表；闪避发护盾时要用）
+    返回：这次**真正从 hp 里扣掉**了多少（0 = 一点血都没掉）。
+         调用方照常用 battle_record_hp 记录生命变化（没掉血时它自己会跳过）。
+    """
+    if damage <= 0:
+        return 0
+    # 1. 充能闪避：成功的这次伤害直接无效（护盾不会被消耗）
+    if try_charge_dodge(ball, damage, source, balls):
+        return 0
+    # 2. 充能护盾：先扣护盾
+    shield = ball["shield"]
+    remaining = damage
+    if shield > 0:
+        absorbed = min(shield, damage)
+        ball["shield"] = shield - absorbed
+        remaining = damage - absorbed
+        # 作战记录：护盾挡下多少、剩下多少
+        battle_record_event(
+            "{} 的**护盾**挡下 {} 点伤害（护盾 {} → {}），{}".format(
+                ball["display_name"], _br_number(absorbed),
+                _br_number(shield), _br_number(ball["shield"]),
+                "剩下的 {} 点照常扣生命".format(_br_number(remaining))
+                if remaining > 0 else "这次伤害全被护盾吃掉了"))
+        # AI 日志：E 行 SHIELD = 护盾变化（负数 = 被伤害消耗）；字段：方块编号 | 变化量 | 当前护盾
+        ai_log("E", "SHIELD", ball.get("log_id", 0),
+               ai_log_signed_number(-absorbed), _br_number(ball["shield"]))
+    # 3. 护盾顶不住的才扣生命
+    if remaining > 0:
+        ball["hp"] -= remaining
+    return remaining
+
+
+def apply_burn_tick(ball, balls):
     """
     烧伤"烧一次"的结算：层数 -1、扣血、第 3 次升级的回血、烧完自动结束。
 
@@ -1481,6 +1585,8 @@ def apply_burn_tick(ball):
     两边必须走同一套算法，不能各写一份（检查报告 M2）。
 
     参数：ball —— 带着烧伤状态的方块（没带烧伤就直接返回）。
+          balls —— 场上所有方块（主程序的 小球列表；受伤结算要传给
+                   apply_damage_to_ball，闪避发护盾时要用）
     """
     burn = get_status(ball, "burn")
     if burn is None:
@@ -1491,16 +1597,15 @@ def apply_burn_tick(ball):
     # 火焰方块（block_fire）免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
     if ball["id"] != "block_fire":
         烧伤伤害 = params["level"] * burn_def["coef"]   # 这次要掉的血 = 等级 × 烧伤系数
-        # 电极方块"充能护盾"：可能消耗 1 层充能把这一次烧伤伤害整个挡掉
-        #（层数照常 -1：护盾挡的是"伤害"，不是烧伤本身）
-        if not try_charge_damage_shield(ball, 烧伤伤害, "烧伤发作"):
-            ball["hp"] -= 烧伤伤害
-            battle_record_hp(
-                ball, hp_before,
-                "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
-                    _br_number(params["level"]),
-                    _br_number(burn_def["coef"]),
-                    _br_number(params["stacks"] - 1)))
+        # 统一走"闪避 → 护盾 → 生命"的结算（闪避/护盾可能把这次伤害吃掉）
+        #（层数照常 -1：闪避和护盾挡的是"伤害"，不是烧伤本身）
+        apply_damage_to_ball(ball, 烧伤伤害, "烧伤发作", balls)
+        battle_record_hp(
+            ball, hp_before,
+            "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
+                _br_number(params["level"]),
+                _br_number(burn_def["coef"]),
+                _br_number(params["stacks"] - 1)))
     params["stacks"] -= 1                                  # 层数 -1
     # 烈焰升级第 3 次的效果：烧伤层数每次 -1 就回 burn_heal_hp 点生命
     if ball["burn_heal_hp"] > 0:
@@ -1534,11 +1639,13 @@ def validate_polarity_settings():
         skill_polarity(caster_id)
 
 
-def flush_pending_effects(ball):
+def flush_pending_effects(ball, balls):
     """
     方块**刚解冻那一刻**调用：把冻住期间欠下的"延迟生效"效果补做一遍。
 
-    参数：ball —— 刚刚解冻的方块
+    参数：ball  —— 刚刚解冻的方块
+          balls —— 场上所有方块（主程序的 小球列表；补做的烧伤要走
+                   apply_burn_tick，它需要这个名单）
     返回：True = 这次还欠着一个"充能充满回血"（调用方负责真的把血加上，
           因为"回血多少、怎么加"那套算法写在 main() 里的充能机制旁边）；
           False = 没有这笔账。
@@ -1572,7 +1679,7 @@ def flush_pending_effects(ball):
     # ---- 3.5 欠下的"烧伤烧一次"（polarity = "delay" 的烧伤）：现在补烧 ----
     # 冻住期间倒计时照走，但到点先不烧、只记一笔；解冻这一刻按同样的算法烧一次。
     for _ in range(effects.count("burn_tick")):
-        apply_burn_tick(ball)
+        apply_burn_tick(ball, balls)
     # ---- 4. 欠下的"烈焰升级"：把冻住期间够条件但没做的升级补上 ----
     #（这里 ball 已经不带着 frozen 状态了，所以一定做得成）
     if "flame_upgrade" in effects:
@@ -2441,10 +2548,18 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
-                # charge_shield_times = "充能护盾"本场已经触发了多少次（用一层充能挡一次伤害）：
-                #   只有正/负极方块会用到，上限 = config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES
-                #   （默认 5 次）；到上限就不再挡。方块重建（重置/重新生成）时归 0。
-                "charge_shield_times": 0,
+                # charge_dodge_times = "充能闪避"本场已经成功触发了几次
+                #   （用一层充能闪掉一次伤害）：只有正/负极方块会用到，
+                #   上限 = config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5 次）；
+                #   到上限就不再闪避。方块重建（重置/重新生成）时归 0。
+                "charge_dodge_times": 0,
+                # shield = "充能护盾"的护盾点数（2026-10-18 新机制）：
+                #   · 电极方块"充能闪避"成功时，会给"和它直接相连的一个方块"加
+                #     config.CHARGE_SHIELD_PER_DODGE（默认 20）点护盾，存在这个字段里；
+                #   · 受到伤害时**先扣护盾**，护盾扣完剩下的才扣生命（见 apply_damage_to_ball）；
+                #   · 护盾不会自己消失，只有受伤才消耗；任何方块都可能是 0（= 没有护盾），
+                #     有护盾时血条上方会多画一条蓝色护盾条（见画血条那一段）。
+                "shield": 0,
                 # yellow_charge_chance = 这个正极方块"接收黄色充能球时，这一次真的能充上"的概率：
                 #   初始 = config.POSITIVE_YELLOW_CHARGE_CHANCE_START（默认 1.0）；
                 #   每**成功**充上一次就减去 config.POSITIVE_YELLOW_CHARGE_CHANCE_STEP（默认 0.05）；
@@ -3454,10 +3569,8 @@ def main():
                         额外损失 = 额外比例 * 球["max_hp"]
                         thaw_hp_before = 球["hp"]
                         thaw_damage_total = params["thaw_damage"] + 额外损失
-                        # 电极方块"充能护盾"：可能消耗 1 层充能把这次解冻代价整个挡掉
-                        if not try_charge_damage_shield(
-                                球, thaw_damage_total, "解冻代价"):
-                            球["hp"] -= thaw_damage_total
+                        # 统一走"闪避 → 护盾 → 生命"的结算
+                        apply_damage_to_ball(球, thaw_damage_total, "解冻代价", 小球列表)
                         # 作战记录：解冻代价（基础损失 + 被冰块撞的次数带来的额外损失）
                         battle_record_hp(
                             球, thaw_hp_before,
@@ -3473,7 +3586,7 @@ def main():
                         # 自动弹出绿色数字，不用另外写。
                         # 返回 True 表示"还欠一次充能充满回血"，在这里按和
                         # 充能机制完全相同的算法加上（不会超过最大生命）。
-                        if flush_pending_effects(球):
+                        if flush_pending_effects(球, 小球列表):
                             if 球["hp"] < 球["max_hp"]:
                                 thaw_heal_before = 球["hp"]
                                 球["hp"] = min(球["max_hp"],
@@ -3587,7 +3700,7 @@ def main():
                             params["tick_timer"] = burn_interval   # 重置倒计时
                             # 烧一次（扣血 / 层数 -1 / 第 3 次升级回血 / 烧完结束）
                             # 都统一走 apply_burn_tick，解冻补做时用的是同一份算法。
-                            apply_burn_tick(球)
+                            apply_burn_tick(球, 小球列表)
 
                 # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
                 # 注意：这里没有任何摩擦力，速度不会自己变小
@@ -3919,20 +4032,16 @@ def main():
                         a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
                         # b 打 a：若 a 在 b 的背面，b 的伤害减半
                         a_collide_damage = collide_damage(b, a, b_vx0, b_vy0)
-                        # 电极方块"充能护盾"：可能消耗 1 层充能把这次碰撞伤害整个挡掉
-                        if a_collide_damage > 0 and try_charge_damage_shield(
-                                a, a_collide_damage,
-                                "被{}撞中".format(b["display_name"])):
-                            a_collide_damage = 0
-                        a["hp"] -= a_collide_damage
+                        # 统一走"闪避 → 护盾 → 生命"的结算
+                        apply_damage_to_ball(a, a_collide_damage,
+                                             "被{}撞中".format(b["display_name"]),
+                                             小球列表)
                         b_hp_before = b["hp"]
                         # a 打 b：若 b 在 a 的背面，a 的伤害减半
                         b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
-                        if b_collide_damage > 0 and try_charge_damage_shield(
-                                b, b_collide_damage,
-                                "被{}撞中".format(a["display_name"])):
-                            b_collide_damage = 0
-                        b["hp"] -= b_collide_damage
+                        apply_damage_to_ball(b, b_collide_damage,
+                                             "被{}撞中".format(a["display_name"]),
+                                             小球列表)
                         # 作战记录：碰撞伤害（写明是被谁撞的）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
                             b["display_name"]))
@@ -3943,21 +4052,21 @@ def main():
                         if has_status(b, "frozen") and not has_status(a, "frozen"):
                             b_hp_before = b["hp"]
                             freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            # 同上：电极方块可能用充能挡掉这次冰冻额外伤害
-                            if not try_charge_damage_shield(
-                                    b, freeze_extra_damage,
-                                    "被冻住时又被{}撞中".format(a["display_name"])):
-                                b["hp"] -= freeze_extra_damage
+                            # 同上：闪避 / 护盾都照常生效
+                            apply_damage_to_ball(
+                                b, freeze_extra_damage,
+                                "被冻住时又被{}撞中".format(a["display_name"]),
+                                小球列表)
                             battle_record_hp(b, b_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  a["display_name"]))
                         elif has_status(a, "frozen") and not has_status(b, "frozen"):
                             a_hp_before = a["hp"]
                             freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            if not try_charge_damage_shield(
-                                    a, freeze_extra_damage,
-                                    "被冻住时又被{}撞中".format(b["display_name"])):
-                                a["hp"] -= freeze_extra_damage
+                            apply_damage_to_ball(
+                                a, freeze_extra_damage,
+                                "被冻住时又被{}撞中".format(b["display_name"]),
+                                小球列表)
                             battle_record_hp(a, a_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  b["display_name"]))
@@ -4938,18 +5047,17 @@ def main():
                     electric_damage = config.ELECTRIC_BALL_DAMAGE
                     electric_source = "被 {} 的电球击中".format(
                         eb.get("owner_name", "负极方块"))
-                    # 电极方块"充能护盾"：可能消耗 1 层充能把这次电球伤害整个挡掉
-                    #（被挡下也算"命中"，电球照样消失，见下面的说明）
-                    if not try_charge_damage_shield(
-                            hit_ball, electric_damage, electric_source):
-                        electric_hp_before = hit_ball["hp"]
-                        hit_ball["hp"] -= electric_damage
-                        # 作战记录：电球命中（伤害 + 原因 + 电球消失）
-                        battle_record_hp(
-                            hit_ball, electric_hp_before,
-                            "{}（电球伤害 {}）".format(
-                                electric_source,
-                                _br_number(electric_damage)))
+                    # 统一走"闪避 → 护盾 → 生命"的结算
+                    #（被闪避 / 被护盾吃掉也算"命中"，电球照样消失，见下面的说明）
+                    electric_hp_before = hit_ball["hp"]
+                    apply_damage_to_ball(hit_ball, electric_damage,
+                                         electric_source, 小球列表)
+                    # 作战记录：电球命中（伤害 + 原因 + 电球消失）
+                    battle_record_hp(
+                        hit_ball, electric_hp_before,
+                        "{}（电球伤害 {}）".format(
+                            electric_source,
+                            _br_number(electric_damage)))
                     battle_record_event("{} 的电球命中后消失了".format(
                         eb.get("owner_name", "负极方块")))
                     continue
@@ -7400,8 +7508,36 @@ def main():
                 bar_y = 球["y"] * superscale - bar_gap - bar_height
                 # 如果方块太靠上、头顶没地方放血条（会被窗口上边切掉），
                 # 就自动改放到方块正下方，保证血条始终能完整显示。
+                bar_flipped = False
                 if bar_y < 0:
                     bar_y = 球["y"] * superscale + 球["hitbox_height"] * superscale + bar_gap
+                    bar_flipped = True
+                # ---- 0. 充能护盾条（"充能护盾"机制，2026-10-18）：----
+                #      画在血条**外侧**（血条在方块上方就画在血条上方；血条被挤到
+                #      方块下方就画在血条下面），只有护盾 > 0 才画。
+                #      长度：和血条一样宽、但更细（SHIELD_BAR_HEIGHT）；
+                #      填充：按"护盾 ÷ 最大生命"的比例（x 点护盾画出来和 x 点生命一样长），
+                #      护盾超过最大生命就画满整条；颜色/粗细都在 config 的
+                #      "护盾条显示设置"一节里调。
+                #      护盾条只是画面，没有碰撞箱，不影响任何碰撞判定。
+                shield = 球["shield"]
+                if shield > 0:
+                    shield_height = max(1, int(round(config.SHIELD_BAR_HEIGHT * superscale)))
+                    shield_gap = config.SHIELD_BAR_GAP * superscale
+                    if bar_flipped:
+                        shield_y = bar_y + bar_height + shield_gap
+                    else:
+                        shield_y = bar_y - shield_gap - shield_height
+                    shield_ratio = max(0.0, min(1.0, shield / 球["max_hp"]))
+                    shield_fill = int(bar_width * shield_ratio)
+                    if shield_fill > 0:
+                        pygame.draw.rect(internal_screen, config.SHIELD_BAR_FILL_COLOR,
+                                         (bar_x, shield_y, shield_fill, shield_height))
+                    shield_border = max(
+                        1, int(round(config.SHIELD_BAR_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen, config.SHIELD_BAR_BORDER_COLOR,
+                                     (bar_x, shield_y, bar_width, shield_height),
+                                     shield_border)
                 # 当前生命占最大生命的比例（0.0 到 1.0，用 max/min 夹住防越界）
                 hp_ratio = max(0.0, min(1.0, 球["hp"] / 球["max_hp"]))
                 # 绿色填充部分的宽度：生命越低，右侧空白越多
