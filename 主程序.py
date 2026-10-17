@@ -7,14 +7,18 @@
        窗口下半部分是"面板"（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2），
        只铺淡灰色基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）；战斗效果（方块、火焰区、墙壁）
        不会越过下墙进入面板，只有血条、buff栏、伤害/回血数字可以穿过下墙
-       显示在面板里。面板还放了两样操作/信息控件：
+       显示在面板里。面板一共放了六样操作/信息控件：
        左上角 = "暂停/继续"按钮（点一下整场比赛冻结，再点一下恢复，
        开局前和打完后的按钮是灰色不可点的），
        右上角 = 比赛计时器（点"开始游戏"时从 00:00.00 开始走，
-       暂停时停住，战斗结束停在最终数值，格式 分:秒，秒精确到 0.01 秒）。
-       两者的大小、颜色、文字全在 config.py 的
-       "面板：计时器与暂停按钮设置"里调。
-    2. 平台左侧有一个初始方块（block_1）。
+       暂停时停住，战斗结束停在最终数值，格式 分:秒，秒精确到 0.01 秒），
+       右下角 = "重置"按钮，面板正中间 = "记录本次作战"按钮，
+       左下角 = "创建方块"按钮（图鉴编辑器），它上方 = "创建绳子"按钮。
+       它们的大小、颜色、文字全在 config.py 的
+       "面板：比赛计时器设置"、"面板：暂停按钮设置"、"面板：重置按钮设置"、
+       "面板：创建方块按钮（图鉴编辑器）设置"、"面板：作战记录按钮设置"
+       和"面板：创建绳子按钮（绳子连接编辑器）设置"里调。
+    2. 平台上有参战名单里的若干个初始方块（名单在 main() 里，格式见 help.md）。
     3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
     4. 鼠标移到判定区里，文字变暗；鼠标在判定区里左键点击，文字消失。
     5. 点击后初始方块朝随机方向获得一个较慢的初速度，开始运动。
@@ -96,17 +100,17 @@
         所有大小/开关在 config.py 的"buff栏（状态图标栏）设置"里调。
 
 15. 烧伤（burn）状态：带"等级 + 层数"的持续掉血状态。每过 config 的
-        tick_interval 秒（默认 2 秒）烧一次：扣 等级 × 烧伤系数 的血、层数 -1，
+        tick_interval 秒（默认 1.2 秒）烧一次：扣 等级 × 烧伤系数 的血、层数 -1，
         层数烧完自动结束。烧伤图标和普通 buff 一样进"buff栏（状态图标栏）"，
         但在格子里占得比普通状态图标更大（格子边长 × config.BURN_ICON_GRID_RATIO，
-        默认 1.4 倍），并在图标上叠两个小数字：左下角 = 等级、右下角 = 层数
+        默认 1.5 倍），并在图标上叠两个小数字：左下角 = 等级、右下角 = 层数
         （黄橙色满不透明度 config.BURN_NUM_COLOR；想要的字号 = 图标大小 ×
         BURN_NUM_FONT_SIZE_RATIO，程序会自动放大到正好填满图标：数字少就按
         config 比例那么大，数字多就自动缩小到两个数字放下、绝不互相重叠）。施加用模块开头的
         apply_burn(方块, 等级, 层数)；效果数值全在 config.STATUS_DEFS["burn"] 里调。
         "获得 x 级 y 层的烧伤" = 累加：带着烧伤的方块再获得时等级 +x、层数 +y
         （比如已是 3 级 2 层，再获得 5 级 3 层 → 8 级 5 层），
-        各夹在 max_level / max_stacks（默认 99）之间。
+        各夹在 max_level / max_stacks（默认 999）之间。
 
 16. 火焰方块（block_fire）与地面火焰区：
         - 火焰方块撞到别的（非队友的）方块时：被撞方的烧伤
@@ -126,7 +130,7 @@
           种火，但照样互相给对方叠加烧伤等级/层数（火焰方块只免疫烧伤的
           "伤害"，获得烧伤照常，自家队伍的火烧到自家火方块也一样烧）。
         - 火焰方块撞到墙壁时：也会留下一团火，但更大、更久——
-          半径 × fire_zone_wall_radius_multiplier（默认 1.5）、
+          半径 × fire_zone_wall_radius_multiplier（默认 2.5）、
           持续 fire_zone_duration × fire_zone_wall_duration_multiplier
           （默认 4 秒 × 1.5）；撞方块留下的火只持续 fire_zone_duration
           （默认 4 秒）就熄灭；
@@ -147,7 +151,7 @@
           第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20），
           自动消耗掉它全部烧伤等级与层数（烧伤状态结束），完成 1 次升级；
         - 升级必须按顺序 1 → 2 → 3，总共最多 3 次，升满后不再触发；
-        - 第 1 次：航行速度 speed +20，立即失去 10 点生命；
+        - 第 1 次：航行速度 speed +50，立即失去 10 点生命；
           第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
           第 3 次：受到的碰撞伤害（基础伤害）减 5，烧伤层数每次 -1 时恢复 5 生命；
         - 只有火焰方块（block_fire）能升级，其他方块永远不会触发。
@@ -325,7 +329,10 @@ def _clean_old_logs(folder, keep_count, current_name, extension):
     """
     deleted = []
     if keep_count <= 0:
-        return deleted                  # 上限写成 0 或负数 = 不留旧日志（本次这份仍在写，不受影响）
+        # "上限写 0 或负数" = 只留本次正在写的这一份，其它旧的都删掉。
+        # 以前这里直接 return、一个都不删，和 help.md 写的"改成 0 就表示不留旧的"
+        # 正好相反（检查报告 M8）。
+        keep_count = 1
     extension = extension.lower()
     try:
         file_names = [name for name in os.listdir(folder)
@@ -641,6 +648,23 @@ _AI_LOG_PATH = ""           # AI 日志文件的完整路径
 _AI_LOG_LINE_COUNT = 0      # 已经写了多少行
 _AI_LOG_BALL_ID = 0         # 方块日志编号发到几号了（每新建一个方块 +1）
 _AI_LOG_TEAM_CODES = {}     # 隐藏电极阵营 → "E1"/"E2"… 的对照表（只在本份日志内有效）
+_AI_LOG_QUIT_REASON = "quit"   # 这次是怎么退出的：quit(点叉号) / esc(按 ESC) / test / error
+
+
+def set_ai_log_quit_reason(reason):
+    """
+    记下"这次是怎么退出的"，最后写 Q 行时用它。
+
+    以前不管点叉号还是按 ESC，Q 行的原因都固定写 "quit"，
+    运行日志.md 里说的 "esc" 永远不会出现（检查报告 M9）。
+    """
+    global _AI_LOG_QUIT_REASON
+    _AI_LOG_QUIT_REASON = reason
+
+
+def get_ai_log_quit_reason():
+    """取出这次运行的退出原因（Q 行的第 3 列）。"""
+    return _AI_LOG_QUIT_REASON
 
 
 def ai_log_elapsed():
@@ -688,6 +712,29 @@ def ai_log_team_code(team):
     return code
 
 
+def ai_log_number(value):
+    """
+    血量/伤害在 AI 日志里的写法：整数就不带小数点，有小数就保留一位。
+
+    为什么允许小数：冰-减速会把攻击力打折（10 × 0.8 = 8.0）、充能加成是 +2.0，
+    所以生命值确实会出现小数。日志如果强行四舍五入成整数，
+    "每次变化"和"当前血量"会各自取整、累加起来对不上（检查报告 M12）。
+    用户已确认：**血量保持小数**，日志跟着写小数，文档也改成允许一位小数。
+    """
+    text = "{:.1f}".format(float(value))
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
+
+
+def ai_log_signed_number(value):
+    """带正负号的版本（D 行的"变化量"用）：+9 / -9.6 / +0.5 这样。"""
+    text = "{:+.1f}".format(float(value))
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
+
+
 def ai_log_ball_changes(snapshot, balls):
     """
     对比"走这一步物理之前"（snapshot）和"之后"（balls），写出这一步里发生的变化：
@@ -704,9 +751,12 @@ def ai_log_ball_changes(snapshot, balls):
             continue                        # 这一步里刚出生的方块：B 行已经记过它了
         _, hp_before, statuses_before, size_before, team_before = before
         ball_id = ball.get("log_id", 0)
-        if ball["hp"] != hp_before:
-            ai_log("D", ball_id, "{:+.0f}".format(ball["hp"] - hp_before),
-                   "{:.0f}/{:.0f}".format(ball["hp"], ball["max_hp"]))
+        # 生命有变化才写 D 行。血量允许小数，所以用"变化量 ≥ 0.05"判断
+        # （比这更小的变化写出来会是 "-0"，没有意义）。
+        hp_delta = ball["hp"] - hp_before
+        if abs(hp_delta) >= 0.05:
+            ai_log("D", ball_id, ai_log_signed_number(hp_delta),
+                   ai_log_number(ball["hp"]) + "/" + ai_log_number(ball["max_hp"]))
         statuses_now = ball["statuses"]
         for status_id, info in statuses_now.items():
             if status_id not in statuses_before:
@@ -1105,9 +1155,23 @@ def battle_record_start():
     lines.append("## 作战过程")
     lines.append("")
     written = _write_log_line(record_file, "\n".join(lines) + "\n")
-    if written:
-        for buffered in _BR_LINES:
-            _write_log_line(record_file, buffered + "\n")
+    if not written:
+        # 头部都没写进去（磁盘满 / 没权限 / 文件被占用）：这次算失败。
+        # 以前这里不检查、照样"假装成功"并把内存里攒的事件清空，
+        # 玩家看到按钮变成"标记当前时刻"，其实文件是空的、之前的事件永远丢了（检查报告 L20）。
+        try:
+            record_file.close()
+        except Exception:
+            pass
+        _BR_FILE = None
+        _BR_PATH = ""
+        _BR_ACTIVE = False
+        return False, "原因：文件写入失败（磁盘空间不足或没有权限）"
+    for buffered in _BR_LINES:
+        if not _write_log_line(record_file, buffered + "\n"):
+            # 补写中途失败：已经写进去的保留，剩下的事件继续留在内存里，
+            # 下次事件发生时会再尝试追加（不清空）。
+            return True, path
     _BR_LINES = []
     return True, path
 
@@ -1322,6 +1386,92 @@ def frozen_blocks_skill(caster):
     return False
 
 
+def status_is_delayed(ball, status_id):
+    """
+    "这个效果是不是冻住时先不做、解冻那一刻补做一次"（polarity == "delay"）。
+
+    和 frozen_blocks_effect 的分工：
+        frozen_blocks_effect —— 回答"现在要不要跳过"（"good" 和 "delay" 都跳过）；
+        status_is_delayed    —— 回答"跳过之后要不要记账、解冻补做"（只有 "delay" 要补）。
+
+    参数：ball —— 要判断的方块；status_id —— 这个效果对应的状态 id
+    返回：True = 冻住期间该记账、解冻补做一次。
+    """
+    return has_status(ball, "frozen") and status_polarity(status_id) == "delay"
+
+
+def queue_pending_effect(ball, effect):
+    """
+    把一笔"等解冻再补做"的账记到方块身上（同一种效果只记一笔，避免越级补做）。
+
+    参数：effect —— 要补做的效果 id（目前用到的是 "charge_heal" / "flame_upgrade" / "burn_tick"）
+
+    为什么"同一种效果只记一笔"：补做的是"一次效果"，记多了会连着补好几次
+    （比如冻住期间连升两级）；需要按次数算的（欠下的烧伤回血）另外用
+    ball["pending_heal_hp"] 这个数字累加，不用名单。
+    """
+    if effect not in ball["pending_effects"]:
+        ball["pending_effects"].append(effect)
+
+
+def apply_burn_tick(ball):
+    """
+    烧伤"烧一次"的结算：层数 -1、扣血、第 3 次升级的回血、烧完自动结束。
+
+    为什么抽成独立函数：除了正常的周期结算（step_physics），
+    polarity = "delay" 时"冻住期间欠下的那一次烧伤"在解冻时也要补烧一次，
+    两边必须走同一套算法，不能各写一份（检查报告 M2）。
+
+    参数：ball —— 带着烧伤状态的方块（没带烧伤就直接返回）。
+    """
+    burn = get_status(ball, "burn")
+    if burn is None:
+        return
+    burn_def = config.STATUS_DEFS["burn"]
+    params = burn["params"]
+    hp_before = ball["hp"]
+    # 火焰方块（block_fire）免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
+    if ball["id"] != "block_fire":
+        ball["hp"] -= params["level"] * burn_def["coef"]  # 掉血 = 等级 × 烧伤系数
+        battle_record_hp(
+            ball, hp_before,
+            "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
+                _br_number(params["level"]),
+                _br_number(burn_def["coef"]),
+                _br_number(params["stacks"] - 1)))
+    params["stacks"] -= 1                                  # 层数 -1
+    # 烈焰升级第 3 次的效果：烧伤层数每次 -1 就回 burn_heal_hp 点生命
+    if ball["burn_heal_hp"] > 0:
+        if has_status(ball, "frozen"):
+            # 冻住期间被烧了几次就欠几次回血，解冻那一刻一次补清
+            ball["pending_heal_hp"] += ball["burn_heal_hp"]
+        else:
+            heal_before = ball["hp"]
+            # 回血不超过最大生命（其它回血路径也都是这样夹的，见检查报告 M3）
+            ball["hp"] = min(ball["max_hp"], ball["hp"] + ball["burn_heal_hp"])
+            battle_record_hp(
+                ball, heal_before,
+                "烈焰升级第 3 次：烧伤每烧一次回 {} 点生命".format(
+                    _br_number(ball["burn_heal_hp"])))
+    if params["stacks"] <= 0:
+        remove_status(ball, "burn")   # 层数烧完了：烧伤结束
+
+
+def validate_polarity_settings():
+    """
+    启动时把 config.py 里**所有状态、所有技能**的 polarity（正负面）全检查一遍。
+
+    为什么要专门查一遍：config.py 和 help.md 都写着"写漏或写错，游戏启动时会直接用
+    中文报错提醒你"。如果只在战斗里第一次用到某个效果时才读 polarity，
+    那么一处写错可能整局都碰不到、悄悄失效（检查报告 M2 的另一半问题）。
+    所以这里在进主循环之前主动跑一遍，任何一处漏写/拼错都立刻抛中文 ValueError。
+    """
+    for status_id in list(config.STATUS_DEFS):
+        status_polarity(status_id)          # 顺带检查格式，写错直接抛中文错误
+    for caster_id in list(config.SPECIAL_ABILITIES):
+        skill_polarity(caster_id)
+
+
 def flush_pending_effects(ball):
     """
     方块**刚解冻那一刻**调用：把冻住期间欠下的"延迟生效"效果补做一遍。
@@ -1357,6 +1507,10 @@ def flush_pending_effects(ball):
                 "解冻后补做：冻住期间烧伤该回的 {} 点生命".format(
                     _br_number(ball["hp"] - pending_heal_before)))
         ball["pending_heal_hp"] = 0.0
+    # ---- 3.5 欠下的"烧伤烧一次"（polarity = "delay" 的烧伤）：现在补烧 ----
+    # 冻住期间倒计时照走，但到点先不烧、只记一笔；解冻这一刻按同样的算法烧一次。
+    for _ in range(effects.count("burn_tick")):
+        apply_burn_tick(ball)
     # ---- 4. 欠下的"烈焰升级"：把冻住期间够条件但没做的升级补上 ----
     #（这里 ball 已经不带着 frozen 状态了，所以一定做得成）
     if "flame_upgrade" in effects:
@@ -1500,7 +1654,7 @@ def apply_burn(ball, level, stacks):
     给某个方块施加"烧伤"状态（id = burn）。
 
     烧伤是一种"带等级 + 层数"的持续掉血状态，规则（数值全在 config.STATUS_DEFS["burn"] 里）：
-        - 每过 tick_interval 秒（默认 2 秒）烧一次：扣 烧伤等级 × 烧伤系数 的血，
+        - 每过 tick_interval 秒（默认 1.2 秒；火焰方块 2.2 秒）烧一次：扣 烧伤等级 × 烧伤系数 的血，
           同时 烧伤层数 -1；
         - 层数烧到 0 就自动结束（所以"层数"可以理解为"还能烧几次"；
           "等级"决定每次烧掉多少血）。
@@ -1508,7 +1662,7 @@ def apply_burn(ball, level, stacks):
 
     "获得 x 级 y 层的烧伤" = 累加：已经带着烧伤的方块，再获得时等级 +x、层数 +y
     （比如已经是 3 级 2 层，再获得 5 级 3 层 → 变成 8 级 5 层），
-    等级、层数分别夹在 config 的 max_level / max_stacks（默认 99）之间；
+    等级、层数分别夹在 config 的 max_level / max_stacks（默认 999）之间；
     还没烧伤的方块 = 从 0 开始加，等于直接拥有 x 级 y 层。
 
     层数参数的特殊用法（给 0）：
@@ -1525,9 +1679,9 @@ def apply_burn(ball, level, stacks):
 
     参数：
         ball   —— 要施加烧伤的方块（字典）
-        level  —— 要累加的烧伤等级（上限在 config 的 max_level，默认 99）；
+        level  —— 要累加的烧伤等级（上限在 config 的 max_level，默认 999）；
                   为 0 表示"只加层数、不加等级"（会自动补级，见上）
-        stacks —— 要累加的烧伤层数（上限在 config 的 max_stacks，默认 99）；
+        stacks —— 要累加的烧伤层数（上限在 config 的 max_stacks，默认 999）；
                   为 0 表示"只加等级、不改层数"
 
     烧伤不像"冰冻/冰-减速"那样有时间上限：它不会因为时间到期而解除，
@@ -1535,7 +1689,7 @@ def apply_burn(ball, level, stacks):
     """
     burn_def = config.STATUS_DEFS["burn"]
     # 等级、层数先四舍五入成整数，再夹在 0 ~ max 之间（上限 99 保证左下角/右下角
-    # 的小数字最多 2 位，不会和别的数字挤在一起）。
+    # 的小数字最多 3 位，显示时会自动缩放、不会和别的数字挤在一起）。
     level = int(max(0, min(int(round(level)), burn_def["max_level"])))
     stacks = int(max(0, min(int(round(stacks)), burn_def["max_stacks"])))
     if level <= 0 and stacks <= 0:
@@ -1562,10 +1716,18 @@ def apply_burn(ball, level, stacks):
         if stacks <= 0:
             stacks = 1
         # 走通用的施加状态函数。剩下的层数到底烧多少次由 statuses 的周期结算。
+        # 第一次"烧一层"要等多久：普通方块 = tick_interval；
+        # 火焰方块（block_fire）的间隔更慢 = tick_interval + tick_interval_fire_extra
+        # （默认 1.2 + 1.0 = 2.2 秒）。**第一次也要按这个慢间隔**，
+        # 否则第一层 1.2 秒就被烧掉、之后才 2.2 秒，与 help.md 的"实际间隔 2.2 秒"不符
+        #（检查报告 M4）。
+        first_tick = burn_def["tick_interval"]
+        if ball["id"] == "block_fire":
+            first_tick += burn_def["tick_interval_fire_extra"]
         set_status(ball, "burn", 1e9, {
             "level": level,                                 # 烧伤等级：每次烧掉的血 = 等级 × 系数
             "stacks": stacks,                               # 烧伤层数：每被烧一次 -1，烧到 0 结束
-            "tick_timer": burn_def["tick_interval"],        # 下一次烧的倒计时（秒），到点就烧一次
+            "tick_timer": first_tick,                       # 下一次烧的倒计时（秒），到点就烧一次
         })
     # 每次往方块身上叠加烧伤之后，顺手检查"烈焰升级"能不能触发：
     # 只有火焰方块（block_fire）会触发；条件够了自动消耗全部等级/层数升级（见 try_flame_upgrade）。
@@ -1655,8 +1817,18 @@ def try_flame_upgrade(ball):
     elif idx == 1:
         # 第 2 次：最大生命 +max_hp_bonus、当前生命 +hp_bonus、基础攻击力 +attack_bonus
         ball["max_hp"] += upgrade["max_hp_bonus"]
-        ball["hp"] += upgrade["hp_bonus"]
+        upgrade_heal_before = ball["hp"]
+        ball["hp"] = min(ball["max_hp"], ball["hp"] + upgrade["hp_bonus"])
         ball["attack"] += upgrade["attack_bonus"]
+        # 作战记录：第 2 次升级的"加生命"（会弹绿色回血数字）。
+        # 以前这里漏了 battle_record_hp，记录里只看得到"触发烈焰升级"、
+        # 看不到这次回血；第 1 次（掉血代价）和第 3 次（烧伤回血）都有记（检查报告 M10）。
+        battle_record_hp(
+            ball, upgrade_heal_before,
+            "烈焰升级第 2 次的奖励（生命上限 +{}、当前生命 +{}、攻击力 +{}）".format(
+                _br_number(upgrade["max_hp_bonus"]),
+                _br_number(upgrade["hp_bonus"]),
+                _br_number(upgrade["attack_bonus"])))
     else:
         # 第 3 次：受到的碰撞伤害（基础伤害）减 collision_damage_reduce；
         # 烧伤层数每次 -1（被烧一次）恢复 burn_heal_hp 生命（见烧伤周期结算）
@@ -1682,6 +1854,12 @@ def main():
     游戏主函数：程序真正干活的地方都从这里开始。
     """
     try:
+        # ---------- 第零步之前：先把 config 里最容易写错的设置检查一遍 ----------
+        # 每个状态、每个技能的 polarity（正负面）都必须写、而且只能是
+        # "bad" / "good" / "delay" 三个之一。写漏或拼错就在这里直接报中文错误，
+        # 不会等战斗里用到那个效果时才悄悄失效（检查报告 M2）。
+        validate_polarity_settings()
+
         # ---------- 第零步：藏起黑色控制台窗口 ----------
         # 双击"启动游戏.bat"时会执行到这里，把黑窗口藏起来，只留游戏窗口。
         # 自动测试模式（--selftest）下不藏，方便看测试结果。
@@ -1936,7 +2114,7 @@ def main():
                     icon_raw = pygame.image.load(os.path.join(贴图文件夹, icon_path))
                     # 图标默认缩放到"正好填满一个 buff栏格子"那么大；烧伤图标特殊：
                     # 它（以及压在它上面的等级/层数小数字）想更醒目，用放大比例
-                    # config.BURN_ICON_GRID_RATIO 让它占得比格子更大（默认 1.4 倍）。
+                    # config.BURN_ICON_GRID_RATIO 让它占得比格子更大（默认 1.5 倍）。
                     icon_px = max(1, int(round(tile_side * superscale)))
                     if sid == "burn":
                         icon_px = max(1, int(round(
@@ -2032,6 +2210,11 @@ def main():
                 positive["team_ring"] = None
                 negative["team"] = hidden_faction_key
                 negative["team_ring"] = None
+                # AI 日志：这一对正/负极一出生就带着隐藏阵营，但 B 行是在赋阵营之前写的
+                #（那会儿只能写 "-"），所以这里必须各补一条 T 行，否则日志里永远看不出
+                # 它们其实同属一个隐藏阵营（检查报告 H2）。
+                ai_log("T", positive["log_id"], ai_log_team_code(hidden_faction_key))
+                ai_log("T", negative["log_id"], ai_log_team_code(hidden_faction_key))
                 return None
 
             # 算碰撞箱外接正方形的宽和高（贴图大小、撞墙夹回都用它）
@@ -2162,7 +2345,7 @@ def main():
                 #（改一个会连累所有同 id 的方块），所以升级改的是下面这些
                 # "每个方块自己一份"的属性：
                 "speed": 数据["speed"],      # 本局航行速度（速度回归机制瞄的"巡航速度"）：
-                                             # 开局 = 图鉴 speed；烈焰升级第 1 次会 +20
+                                             # 开局 = 图鉴 speed；烈焰升级第 1 次会 +50
                 "attack": 数据["attack"],    # 本局基础攻击力：开局 = 图鉴 attack；
                                              # 烈焰升级第 2 次会 +5（碰撞掉血、伤害结算都读它）
                 "flame_upgrade": 0,          # 烈焰升级已经完成的次数（0/1/2/3，
@@ -2205,13 +2388,18 @@ def main():
                                           # 其它方块永远是 0（见 step_physics 的"速度回归"段）
                 # ---- "延迟生效"效果的记账本（见 config 的"冰冻时暂停"说明） ----
                 # pending_effects = 因为被冻住而"没做成、要等解冻补做一次"的效果名单
-                #   （记的是效果名，比如 "charge_heal"=充满回血、"flame_upgrade"=烈焰升级）；
+                #   （记的是效果名，比如 "charge_heal"=充满回血、"flame_upgrade"=烈焰升级、
+                #    "burn_tick"=冻住期间欠下的一次烧伤）；
                 # pending_heal_hp = 因为被冻住而"欠下的回血总量"（烧伤层数每次 -1 的
-                #   回血是按次数累加的，所以用数字记账而不是名单）。
-                # 平时这两个都是空的，只在方块被冻住期间才可能装上东西；
-                # 解冻那一刻由 flush_pending_effects 一次性补做完并清空。
+                #   回血是按次数累加的，所以用数字记账而不是名单）；
+                # pending_skills = 因为施术者自己被冻住而"没施展出来"的技能，记下当时的目标，
+                #   解冻那一刻由 step_physics 的解冻分支对着这些目标补做一次
+                #   （只有技能 polarity = "delay" 时才会记账）。
+                # 平时这几个都是空的，只在方块被冻住期间才可能装上东西；
+                # 解冻那一刻由 flush_pending_effects / 解冻分支一次性补做完并清空。
                 "pending_effects": [],
                 "pending_heal_hp": 0.0,
+                "pending_skills": [],
                 # 正极方块专属：被冻住期间"充满"欠下的"集团回血"次数。
                 # 冻住时充满一次就 +1，解冻那一刻由 step_physics 的解冻分支
                 # 一次性补做（和负极方块"充满回血"同一种"冻结结束后生效"处理）。
@@ -2226,9 +2414,11 @@ def main():
                 "log_id": ai_log_new_id(),
             })
             # AI 日志：B 行 = 方块创建（编号、图鉴 id、中文名、坐标、生命、队伍）
+            # 血量用 ai_log_number 写（允许一位小数，见检查报告 M12）；
+            # 队伍这里只能写"-"（这一刻还没编队），编队后由 apply_team_value 补 T 行。
             ai_log("B", 小球列表[-1]["log_id"], 球id, 显示名字,
                    "{:.0f},{:.0f}".format(小球列表[-1]["x"], 小球列表[-1]["y"]),
-                   "{:.0f}/{:.0f}".format(小球列表[-1]["hp"], 小球列表[-1]["max_hp"]),
+                   ai_log_number(小球列表[-1]["hp"]) + "/" + ai_log_number(小球列表[-1]["max_hp"]),
                    ai_log_team_code(小球列表[-1]["team"]))
             # 返回这个新建的方块字典，方便电极方块生成正/负极后直接关联
             return 小球列表[-1]
@@ -3086,8 +3276,13 @@ def main():
                 # 以后要加新的限时状态，就照这里的两个分支再加一个。
                 frozen = get_status(球, "frozen")
                 if frozen:
-                    # 冰冻状态：扣时间，时间到了就解冻
-                    frozen["time_left"] -= dt
+                    # 冰冻状态：扣时间，时间到了就解冻。
+                    # 冰冻自己也有 polarity（默认 "bad" = 自己的解冻倒计时照常走，
+                    # 保证方块一定会解冻）。如果有人把它改成 "good"/"delay"，
+                    # 那冻住期间连这个倒计时也暂停 —— 就等于"永久冻住"，
+                    # config.py 里对这一条有警告，是真的会生效的（检查报告 M2）。
+                    if not frozen_blocks_effect(球, "frozen"):
+                        frozen["time_left"] -= dt
                     if frozen["time_left"] <= 0:
                         params = frozen["params"]
                         # 先把状态移除（解冻后它的一切效果都不再生效）
@@ -3162,6 +3357,15 @@ def main():
                         while 球["pending_full_count"] > 0:
                             球["pending_full_count"] -= 1
                             heal_positive_group(球)
+                        # 冻住期间"没施展出来"的延迟技能（技能 polarity = "delay"）：
+                        # 解冻这一刻对着当时记下的目标各补做一次。
+                        # 目标已经死了/被回收的不再补（列表里找不到就跳过）。
+                        if 球["pending_skills"]:
+                            for skill_target in list(球["pending_skills"]):
+                                # 用 is 比较（方块是字典，== 会做整份字典深比较，又慢又没必要）
+                                if any(b is skill_target for b in 小球列表):
+                                    apply_collision_skill(skill_target, 球)
+                            球["pending_skills"][:] = []
                     else:
                         # 还没解冻：撞飞获得的速度随时间衰减
                         # （每秒钟减 params["knock_decay_rate"]，减成 0 就停下）
@@ -3179,8 +3383,13 @@ def main():
                 else:
                     slow = get_status(球, "ice_slow")
                     if slow:
-                        # 冰-减速状态：扣时间，时间到了就恢复原来的速度大小
-                        slow["time_left"] -= dt
+                        # 冰-减速状态：扣时间，时间到了就恢复原来的速度大小。
+                        # 它的 polarity 默认是 "bad"（负面效果，冻住也照常倒数）；
+                        # 如果把它改成 "good"/"delay"，冻住期间倒计时就暂停
+                        #（解冻后接着数）—— 这就是 config 里那个开关真正生效的地方
+                        #（检查报告 M2）。
+                        if not frozen_blocks_effect(球, "ice_slow"):
+                            slow["time_left"] -= dt
                         if slow["time_left"] <= 0:
                             params = slow["params"]
                             # 先把状态移除（移除后"冰-减速"的效果不再生效）
@@ -3210,65 +3419,42 @@ def main():
 
                 # ---- 状态机制：烧伤（burn）的"周期性掉血" ----
                 # 烧伤不是限时状态（没有"多少秒后结束"），而是"层数烧完才结束"：
-                # 每过 config.STATUS_DEFS["burn"]["tick_interval"] 秒（默认 2 秒）
-                # 烧一次：扣 烧伤等级 × 烧伤系数 的血，同时 层数 -1；
+                # 每过一段间隔烧一次：扣 烧伤等级 × 烧伤系数 的血，同时 层数 -1；
                 # 层数烧到 0 就自动移除烧伤状态。
-                # 冰冻规则：烧伤是"负面 debuff"（config 里 polarity = "bad"），
-                # 不受冰冻影响——被冻住的方块照样每隔 tick_interval 秒被烧一次、
-                # 层数照常减少。所以这一段**故意不加**冰冻判断，别"顺手"补上。
+                # 间隔 = tick_interval（普通方块）/ tick_interval + tick_interval_fire_extra
+                # （火焰方块更慢），数值都在 config.py 的状态图鉴里调。
+                # 冰冻规则：看 burn 的 polarity（正负面）——
+                #   "bad"（默认）→ 冻住的方块照样按时被烧、层数照常减少；
+                #   "good"      → 冻住期间连倒计时都暂停，解冻后接着数；
+                #   "delay"     → 倒计时照走，但到点先不烧、只记一笔，解冻那一刻补烧一次。
+                # 这就是 config.py 里 polarity 开关真正生效的地方（检查报告 M2）。
                 # 掉血的红色数字不用另外写：本步结束时"自动检测伤害"会看到
                 # 这个方块的生命值变少了，自动在旁边弹出"-xx"的伤害数字。
                 burn = get_status(球, "burn")
                 if burn:
                     burn_def = config.STATUS_DEFS["burn"]
                     params = burn["params"]
-                    # 下一次烧的倒计时：每走一小步减去 dt 秒
-                    params["tick_timer"] -= dt
-                    if params["tick_timer"] <= 0:
-                        # 到时间了，烧一次：
-                        # 火焰方块（block_fire）身上的烧伤"烧一次"（层数 -1）的间隔
-                        # 比普通方块慢：实际间隔 = config.STATUS_DEFS["burn"] 的
-                        # tick_interval + tick_interval_fire_extra（默认 1.2 + 2.0 =
-                        # 3.2 秒才吞掉一层）；其他方块用普通 tick_interval。
-                        # 速度快慢在 config.py 的状态图鉴里调。
-                        if 球["id"] == "block_fire":
-                            params["tick_timer"] = (burn_def["tick_interval"]
-                                                    + burn_def["tick_interval_fire_extra"])
-                        else:
-                            params["tick_timer"] = burn_def["tick_interval"]  # 重置倒计时（固定间隔）
-                        # 火焰方块（block_fire）免疫烧伤的伤害：它被烧到不掉血，
-                        # 但烧伤等级/层数照常累积、层数照常烧完（状态本身照常运行）。
-                        if 球["id"] != "block_fire":
-                            burn_hp_before = 球["hp"]
-                            球["hp"] -= params["level"] * burn_def["coef"]  # 掉血 = 等级 × 烧伤系数
-                            # 作战记录：烧伤发作（写明等级、系数、还剩几层）
-                            battle_record_hp(
-                                球, burn_hp_before,
-                                "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
-                                    _br_number(params["level"]),
-                                    _br_number(burn_def["coef"]),
-                                    _br_number(params["stacks"] - 1)))
-                        params["stacks"] -= 1                              # 层数 -1
-                        # 烈焰升级第 3 次的效果：烧伤层数每次 -1（被烧一次）就恢复
-                        # burn_heal_hp 点生命（只有升到第 3 级的火焰方块才有这个数字，
-                        # 其他方块是 0 = 不回复）。普通方块被烧时掉血和回血同时发生。
-                        # 冰冻规则：回血是"好事"（延迟生效类），方块被冻住时先不回，
-                        # 记在账上，解冻那一刻由 flush_pending_effects 一次性补回来
-                        #（补回来的量和被烧的次数有关：这里每被烧一次就记一笔"该回的血"）。
-                        if 球["burn_heal_hp"] > 0:
-                            if has_status(球, "frozen"):
-                                # 冻住期间被烧了几次，就欠几次回血，解冻一次补清
-                                球["pending_heal_hp"] += 球["burn_heal_hp"]
-                            else:
-                                burn_heal_before = 球["hp"]
-                                球["hp"] += 球["burn_heal_hp"]
-                                # 作战记录：烧伤发作时顺带回血（烈焰升级第 3 次的效果）
-                                battle_record_hp(
-                                    球, burn_heal_before,
-                                    "烈焰升级第 3 次：烧伤每烧一次回 {} 点生命".format(
-                                        _br_number(球["burn_heal_hp"])))
-                        if params["stacks"] <= 0:
-                            remove_status(球, "burn")   # 层数烧完了：烧伤结束
+                    # 这个方块烧一层的间隔（火焰方块更慢）
+                    burn_interval = burn_def["tick_interval"]
+                    if 球["id"] == "block_fire":
+                        burn_interval += burn_def["tick_interval_fire_extra"]
+                    if frozen_blocks_effect(球, "burn"):
+                        # 冻住 + 不是负面效果：现在不做
+                        if status_is_delayed(球, "burn"):
+                            # "delay"：倒计时照走，到点先记账，解冻时补烧一次
+                            params["tick_timer"] -= dt
+                            if params["tick_timer"] <= 0:
+                                queue_pending_effect(球, "burn_tick")
+                                params["tick_timer"] = burn_interval
+                        # "good"：倒计时也暂停，什么都不做
+                    else:
+                        # 下一次烧的倒计时：每走一小步减去 dt 秒
+                        params["tick_timer"] -= dt
+                        if params["tick_timer"] <= 0:
+                            params["tick_timer"] = burn_interval   # 重置倒计时
+                            # 烧一次（扣血 / 层数 -1 / 第 3 次升级回血 / 烧完结束）
+                            # 都统一走 apply_burn_tick，解冻补做时用的是同一份算法。
+                            apply_burn_tick(球)
 
                 # 位置 = 原位置 + 速度 × 时间（速度单位是像素/秒，乘以秒就是位移）
                 # 注意：这里没有任何摩擦力，速度不会自己变小
@@ -3334,7 +3520,7 @@ def main():
                 # 圆心始终锁定在碰撞点：撞到哪面墙，圆心就放哪面墙的边线
                 #（不是放到方块中心），不需要为了考虑墙而把圆心挪到场地里——
                 # 所以会有大约一半的火伸进墙里、被墙挡住看不见，这很正常。
-                # 撞墙的火比撞方块的火更大（半径 × 墙壁半径倍数，默认 1.5）、
+                # 撞墙的火比撞方块的火更大（半径 × 墙壁半径倍数，默认 2.5）、
                 # 烧得更久（默认时间 × 墙壁持续时间倍数，默认 1.5），
                 # 数值都在 config.py 的 SPECIAL_ABILITIES["block_fire"] 里调。
                 if (touching and 球["id"] == "block_fire"
@@ -3352,12 +3538,16 @@ def main():
                     elif hit_bottom:
                         spawn_cy = 活动范围.bottom
                     spawn_fire_zone(球, spawn_cx, spawn_cy, True)
-                # 记下这一步的贴墙状态，供下一物理步判断"是不是刚撞上"
-                wall_touch_state[id(球)] = touching
                 # 正横/正竖防卡死：只在“刚撞上墙”那一刻才随机偏转 0.5~2 度，
                 # 避免方块在匀速直线运动途中突然变方向。
-                if touching and not wall_touch_state.get(id(球), False):
+                # 注意顺序：必须**先读"上一步的贴墙状态"、再做判断、最后才写本步状态**。
+                # 以前是先写后读（读到的一直是刚写进去的 True），条件永远不成立，
+                # 撞墙偏转等于没写（检查报告 H1）。
+                was_touching = wall_touch_state.get(id(球), False)
+                if touching and not was_touching:
                     nudge_axis_aligned_direction(球)
+                # 记下这一步的贴墙状态，供下一物理步判断"是不是刚撞上"
+                wall_touch_state[id(球)] = touching
 
             # --- 方块之间互相碰撞（碰撞箱之间的弹性反弹） ---
             # 把名单里的方块两两配对检查（i、j 代表两个不同的方块）
@@ -3374,6 +3564,11 @@ def main():
                     b_vy0 = b["vy"]
                     # 这一对方块在"碰撞状态"字典里的专属编号（id 是每个方块的唯一号码）
                     pair_key = (id(a), id(b))
+                    # 这一步里已经被打到 0 血（马上要被清场）的方块，不再参与后面的碰撞对：
+                    # 否则它在"临死瞬间"还能按满攻击力再打人、还能施放冰冻/种火（检查报告 L25）。
+                    if a["hp"] <= 0 or b["hp"] <= 0:
+                        碰撞状态[pair_key] = False
+                        continue
                     # colliding_now 记录"这一步两个方块是否叠着"，
                     # 一开始先假设没叠着，判定后是真的叠着就改成 True。
                     colliding_now = False
@@ -3791,8 +3986,10 @@ def main():
             # 用"原地覆盖"的方式去掉所有 hp ≤ 0 的方块，
             # 这样函数结束后，外面的 小球列表 也自动变成新名单。
             # 作战记录：先记下谁死了（"被消灭"是方块的"消失"，要写在名单改动之前）
+            someone_died = False
             for 球 in 小球列表:
                 if 球["hp"] <= 0:
+                    someone_died = True
                     battle_record_event(
                         "**{} 被消灭**（生命 {}/{}，从场上消失）".format(
                             球["display_name"], _br_number(球["hp"]),
@@ -3802,9 +3999,11 @@ def main():
             for rope in list(rope_list):
                 if rope["ball_a"] not in 小球列表 or rope["ball_b"] not in 小球列表:
                     remove_rope(rope)
-            # 有电极方块死掉了 → 重新查一次"阵营里程碑奖励 / 生成上限"
-            #（用户建议：只在"生成、死亡"这种事件发生时判定，不用每帧都算）。
-            update_pole_milestones()
+            # 这一步确实有方块死掉 → 才重新查一次"阵营里程碑奖励"。
+            # 用户要求的判定时机是"生成、死亡、开战"，不是每个物理步都算；
+            # 以前这里无条件调用，等于每秒白扫 60 次全表（检查报告 M6）。
+            if someone_died:
+                update_pole_milestones()
             # 顺手清理 碰撞状态 里跟已消失方块有关的记录，
             # 防止记录越攒越多占内存（键里存的是方块对象的编号）。
             live_ids = {id(球) for 球 in 小球列表}
@@ -3846,7 +4045,7 @@ def main():
         #      charge_timer（正极方块生成充能球的倒计时），创建方块时就写好（见 创建球）；
         #   2. 下面这个 charge_ball_list = 当前场上正在飞的“充能球”列表：
         #      每颗球记录它沿着哪条导线飞、从哪个正极方块飞向哪个负极方块、飞到哪了。
-        # 数值（5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
+        # 数值（2.5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
 
@@ -3899,13 +4098,13 @@ def main():
                 center_x  —— 火焰区圆心的显示坐标 x（窗口坐标系）
                 center_y  —— 火焰区圆心的显示坐标 y
                 from_wall —— True = 这是火焰方块"撞到墙壁"时留下的火焰区：
-                             半径 × fire_zone_wall_radius_multiplier（默认 1.5），
+                             半径 × fire_zone_wall_radius_multiplier（默认 2.5），
                              持续时间 × fire_zone_wall_duration_multiplier（默认 1.5）；
                              False = 撞到方块时留下的普通火焰区：
                              正常半径，持续 fire_zone_duration 秒（默认时间）
 
             火焰区的大小来自 config.SPECIAL_ABILITIES["block_fire"]：
-                fire_zone_size_ratio = 火焰直径 ÷ 火焰方块宽度（默认 0.7，
+                fire_zone_size_ratio = 火焰直径 ÷ 火焰方块宽度（默认 0.8，
                 直径比火方块小，所以是一团"较小的"圆形火）
             """
             nonlocal fire_zone_texture_raw   # 允许修改 main() 里的原始贴图变量
@@ -3914,8 +4113,8 @@ def main():
             if fire_zone_texture_raw is None:
                 fire_zone_texture_raw = pygame.image.load(
                     os.path.join(贴图文件夹, skill["fire_zone_texture"]))
-            # 直径 = 火焰方块宽度 × 比例（默认 0.7）；
-            # 撞墙留下的火：直径再 × 墙壁半径倍数（默认 1.5，火更大）；
+            # 直径 = 火焰方块宽度 × 比例（默认 0.8）；
+            # 撞墙留下的火：直径再 × 墙壁半径倍数（默认 2.5，火更大）；
             # 半径用来做"走进范围"的触发判定（中心距离 ≤ 半径 + 方块的半径）
             diameter = creator["hitbox_width"] * skill["fire_zone_size_ratio"]
             if from_wall:
@@ -3933,7 +4132,17 @@ def main():
                 zone_texture = pygame.transform.scale(fire_zone_texture_raw, (px, px))
                 fire_zone_texture_cache[diameter] = zone_texture
             # 把新火焰区装进列表，画画面、判进入都在这里统一处理
-            #（id 固定写 "fire_zone" = 这一类地面火焰对象的身份标识）
+            #（id 固定写 "fire_zone" = 这一类地面火焰对象的身份标识）。
+            # 先看"同一地点、同一队伍"是不是已经有一团火了：两个不同阵营的火焰方块
+            # 相撞时，双方会各放一团、圆心几乎重合；不合并的话同一块地方会有两团火，
+            # "走进火焰"判定做两遍、效果和熄灭记录都翻倍（检查报告 L24）。
+            # 合并规则：只把原来那团的剩余时间刷成"两者中更久的那个"，不再新增一团。
+            for existing in fire_zone_list:
+                if (existing["team"] == creator["team"]
+                        and math.hypot(existing["x"] - center_x,
+                                       existing["y"] - center_y) <= 2.0):
+                    existing["time_left"] = max(existing["time_left"], duration)
+                    return
             fire_zone_list.append({
                 "id": "fire_zone",          # 地面对象的身份 id（所有火焰区共用这个类型名）
                 "x": center_x,              # 圆心的显示坐标 x（窗口坐标系）
@@ -3985,14 +4194,21 @@ def main():
             见 frozen_blocks_skill）。注意：被冻住的那一方只是"挨打的对象"，
             不影响对方施展技能（比如冰块照样能延长它的冻住时间）。
             """
-            # 施术者被冻住 + 它的技能是正面技能 → 施展不出来，什么都不做
+            # 施术者被冻住 + 它的技能不是负面（"good"/"delay"）→ 现在施展不出来
             if frozen_blocks_skill(caster):
+                # polarity = "delay" 的还要记一笔：等它解冻那一刻对着同一个目标补做一次
+                # （补做写在 step_physics 的解冻分支里，那里能调到这个函数）。
+                # 同一个目标只记一笔，免得解冻时连着补放好几次。
+                if (skill_polarity(caster["id"]) == "delay"
+                        and target is not caster
+                        and not any(t is target for t in caster["pending_skills"])):
+                    caster["pending_skills"].append(target)
                 return
             if caster["id"] == "block_ice":
                 apply_ice_status(target, caster)
             elif caster["id"] == "block_fire":
                 fire_skill = config.SPECIAL_ABILITIES["block_fire"]
-                # 叠加烧伤：获得 = 等级 +5、层数 +3（apply_burn 内部是累加）
+                # 叠加烧伤：获得 = 等级 +2、层数 +2（apply_burn 内部是累加；数值在 config 里调）
                 apply_burn(target, fire_skill["collide_burn_level"],
                            fire_skill["collide_burn_stacks"])
                 # 作战记录：火焰技能生效（烧伤 + 种火）
@@ -4160,17 +4376,29 @@ def main():
             b_cx = ball_b["x"] + ball_b["hitbox_width"] / 2.0
             b_cy = ball_b["y"] + ball_b["hitbox_height"] / 2.0
             current_length = math.hypot(b_cx - a_cx, b_cy - a_cy)
+            # 创建那一刻两个方块离得比"最大长度"还远（玩家在两个相距很远的
+            # 方块之间连绳，很常见）：直接按当前距离把这条绳子的基础长度放大，
+            # 让它一出生就是"刚好拉直、不施加拉力"的状态。
+            # 否则下一个物理步会把它俩硬拽一大段（可能一下甩进墙里），
+            # will_break=1 的绳子还会"刚连上就断"（检查报告 M13）。
+            default_length = rope_def["default_length"]
+            max_length = default_length * (1.0 + rope_def["toughness"])
+            if current_length > max_length:
+                if rope_def["toughness"] > 0:
+                    default_length = current_length / (1.0 + rope_def["toughness"])
+                else:
+                    default_length = current_length
+                max_length = current_length
             rope = {
                 "id": rope_id,                       # 绳子类型 id（英文）
                 "display_name": rope_def["display_name"],  # 绳子显示名
                 "ball_a": ball_a,                    # 连接的第一个方块
                 "ball_b": ball_b,                    # 连接的第二个方块
                 "length": current_length,            # 长度：当前两方块中心距离
-                "default_length": rope_def["default_length"],  # (默认)长度：标准长度
+                "default_length": default_length,    # (默认)长度：标准长度（离得太远创建时会放大，见上）
                 "toughness": rope_def["toughness"],  # 韧性（小数）
                 "pull_exponent": rope_def["pull_exponent"],  # 拉力指数 x（当前长度-默认长度）的次方
-                "max_length": (rope_def["default_length"]
-                               * (1.0 + rope_def["toughness"])),  # 最大可拉长长度
+                "max_length": max_length,            # 最大可拉长长度
                 "will_break": rope_def["will_break"],  # 是否会断：0/1
                 "texture_key": rope_def["texture"],  # 贴图路径（绘制时从缓存取）
                 "stuck_time": 0.0,   # 已经僵持/转圈多少秒（用于偶尔随机换方向）
@@ -4219,6 +4447,8 @@ def main():
                 if a not in 小球列表 or b not in 小球列表:
                     remove_rope(rope)
                     continue
+                a_frozen = has_status(a, "frozen")
+                b_frozen = has_status(b, "frozen")
                 a_cx = a["x"] + a["hitbox_width"] / 2.0
                 a_cy = a["y"] + a["hitbox_height"] / 2.0
                 b_cx = b["x"] + b["hitbox_width"] / 2.0
@@ -4228,6 +4458,11 @@ def main():
                 dist = math.hypot(dx, dy)
                 rope["length"] = dist
                 if dist < 0.001:
+                    continue
+                # 两边都被冻住了：绳子这一步什么都不做（长度照样更新）。
+                # 冰冻 = "完全不能动"，绳子不能拉它、也不能给它速度（检查报告 M5）。
+                if a_frozen and b_frozen:
+                    rope["stuck_time"] = 0.0
                     continue
                 ux = dx / dist  # 从 a 指向 b 的单位方向
                 uy = dy / dist
@@ -4242,6 +4477,14 @@ def main():
                     total_mass = 1.0
                 a_weight = mb / total_mass
                 b_weight = ma / total_mass
+                # 被冻住的一方"完全不能动"：把它的位移权重清零、全部分给另一边，
+                # 免得绳子把它拖走（检查报告 M5）。
+                if a_frozen:
+                    a_weight = 0.0
+                    b_weight = 1.0
+                if b_frozen:
+                    b_weight = 0.0
+                    a_weight = 1.0
                 max_length = rope["max_length"]
 
                 if dist > max_length:
@@ -4278,7 +4521,9 @@ def main():
                 #   1. 每步只消掉“把绳子拉长”的速度，避免位置修正和速度互相抵消；
                 #   2. 如果两个方块已经僵持/转圈一小段时间，就给它们各自随机换一个
                 #      方向（不强制同方向），打破僵局，同时保留各自的运动多样性。
-                if dist >= rope["default_length"] - 1.0:
+                # 注意：只要有一方被冻住，这一段就整段跳过 —— 被冻住的一方
+                # 既不能改速度、也不能被"破僵局"强行塞一个速度进去（检查报告 M5）。
+                if dist >= rope["default_length"] - 1.0 and not (a_frozen or b_frozen):
                     rel_vx = b["vx"] - a["vx"]
                     rel_vy = b["vy"] - a["vy"]
                     outward_speed = rel_vx * ux + rel_vy * uy
@@ -4308,8 +4553,13 @@ def main():
                     #    避免匀速直线运动时突然变方向。
                     avg_speed = (math.hypot(a["vx"], a["vy"])
                                  + math.hypot(b["vx"], b["vy"])) / 2.0
-                    is_spinning_in_place = abs(tan_speed) > 20.0 and cm_speed < 20.0
-                    is_stopped = cm_speed < 10.0 and avg_speed < 20.0
+                    # 这三条判定阈值以前硬编码在这里（20 / 20 / 10），config 里调不到；
+                    # 现在都挪进 config.py 的"绳子（Rope）机制配置"一节（检查报告 L26）。
+                    is_spinning_in_place = (
+                        abs(tan_speed) > config.ROPE_STUCK_SPIN_TAN_SPEED
+                        and cm_speed < config.ROPE_STUCK_SPIN_CM_SPEED)
+                    is_stopped = (cm_speed < config.ROPE_STUCK_STOP_CM_SPEED
+                                  and avg_speed < config.ROPE_STUCK_STOP_AVG_SPEED)
                     if is_spinning_in_place or is_stopped:
                         rope["stuck_time"] += dt
                     else:
@@ -4429,6 +4679,10 @@ def main():
             # 这样万一负极方块自己先死了，已经飞出去的电球照样能判断谁是敌人。
             electric_ball_list.append({
                 "team": shooter["team"],     # 发射者的阵营（用来判断谁是敌人）
+                # 发射者本人（只用来"不炸自己"）：阵营记的是值、这里记的是方块对象，
+                # 两个人都要留着 —— 发射者没阵营（team=None）时，光看阵营会把它自己也算成敌人，
+                # 电球出生在它正中心、这一步就会命中自己（检查报告 H3）。
+                "shooter": shooter,
                 "x": shooter_cx,             # 电球当前位置 x（圆心）
                 "y": shooter_cy,             # 电球当前位置 y（圆心）
                 "dir_x": dir_x,              # 当前飞行方向（单位向量）：锁定追踪期间每步重算
@@ -4512,6 +4766,8 @@ def main():
                 for ball in 小球列表:
                     if not is_enemy_block(ball, eb["team"]):
                         continue                       # 队友：电球穿过去
+                    if ball is eb.get("shooter"):
+                        continue                       # 发射者自己：电球也从它身上穿过去
                     ball_cx = ball["x"] + ball["hitbox_width"] / 2.0
                     ball_cy = ball["y"] + ball["hitbox_height"] / 2.0
                     ball_radius = ball["hitbox_width"] / 2.0
@@ -4874,13 +5130,24 @@ def main():
             这个正极方块现在有没有"可以发球的对象"：
             只要有直接连着的负极方块、或者连接距离 ≤ 上限的正极方块，就算有。
             （没有对象时发球倒计时会清零，所以要先问一句。）
+
+            为什么不用 positive_yellow_targets：那个函数为了拿到"飞行路径"，
+            会对每个候选都建一次全图邻接表、跑一次 BFS。这里只需要回答"有没有"，
+            直接查"只沿导线"的距离地图 wire_distances 就够 —— 以前这一步是
+            每个物理步都白跑 BFS，方块一多就掉帧（检查报告 M6）。
             """
             for rope in charge_target_ropes(ball):
                 other = (rope["ball_b"] if rope["ball_a"] is ball
                          else rope["ball_a"])
                 if other["id"] == "block_negative":
                     return True
-            return bool(positive_yellow_targets(ball))
+            for other_id, dist in ball["wire_distances"].items():
+                if dist > config.POSITIVE_YELLOW_BALL_MAX_DISTANCE:
+                    continue            # 太远了，黄球送不到
+                other = ball_by_id_lookup(other_id)
+                if other is not None and other["id"] == "block_positive":
+                    return True
+            return False
 
         def pick_positive_yellow_target(ball, exclude_block=None):
             """
@@ -5311,12 +5578,19 @@ def main():
                 "电极A电极阵营#123"（隐藏电极阵营） → 不画边框（隐藏阵营不显示边框）；
                 None                                → 没有阵营，不画边框。
             """
+            old_team = ball["team"]
+            if old_team == team_value:
+                return          # 阵营没变：不用重做边框，也不用再写一条 T 行
             ball["team"] = team_value
             if team_value in config.TEAM_COLORS:
                 ball["team_ring"] = make_team_ring(ball, superscale)
             else:
                 # 隐藏电极阵营和"没阵营"都不画队伍边框
                 ball["team_ring"] = None
+            # AI 日志：T 行 = 队伍变化（编队、离队、导线同步、隐藏电极阵营都走这里）。
+            # 放在这个"唯一真正改阵营"的地方写，编队/离队/同步/重置就都不会漏
+            #（以前只写在人类可读日志里，AI 日志的 T 行实战中一条都没有，见检查报告 H2）。
+            ai_log("T", ball.get("log_id", 0), ai_log_team_code(team_value))
 
         def wire_connected_group(start_ball):
             """
@@ -5654,10 +5928,27 @@ def main():
             tiles = []
             gap = config.EDITOR_TILE_GAP
             grid_left = config.EDITOR_GRID_LEFT_MARGIN
-            slot_px = config.EDITOR_TILE_MAX_SIZE   # 槽位统一边长 = 最大边长
             # 第一行从"返回"按钮的下面开始（按钮底部 + 一个固定空隙）
             grid_top = (battle_height + config.EDITOR_BACK_BUTTON_MARGIN
                         + config.EDITOR_BACK_BUTTON_HEIGHT + gap)
+            # ---- 按面板高度自动适配格子大小 ----
+            # 面板只有 panel_height 高：格子太大、方块太多时会排到窗口外面，
+            # 那些方块既看不见也拖不进战场（以前固定 90 像素、最多只放得下 2 行）。
+            # 现在先按 config 的最大边长排，排不下就一点一点缩小格子，
+            # 直到所有图鉴方块都能完整落在面板里（最小缩到 40 像素）。
+            # 检查报告 M14。
+            available_bottom = (battle_height + panel_height - 34)  # 底部留一条提示文字的位置
+            tile_count = max(1, len(config.小球图鉴))
+            slot_px = config.EDITOR_TILE_MAX_SIZE   # 槽位统一边长（会按需要自动缩小）
+            min_slot_px = 40
+            while slot_px > min_slot_px:
+                cell_try = slot_px + gap
+                cols_try = max(1, int((battle_width - grid_left + gap) // cell_try))
+                rows_try = (tile_count + cols_try - 1) // cols_try
+                if grid_top + rows_try * cell_try <= available_bottom:
+                    break                       # 这个大小能全部放下
+                slot_px -= 2
+            slot_px = max(min_slot_px, slot_px)
             cell = slot_px + gap        # 一个槽位占的总宽度 = 槽位 + 固定空隙
             col = 0
             row = 0
@@ -5909,7 +6200,7 @@ def main():
                 被拖动的球, 显示坐标的球, accum_time, \
                 rope_editor_active, rope_mode, selected_rope_id, \
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
-                rope_warning_timer
+                rope_warning_timer, battle_record_hint_text, battle_record_hint_timer
             # ---- 1. 双击参战名单，重新创建所有方块 ----
             # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
             battle_record_end("整局重置")
@@ -5954,6 +6245,10 @@ def main():
             rope_warning_text = None
             rope_warning_ball = None
             rope_warning_timer = 0.0
+            # 作战记录按钮旁边的提示文字也复位：不然刚刚按过"标记当前时刻"
+            # 就点重置的话，新一局开局后按钮旁还会残留上一局的"已经完成标记"（检查报告 L21）。
+            battle_record_hint_text = ""
+            battle_record_hint_timer = 0.0
 
             # 运行日志：重置完成（上面那几行"创建方块"就是按参战名单重建出来的新阵容）
             log("整局重置完成：重新创建了 {} 个方块，"
@@ -5970,7 +6265,7 @@ def main():
             nonlocal 已开始, 显示坐标的球, editor_mode, \
                 rope_editor_active, rope_mode, selected_rope_id, \
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
-                rope_warning_timer
+                rope_warning_timer, drag_template, 被拖动的球
             已开始 = True
             editor_mode = False              # 开始战斗后编辑器自动关掉
             rope_editor_active = False       # 绳子选择/连接界面也自动关掉
@@ -5981,6 +6276,11 @@ def main():
             rope_warning_ball = None
             rope_warning_timer = 0.0
             显示坐标的球 = None              # 右上角的坐标显示消失
+            # 开局也要把"拖到一半"的状态清掉：万一松手事件丢了（拖出窗口松手、
+            # 切到别的窗口），残留的拖动状态会让下一次进编辑器时第一次点击被吞掉、
+            # 松手反而凭空生成方块（检查报告 L27；"返回"和"重置"都清了，这里也补上）。
+            drag_template = None
+            被拖动的球 = None
             # battle_timer 从这一步起开始累积：计时器开始走
             #（battle_timer = 0.0 早就准备好了，见上面的定义）
             # ---- 随机初始方向（主程序的职责） ----
@@ -6019,12 +6319,10 @@ def main():
                 球["display_name"], 球["id"],
                 "队伍 " + str(球["team"]) if 球["team"] is not None else "无队伍",
                 球["x"], 球["y"], 球["hp"], 球["max_hp"]), "启动")
-        # AI 日志：把开局的队伍交代清楚。
-        # 开局编队（参战名单里的 initial_team_map、电极方块的隐藏阵营）都发生在进主循环之前，
-        # 靠主循环里"每帧对比"抓不到，所以这里补一遍 T 行；没队伍的方块不用写（B 行里已经是 "-"）。
-        for 球 in 小球列表:
-            if 球["team"] is not None:
-                ai_log("T", 球.get("log_id", 0), ai_log_team_code(球["team"]))
+        # AI 日志：开局的队伍不用再单独补一遍 T 行了 ——
+        # 现在 T 行统一由 apply_team_value 写（真正改阵营的那一处），
+        # 开局编队 / 重置编队 / 按 A~D 编队 / 按 Q 离队 / 导线同步 / 隐藏电极阵营全都会自动记上，
+        # 这里再补一遍反而会重复（检查报告 H2）。
 
         # ---------- 方案A：文字统一放到"实际窗口"上直接绘制 ----------
         # 原理：先把非文字画面（方块、血条底、按钮底等）画在超采样画布上，
@@ -6134,10 +6432,12 @@ def main():
                 if event.type == pygame.QUIT:   # 用户点了窗口的叉号
                     running = False             # 退出主循环
                     log("玩家点了窗口右上角的叉号，准备退出", "操作")
+                    set_ai_log_quit_reason("quit")     # Q 行原因：点叉号
                     ai_log("E", "QUIT", "close")
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     running = False             # 按 ESC 键也能退出
                     log("玩家按了 ESC 键，准备退出", "操作")
+                    set_ai_log_quit_reason("esc")      # Q 行原因：ESC（以前永远写 quit）
                     ai_log("E", "QUIT", "esc")
                 elif event.type == pygame.KEYDOWN:
                     # 还没开始游戏时：鼠标放到某个方块上，
@@ -6402,24 +6702,25 @@ def main():
             # 日志快照（两种日志共用同一份快照，省一次遍历）：
             # 谁会用到就拍一张 —— 人类可读日志要"战斗细节"时用它，AI 日志开着时也用它。
             # 快照 = 这一步之前每个方块的生命值、状态、尺寸、队伍；走完物理后各自对比输出。
+            # 注意：快照是**每个物理步**拍一张（放在 while 里面），不是每帧一张 ——
+            # 卡顿帧一帧会连走两三步，如果按帧拍，两步的掉血/回血会被合并成一条净变化，
+            # 一步掉血、下一步回血的净变化甚至是 0、整条 D 行都不见了（检查报告 M11）。
             need_log_snapshot = ((_LOG_FILE is not None and config.LOG_BATTLE_EVENTS)
                                  or _AI_LOG_FILE is not None)
-            if need_log_snapshot:
-                log_snapshot = log_snapshot_balls(小球列表)
-            else:
-                log_snapshot = None
             while accum_time >= fixed_dt:
                 # 暂停时：既不调用 step_physics（方块全冻住），也把攒下的物理时间
                 # 丢掉（防止恢复时"把暂停期间的时间一次补跑"，反而跳大段皮）。
                 if 已开始 and victory_text_image is None and not paused:
+                    log_snapshot = (log_snapshot_balls(小球列表)
+                                    if need_log_snapshot else None)
                     step_physics(fixed_dt)   # 走一小步：移动 + 撞墙 + 互碰 + 扣血
+                    # 日志：把这一步物理里发生的战斗事件写出去（没开日志时这里是空动作）
+                    if log_snapshot is not None:
+                        if _LOG_FILE is not None and config.LOG_BATTLE_EVENTS:
+                            log_ball_changes(log_snapshot, 小球列表)      # 人类可读日志
+                        ai_log_ball_changes(log_snapshot, 小球列表)        # AI 日志（没开时是空动作）
+                        log_snapshot = None
                 accum_time -= fixed_dt
-            # 日志：把这一步物理里发生的战斗事件写出去（没开日志时这里是空动作）
-            if log_snapshot is not None:
-                if _LOG_FILE is not None and config.LOG_BATTLE_EVENTS:
-                    log_ball_changes(log_snapshot, 小球列表)      # 人类可读日志
-                ai_log_ball_changes(log_snapshot, 小球列表)        # AI 日志（没开时是空动作）
-                log_snapshot = None
 
             # --- 结局判定：场上只剩"1 个势力"时，进入"结局倒计时" ---
             # 势力怎么算（新规则，有阵营时）：
@@ -7262,8 +7563,16 @@ def main():
                                            slot_canvas[1] + slot_canvas[3] + 2 * superscale),
                                    fontsize=config.ROPE_TILE_NAME_FONT_SIZE * superscale,
                                    bold=True, color=config.ROPE_TILE_NAME_COLOR)
-                    # 3. 底部提示。
+                    # 3. 提示文字：上方一行告诉玩家"现在该点绳子格子"，
+                    #    底部一行写清楚选完之后怎么连（config.ROPE_EDITOR_HINT_TEXT）。
+                    #    以前 ROPE_EDITOR_HINT_TEXT 这个配置项根本没被用到，
+                    #    改它没有任何效果、界面上也少了一句引导（检查报告 L16）。
                     queue_screen_text(config.ROPE_SELECT_HINT_TEXT,
+                               center=(window_size[0] * superscale / 2, 32 * superscale),
+                               fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
+                               bold=True, color=config.ROPE_HINT_COLOR,
+                               owidth=2, ocolor=(255, 255, 255))
+                    queue_screen_text(config.ROPE_EDITOR_HINT_TEXT,
                                midbottom=(window_size[0] * superscale / 2,
                                           window_size[1] * superscale - 6 * superscale),
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
@@ -7388,6 +7697,11 @@ def main():
             #     直接按窗口分辨率渲染就只经过一次缩放，笔画清晰锐利。
             #     所以这里的字号就是 config 里的显示字号，不要 × superscale。
             #     阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
+            # 下面几处文字是**直接画在实际窗口上**的（不经过画布），所以字号也要
+            # 跟着窗口缩放比一起缩小，才能和画布里的其它内容"一起缩小"
+            #（help.md 二点五的约定）。以前这里用的是 config 里写的原字号，
+            # 屏幕小、窗口被缩小显示时它们会显得特别大，长名字甚至超出窗口（检查报告 M7）。
+            window_text_scale = 窗口尺寸[0] / window_size[0]
             if victory_text_image is not None:
                 # 注意：胜利文字画在"窗口原始分辨率"的 screen 上（不是画布），
                 # 因为它在 smoothscale 缩小完成之后才画，不会被覆盖。
@@ -7395,7 +7709,7 @@ def main():
                            center=(窗口尺寸[0] / 2, 窗口尺寸[1] / 2),
                            surf=screen,
                            sysfontname=config.VICTORY_FONT_NAME,
-                           fontsize=config.VICTORY_FONT_SIZE,
+                           fontsize=config.VICTORY_FONT_SIZE * window_text_scale,
                            bold=config.VICTORY_FONT_BOLD,
                            color=victory_text_image[1],
                            shadow=config.VICTORY_TEXT_SHADOW, scolor=(0, 0, 0))
@@ -7408,9 +7722,9 @@ def main():
                              if first_rope_ball is None
                              else config.ROPE_CONNECT_SECOND_HINT_TEXT)
                 ptext.draw(hint_text,
-                           center=(窗口尺寸[0] / 2, 32),
+                           center=(窗口尺寸[0] / 2, 32 * window_text_scale),
                            surf=screen,
-                           fontsize=config.ROPE_HINT_FONT_SIZE,
+                           fontsize=config.ROPE_HINT_FONT_SIZE * window_text_scale,
                            bold=True, color=config.ROPE_HINT_COLOR,
                            owidth=2, ocolor=(255, 255, 255))
             if rope_warning_text is not None:
@@ -7431,9 +7745,11 @@ def main():
                 # 上下不能顶出窗口，也不能盖住窗口上方那行"请点击第 x 个方块"的提示
                 #（最多顶到 config.ROPE_WARNING_TOP_Y）。
                 # 小坑：ptext.layout 要求 align / shadow 显式传。
+                # 字号也必须乘 window_text_scale，和下面真正画文字时一模一样，
+                # 否则"量出来的大小"和"画出来的大小"对不上、夹回窗口的算法就偏了。
                 warning_layout = ptext.layout(
                     rope_warning_text, pos=(0, 0), align=0, shadow=None,
-                    fontsize=config.ROPE_WARNING_FONT_SIZE,
+                    fontsize=config.ROPE_WARNING_FONT_SIZE * window_text_scale,
                     bold=True, owidth=2, ocolor=(255, 255, 255))
                 warning_text_width = max(r.right for _, r, _ in warning_layout)
                 warning_text_height = max(r.bottom for _, r, _ in warning_layout)
@@ -7450,7 +7766,7 @@ def main():
                 ptext.draw(rope_warning_text,
                            center=(warning_screen_x, warning_screen_y),
                            surf=screen,
-                           fontsize=config.ROPE_WARNING_FONT_SIZE,
+                           fontsize=config.ROPE_WARNING_FONT_SIZE * window_text_scale,
                            bold=True, color=config.ROPE_WARNING_COLOR,
                            owidth=2, ocolor=(255, 255, 255))
             pygame.display.flip()
@@ -7476,8 +7792,10 @@ def main():
             print("SELFTEST OK")
         # 运行日志：正常跑完，写下"本次运行结束"这最后一行，日志文件到此关闭
         finish_run_log("自动测试跑完（--selftest）" if IS_SELF_TEST else "正常退出（窗口被关闭）")
-        # AI 日志：最后一行 Q（退出原因 + 画面帧数 + 平均帧率 + 运行秒数），写完就关闭文件
-        finish_ai_log("test" if IS_SELF_TEST else "quit",
+        # AI 日志：最后一行 Q（退出原因 + 画面帧数 + 平均帧率 + 运行秒数），写完就关闭文件。
+        # 退出原因用"事件处理时记下的真实原因"：点叉号 = quit、按 ESC = esc、
+        # 自测到点 = test（以前这里固定写 quit，ESC 退出永远看不出区别，见检查报告 M9）。
+        finish_ai_log("test" if IS_SELF_TEST else get_ai_log_quit_reason(),
                       log_frame_total, run_average_fps, run_seconds)
         # 作战记录：程序要退出了，正在写的那份记录收尾关闭
         battle_record_end("程序退出")
