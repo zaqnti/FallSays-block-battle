@@ -198,6 +198,12 @@
           方块扣 config.ELECTRIC_BALL_DAMAGE 点生命后自己消失，碰到墙壁
           立刻消失；队友（含搭档极方块）不算敌人，电球直接穿过去。
           数值全在 config.py 的"电球（电极负极方块专属机制）设置"里调。
+        - 充能护盾（2026-10-18 新机制）：电极方块**收到伤害**时，如果身上还带着
+          充能层数，就有 config.ELECTRODE_CHARGE_SHIELD_CHANCE（默认 15%）的概率
+          **消耗 1 层充能**、让这一次伤害完全无效；每个电极方块每场游戏最多触发
+          config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES（默认 5）次。
+          碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定
+          （函数 = try_charge_damage_shield）。
 
 方块的一切数值属性（初速度、大小、颜色、质量、生命、攻击）都在 config.py 里。
 主程序只负责"随机方向"、"撞墙反向"和"碰撞（速度）结算"这三件事。
@@ -1414,6 +1420,58 @@ def queue_pending_effect(ball, effect):
         ball["pending_effects"].append(effect)
 
 
+def try_charge_damage_shield(ball, damage, source):
+    """
+    电极方块"充能护盾"（数值在 config 的"电极方块充能护盾设置"一节）：
+
+        电极方块（正极 block_positive / 负极 block_negative）**收到伤害**时，
+        如果身上还带着充能层数（charge_count ≥ 1），就有
+        ELECTRODE_CHARGE_SHIELD_CHANCE（默认 15%）的概率**消耗 1 层充能**，
+        让**这一次伤害完全不生效**（一点血都不掉）。
+        每个电极方块**每场游戏最多触发
+        ELECTRODE_CHARGE_SHIELD_MAX_TIMES（默认 5）次**。
+
+    这个函数只负责"判定 + 扣充能 + 记账"，**自己不扣血**：
+    返回 True 的调用方**不要再扣血**；返回 False 的调用方照常扣血。
+
+    参数：
+        ball   —— 受到伤害的方块
+        damage —— 这次本来要扣掉的生命值（只用来写作战记录，不参与概率计算）
+        source —— 这次伤害来源的中文说明（例："被普通方块A1撞中"、"电球"）
+    返回：True = 这次伤害被充能挡下了；False = 没挡下（照常掉血）。
+
+    注意：
+        · 非电极方块、没有充能层数、本场已经挡满 5 次 → 直接返回 False（不抽概率）；
+        · **没抽中时不消耗充能、也不占次数**（只有真的挡下了才记账）；
+        · 被挡下的伤害不弹红色伤害数字（血量没变），只写一条作战记录 + 一行 AI 日志；
+        · 护盾和"充满效果"共用同一个充能层数：挡一次伤害就少攒一层，会拖慢攒满。
+    """
+    if ball["id"] not in ("block_positive", "block_negative"):
+        return False
+    if damage <= 0:
+        return False                 # 本来就不掉血：没什么可挡的（不抽概率、不消耗充能）
+    max_times = config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES
+    if ball["charge_shield_times"] >= max_times:
+        return False                 # 这场已经挡满了 5 次：不再触发
+    if ball["charge_count"] < 1:
+        return False                 # 身上没有充能层数：没法挡
+    if random.random() >= config.ELECTRODE_CHARGE_SHIELD_CHANCE:
+        return False                 # 这次没抽中：不消耗充能、也不占次数
+    # ---- 触发：消耗 1 层充能，这次伤害无效 ----
+    ball["charge_count"] -= 1
+    ball["charge_shield_times"] += 1
+    battle_record_event(
+        "{}：**消耗 1 层充能挡住伤害**（{} 的 {} 点伤害无效；剩余充能 {}，本场还能挡 {} 次）".format(
+            ball["display_name"], source, _br_number(damage),
+            _br_number(ball["charge_count"]),
+            max_times - ball["charge_shield_times"]))
+    # AI 日志：E 行 SHIELD = 充能抵消了一次伤害（血量没变，所以 D 行不会出现）。
+    # 字段：方块编号 | 剩余充能 | 本场已挡次数
+    ai_log("E", "SHIELD", ball.get("log_id", 0),
+           _br_number(ball["charge_count"]), ball["charge_shield_times"])
+    return True
+
+
 def apply_burn_tick(ball):
     """
     烧伤"烧一次"的结算：层数 -1、扣血、第 3 次升级的回血、烧完自动结束。
@@ -1432,13 +1490,17 @@ def apply_burn_tick(ball):
     hp_before = ball["hp"]
     # 火焰方块（block_fire）免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
     if ball["id"] != "block_fire":
-        ball["hp"] -= params["level"] * burn_def["coef"]  # 掉血 = 等级 × 烧伤系数
-        battle_record_hp(
-            ball, hp_before,
-            "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
-                _br_number(params["level"]),
-                _br_number(burn_def["coef"]),
-                _br_number(params["stacks"] - 1)))
+        烧伤伤害 = params["level"] * burn_def["coef"]   # 这次要掉的血 = 等级 × 烧伤系数
+        # 电极方块"充能护盾"：可能消耗 1 层充能把这一次烧伤伤害整个挡掉
+        #（层数照常 -1：护盾挡的是"伤害"，不是烧伤本身）
+        if not try_charge_damage_shield(ball, 烧伤伤害, "烧伤发作"):
+            ball["hp"] -= 烧伤伤害
+            battle_record_hp(
+                ball, hp_before,
+                "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
+                    _br_number(params["level"]),
+                    _br_number(burn_def["coef"]),
+                    _br_number(params["stacks"] - 1)))
     params["stacks"] -= 1                                  # 层数 -1
     # 烈焰升级第 3 次的效果：烧伤层数每次 -1 就回 burn_heal_hp 点生命
     if ball["burn_heal_hp"] > 0:
@@ -2379,6 +2441,10 @@ def main():
                 "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
                                if 球id in config.CHARGE_DEFS else 0),
                 "charge_timer": 0.0,
+                # charge_shield_times = "充能护盾"本场已经触发了多少次（用一层充能挡一次伤害）：
+                #   只有正/负极方块会用到，上限 = config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES
+                #   （默认 5 次）；到上限就不再挡。方块重建（重置/重新生成）时归 0。
+                "charge_shield_times": 0,
                 # yellow_charge_chance = 这个正极方块"接收黄色充能球时，这一次真的能充上"的概率：
                 #   初始 = config.POSITIVE_YELLOW_CHARGE_CHANCE_START（默认 1.0）；
                 #   每**成功**充上一次就减去 config.POSITIVE_YELLOW_CHARGE_CHANCE_STEP（默认 0.05）；
@@ -3387,7 +3453,11 @@ def main():
                             frozen_def["thaw_damage_hit_ratio_cap"])
                         额外损失 = 额外比例 * 球["max_hp"]
                         thaw_hp_before = 球["hp"]
-                        球["hp"] -= params["thaw_damage"] + 额外损失
+                        thaw_damage_total = params["thaw_damage"] + 额外损失
+                        # 电极方块"充能护盾"：可能消耗 1 层充能把这次解冻代价整个挡掉
+                        if not try_charge_damage_shield(
+                                球, thaw_damage_total, "解冻代价"):
+                            球["hp"] -= thaw_damage_total
                         # 作战记录：解冻代价（基础损失 + 被冰块撞的次数带来的额外损失）
                         battle_record_hp(
                             球, thaw_hp_before,
@@ -3847,9 +3917,22 @@ def main():
                         #   a 打 b 时，传入 a 的碰撞前速度 a_vx0/a_vy0 判断 a 的朝向。
                         # 一次碰撞里可能 b 减半而 a 不减（取决于各自朝向和相对位置）。
                         a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
-                        a["hp"] -= collide_damage(b, a, b_vx0, b_vy0)  # b 打 a：若 a 在 b 的背面，b 的伤害减半
+                        # b 打 a：若 a 在 b 的背面，b 的伤害减半
+                        a_collide_damage = collide_damage(b, a, b_vx0, b_vy0)
+                        # 电极方块"充能护盾"：可能消耗 1 层充能把这次碰撞伤害整个挡掉
+                        if a_collide_damage > 0 and try_charge_damage_shield(
+                                a, a_collide_damage,
+                                "被{}撞中".format(b["display_name"])):
+                            a_collide_damage = 0
+                        a["hp"] -= a_collide_damage
                         b_hp_before = b["hp"]
-                        b["hp"] -= collide_damage(a, b, a_vx0, a_vy0)  # a 打 b：若 b 在 a 的背面，a 的伤害减半
+                        # a 打 b：若 b 在 a 的背面，a 的伤害减半
+                        b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
+                        if b_collide_damage > 0 and try_charge_damage_shield(
+                                b, b_collide_damage,
+                                "被{}撞中".format(a["display_name"])):
+                            b_collide_damage = 0
+                        b["hp"] -= b_collide_damage
                         # 作战记录：碰撞伤害（写明是被谁撞的）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
                             b["display_name"]))
@@ -3859,13 +3942,22 @@ def main():
                         #（这个数值属于"冰冻"的状态效果，在 config.STATUS_DEFS 里调）
                         if has_status(b, "frozen") and not has_status(a, "frozen"):
                             b_hp_before = b["hp"]
-                            b["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            # 同上：电极方块可能用充能挡掉这次冰冻额外伤害
+                            if not try_charge_damage_shield(
+                                    b, freeze_extra_damage,
+                                    "被冻住时又被{}撞中".format(a["display_name"])):
+                                b["hp"] -= freeze_extra_damage
                             battle_record_hp(b, b_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  a["display_name"]))
                         elif has_status(a, "frozen") and not has_status(b, "frozen"):
                             a_hp_before = a["hp"]
-                            a["hp"] -= config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            if not try_charge_damage_shield(
+                                    a, freeze_extra_damage,
+                                    "被冻住时又被{}撞中".format(b["display_name"])):
+                                a["hp"] -= freeze_extra_damage
                             battle_record_hp(a, a_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  b["display_name"]))
@@ -4108,7 +4200,7 @@ def main():
         #      charge_timer（正极方块生成充能球的倒计时），创建方块时就写好（见 创建球）；
         #   2. 下面这个 charge_ball_list = 当前场上正在飞的“充能球”列表：
         #      每颗球记录它沿着哪条导线飞、从哪个正极方块飞向哪个负极方块、飞到哪了。
-        # 数值（2.5 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
+        # 数值（2.4 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
         # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
         charge_ball_list = []
 
@@ -4843,14 +4935,21 @@ def main():
                         break
                 if hit_ball is not None:
                     # 命中：扣固定伤害，然后电球自己消失
-                    electric_hp_before = hit_ball["hp"]
-                    hit_ball["hp"] -= config.ELECTRIC_BALL_DAMAGE
-                    # 作战记录：电球命中（伤害 + 原因 + 电球消失）
-                    battle_record_hp(
-                        hit_ball, electric_hp_before,
-                        "被 {} 的电球击中（电球伤害 {}）".format(
-                            eb.get("owner_name", "负极方块"),
-                            _br_number(config.ELECTRIC_BALL_DAMAGE)))
+                    electric_damage = config.ELECTRIC_BALL_DAMAGE
+                    electric_source = "被 {} 的电球击中".format(
+                        eb.get("owner_name", "负极方块"))
+                    # 电极方块"充能护盾"：可能消耗 1 层充能把这次电球伤害整个挡掉
+                    #（被挡下也算"命中"，电球照样消失，见下面的说明）
+                    if not try_charge_damage_shield(
+                            hit_ball, electric_damage, electric_source):
+                        electric_hp_before = hit_ball["hp"]
+                        hit_ball["hp"] -= electric_damage
+                        # 作战记录：电球命中（伤害 + 原因 + 电球消失）
+                        battle_record_hp(
+                            hit_ball, electric_hp_before,
+                            "{}（电球伤害 {}）".format(
+                                electric_source,
+                                _br_number(electric_damage)))
                     battle_record_event("{} 的电球命中后消失了".format(
                         eb.get("owner_name", "负极方块")))
                     continue

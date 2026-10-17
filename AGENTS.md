@@ -140,8 +140,8 @@
 ### 充能（电极正/负极方块专属）约定
 
 - 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `POSITIVE_FULL_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `CHARGE_NUM_*`），主程序不用动。
-- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
-- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.5 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`charge_shield_times`（"充能护盾"本场已经挡下了几次伤害，见下面的"充能护盾"约定）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `from_ball` / `to_ball`）。
+- **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.4 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
   - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1），**当步就出发**。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
   - **黄球** = **一轮只发一颗**：先 `pick_positive_yellow_target(球, exclude_block)` 从"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的其他正极方块**"里 `random.choice` **随机挑一个**（用户规定：不管电集团里有几个正极方块，都只发一颗；一个候选都没有就不发），然后**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
   - **黄球要晚一点出发（`config.CHARGE_BALL_YELLOW_DELAY`，默认 0.6 秒）**：黄球的**第一段和蓝球走的是同一根导线**，同时发会在画面上完全叠成一颗（用户反馈"只看得见一个球"）。做法 = 排进 `pending_yellow_balls`（每项 `from_ball` / `path` / `delay`），在 `update_charge_system` 的**第 1.5 段**倒计时：发球方块死了就作废、被冻住就暂停倒计时（和发球倒计时一致）、到点才真的 `spawn_charge_ball`。**目标/路径在"排队那一刻"就定好**，所以 `produce_charge_balls` 的返回值仍然准（长大判定不受影响）。`reset_game` 要一起清空这个队列。
@@ -158,6 +158,12 @@
   - **缓慢恢复**写在 `update_charge_system` 的**第 0 段**：只要概率 < 1 就 `idle += dt`，`idle` 超过 `..._RECOVER_DELAY`（默认 6 秒）后每步 `概率 += ..._RECOVER_SPEED * dt`（默认 0.05/秒），最多回到 1.0。所以概率掉到 0 也不会永久废掉。这一段是"被动爬升"，冻住时照常走。
   - **这个概率只管"到达那次充能"**：`on_charge_ball_arrive` 里的"再传一站（50% 产出）"、以及"穿过充能"（现在是 0，已关闭）都是**另外的效果**，不受它影响。返回 True/False 给调用处决定作战记录怎么写。
 - **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = `trigger_positive_full_heal`、负极 = 自己回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
+- **充能护盾（`try_charge_damage_shield(球, 伤害, 来源)`，2026-10-18 用户新机制，模块级函数）**：
+  - **规则**：电极方块（`block_positive` / `block_negative`）**收到伤害**时，只要 `charge_count ≥ 1`，就有 `config.ELECTRODE_CHARGE_SHIELD_CHANCE`（默认 0.15）的概率**消耗 1 层充能**，让**这一次伤害完全不生效**；每个电极方块每场游戏最多触发 `config.ELECTRODE_CHARGE_SHIELD_MAX_TIMES`（默认 5）次（记在 `球["charge_shield_times"]`，重开一局/方块重建时归 0）。
+  - **函数只做"判定 + 扣充能 + 记账"，自己不扣血**：返回 `True` = 挡下了，调用方**必须不要再扣血**；返回 `False` = 照常扣血。**没抽中时不消耗充能、也不占次数**；非电极方块、没充能层数、次数用满 → 直接返回 False（不抽概率）。
+  - **调用点（6 处，都是"真的会掉血"的地方）**：`apply_burn_tick`（烧伤发作，烧伤层数照常 -1）、解冻代价（thaw_damage + 额外损失）、碰撞伤害 ×2（`collide_damage` 两边各一次，`damage > 0` 才判）、被冻住时又被撞的冰冻额外伤害 ×2、电球命中（`ELECTRIC_BALL_DAMAGE`）。**新增任何掉血机制时记得也接上这道判定**；烈焰升级自己扣的 `hp_cost` 不算"收到伤害"，**不要接**。
+  - 挡下时写一条作战记录（"消耗 1 层充能挡住伤害"）+ 一行 AI 日志 `E SHIELD | 方块i | 剩余充能 | 本场已挡次数`；血量没变，所以 `D` 行不会出现、也不弹红色伤害数字。
+  - 护盾和"充满效果"**共用同一个 `charge_count`**：挡一次就少攒一层（这是机制的代价，不要另开一个独立层数）。
 - **`on_charge_ball_arrive(终点, 发球方块)`** = "真正到达之后、除充能一次以外的接收效果"：负极 → 充能加成（1.2 秒内第二次就发电球，冻住时整段跳过）；正极 → 按 `POSITIVE_TRIGGER_CHANCE` "再生成一轮"（用 `produce_charge_balls(球, exclude_block=发球方块)`，实现"B 不会把新球发回给 A"：**黄球目标里跳过"这颗球是谁发的"**；蓝球照发、不受排除影响）。**这一轮连锁产出不记 `pending_growth_checks`（不算长大机会）**，见下一条。
 - **正极方块"充满效果" = 给整个电集团的正极方块回血**（用户明确要求，**不是**"快速连发几颗球"——那套旧代码已经删掉了，见本节末尾）：`trigger_positive_full_heal(球)`（负责冻结的记账/延迟）→ `heal_positive_group(球)`：遍历 `wire_group_members(球)`（**只认导线**），只要成员 `id == "block_positive"` 且没满血，就 `hp = min(max_hp, hp + config.POSITIVE_FULL_HEAL)`（默认 10）。**负极少回、别的电集团的正极也不回**；绿色回血数字由 step_physics 的"自动检测回血"统一弹出，不用另外写。
 - **`pending_growth_checks` 必须是 main() 级的列表**（不是 `update_charge_system` 的局部变量）：判定统一写在 `update_charge_system` 的最后一段，而"定时产出"写在同一个函数的第 1 段；`update_charge_system` 开头清空、末尾统一 `try_positive_growth`。**只有"定时产出"（第 1 段）会记进这个名单**，`on_charge_ball_arrive` 里的连锁产出**不记**。
@@ -199,7 +205,7 @@
 - **追踪与命中**：只在 `homing_left > 0` 且 `target` 仍在 `小球列表` 里时追踪（每步把方向重新指向目标中心）；锁定时间用完或目标已死 → 保持当前方向直线飞。飞行中碰到**任意**敌方方块（谁先碰到算谁，不限于最初锁定的那个）→ 扣 `ELECTRIC_BALL_DAMAGE` 并让电球消失；电球边缘碰到战斗场景四边墙壁也立刻消失（不反弹）。命中判定用"两圆心距离 ≤ 电球半径 + 方块半径"，和火焰区一致。
 - **绘制**：电球画在方块之上、墙壁之下（与充能球同一层，战斗效果裁切区内），由外到内三层同心圆（`ELECTRIC_BALL_GLOW_COLOR` → `ELECTRIC_BALL_COLOR` → `ELECTRIC_BALL_CORE_COLOR`）。**电球是蓝色的**（2026-10-17 用户要求，原来是金黄色、容易和黄色充能球看混），蓝色 = 负极这边的东西，黄色 = 正极那边。
 - `reset_game()` 会清空 `electric_ball_list`，重开一局后正在飞的电球和所有充能加成都不复存在。
-- **已知限制**：`CHARGE_BALL_INTERVAL`（当前 2.5 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
+- **已知限制**：`CHARGE_BALL_INTERVAL`（当前 2.4 秒）比 `NEGATIVE_BOOST_SECONDS`（1.2 秒）长，"正常一对电极（只有一条导线）"收到球时加成早已过期，**目前打不出电球**——必须让两颗球在 1.2 秒内先后到达（例如开战前手动多绑一条导线）才会触发；这一条留待以后新增机制解决，不要靠改 `CHARGE_BALL_INTERVAL` 绕过。
 
 ### 正极方块"长大分裂"约定
 
