@@ -28,7 +28,10 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
 # ---------- 小球图鉴 ----------
 # 每一类方块都在这登记一份自己的属性，类之间用空行隔开。
 # 属性必须按固定顺序写、不能换顺序、不能漏、每项结尾必须有英文逗号：
-# speed -> size -> mass -> hitbox_type -> texture -> max_hp -> hp -> attack
+# speed -> size -> mass -> hitbox_type -> texture -> max_hp -> hp -> attack -> 技能
+# "技能" 写这个方块拥有的技能 id 列表，格式 "技能1,技能2,技能3"（英文逗号，不要空格）；
+# 没有技能就写空字符串 ""。技能 id 只能用小写英文字母、数字和下划线（符号只能用 _），
+# 且必须先在下面的 SKILL_DEFS 里登记；技能 id 的中文名和说明也在 SKILL_DEFS 里维护。
 # 想添加新方块：抄一份现有方块（换个不重复的 id），再准备一张贴图放进 textures 子文件夹，
 # 最后到主程序"参战名单"区按同样格式添加。
 小球图鉴 = {
@@ -43,6 +46,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 200,                 # 最大生命值（数字越大越耐打）
         "hp": 200,                     # 初始生命值（出生时实际拥有的生命值，建议和最大生命值一样大）
         "attack": 20,                  # 攻击力（每次碰撞时让对方失去的生命值）
+        "技能": "",                     # 技能 id 列表：普通方块没有技能，留空
     },
 
     "bazi": {  # 靶子：血极厚、攻击为 0，用来测试谁打得多
@@ -56,6 +60,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 100000000,
         "hp": 100000000,
         "attack": 0,
+        "技能": "",                     # 技能 id 列表：靶子没有技能，留空
     },
 
     "block_ice": {  # 冰冻方块：特殊技能见下面的 SPECIAL_ABILITIES
@@ -68,6 +73,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 150,
         "hp": 150,
         "attack": 15,
+        "技能": "apply_freeze,extend_freeze,immune_freeze",  # 冰冻撞击、冰冻延长、冰冻免疫（id 说明见 SKILL_DEFS）
     },
 
     "block_fire": {  # 火焰方块：特殊技能见 config.SPECIAL_ABILITIES
@@ -79,6 +85,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 200,
         "hp": 200,
         "attack": 5,
+        "技能": "apply_burn,plant_fire,immune_burn,flame_upgrade,immune_freeze",  # 火焰撞击、种火、烧伤免疫、烈焰升级、冰冻免疫
     },
 
     "block_electrode": {  # 电极方块（过渡用）：创建后不会留在场上，会立即变成一对正/负极方块
@@ -90,6 +97,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 200,                 # 最大生命值：和基础方块一样
         "hp": 200,                     # 初始生命值：和基础方块一样
         "attack": 20,                  # 攻击力：和基础方块一样
+        "技能": "spawn_electrode",     # 电极生成：创建后立即消失，召唤一组正极/负极方块
     },
 
     "block_positive": {  # 正极方块：由电极方块生成，贴图中间有加号
@@ -101,6 +109,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 130,   # 生命上限（2026-10-18 用户要求：正/负极方块的初始生命和上限各降 70，原来都是 200）
         "hp": 130,       # 初始生命（和上面的上限保持一致 = 开局满血）
         "attack": 10,
+        "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 产球、充能闪避、长大分裂、正极阵营增幅、正极充能
     },
 
     "block_negative": {  # 负极方块：由电极方块生成，贴图中间有负号
@@ -112,9 +121,86 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 130,   # 生命上限（同样从 200 降 70 到 130）
         "hp": 130,       # 初始生命
         "attack": 10, 
+        "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 充能加成、电球、充能闪避、负极充能、负极阵营增幅
     },
 
 
+}
+
+# ---------- 技能图鉴（SKILL_DEFS） ----------
+# 键 = 技能 id（只能用小写英文字母、数字和下划线，符号只能用 _）；值 = 这个技能的说明。
+# 图鉴里每个方块的 "技能" 字段只写 id 列表；中文名和说明统一在这里维护。
+# 注意：充能球的“接收时增加充能、穿过时概率充能、黄球接收成功率”等属于球属性，
+# 不是方块技能；方块的技能只记录“产生充能球”“自身充能次数/充满效果”这类能力。
+SKILL_DEFS = {
+    "apply_freeze": {                        # 冰冻方块：碰撞时施加冰-减速/冰冻
+        "display_name": "冰冻撞击",           # 中文显示名（作战记录等地方用）
+        "description": "撞到非队友时施加冰-减速；目标已有冰-减速时，删除冰-减速并改为冰冻。",  # 技能说明
+    },
+    "extend_freeze": {                       # 冰冻方块：撞到已冰冻目标时延长冰冻
+        "display_name": "冰冻延长",           # 中文显示名
+        "description": "撞到已被冰冻的目标时延长冰冻时间，并根据被冰块撞到的次数增加解冻伤害。",  # 技能说明
+    },
+    "immune_freeze": {                       # 冰冻方块、火焰方块共用：免疫冰-减速/冰冻
+        "display_name": "冰冻免疫",           # 中文显示名
+        "description": "免疫冰-减速和冰冻。",  # 技能说明
+    },
+    "apply_burn": {                          # 火焰方块：碰撞时叠加烧伤（含自伤和同队互烧）
+        "display_name": "火焰撞击",           # 中文显示名
+        "description": "撞到非队友时给目标累加烧伤等级和层数，并给自己增加烧伤；碰到同样拥有这个技能的友方火焰方块时，双方互相叠加烧伤。",  # 技能说明
+    },
+    "plant_fire": {                          # 火焰方块：种下地面火焰区
+        "display_name": "种火",               # 中文显示名
+        "description": "在碰撞中心种下一团火焰区；撞墙时在接触点种下更大、更久的火焰区。",  # 技能说明
+    },
+    "immune_burn": {                         # 火焰方块：免疫烧伤伤害
+        "display_name": "烧伤免疫",           # 中文显示名
+        "description": "免疫烧伤伤害，但仍会累积和消耗烧伤等级、层数。",  # 技能说明
+    },
+    "flame_upgrade": {                       # 火焰方块：烈焰升级
+        "display_name": "烈焰升级",           # 中文显示名
+        "description": "烧伤等级和层数同时达标时，消耗掉全部烧伤并自动强化自身。",  # 技能说明
+    },
+    "spawn_electrode": {                     # 电极方块：创建后召唤一组正负极
+        "display_name": "电极生成",           # 中文显示名
+        "description": "创建后立即消失，召唤一组正极方块和负极方块。",  # 技能说明
+    },
+    "produce_charge": {                      # 正极方块：产生充能球
+        "display_name": "充能球生产",         # 中文显示名
+        "description": "定期产生充能球，包括蓝色球、黄色球、额外蓝球和连锁产出。",  # 技能说明
+    },
+    "dodge_charge": {                        # 正极方块、负极方块共用：充能闪避
+        "display_name": "充能闪避",           # 中文显示名
+        "description": "受到伤害时消耗充能层数让这次伤害无效；闪避成功时给直接相连的一个方块提供护盾。",  # 技能说明
+    },
+    "grow_positive": {                       # 正极方块：长大与分裂
+        "display_name": "正极长大",           # 中文显示名
+        "description": "定时产球后有概率长大；长到上限时体型复原并分裂出新的电极方块。",  # 技能说明
+    },
+    "faction_hp_bonus_positive": {           # 正极方块：阵营生命上限增幅
+        "display_name": "正极阵营增幅",       # 中文显示名
+        "description": "同一阵营的存活正极数量首次达到上限时，提高该阵营所有正极的生命上限；之后新生成的正极也带这份增幅。",  # 技能说明
+    },
+    "charge_positive": {                     # 正极方块：自身充能次数和充满效果
+        "display_name": "正极充能",           # 中文显示名
+        "description": "正极自身的充能次数上限；充满时给同一电集团的所有正极回血。",  # 技能说明
+    },
+    "charge_boost": {                        # 负极方块：充能加成
+        "display_name": "充能加成",           # 中文显示名
+        "description": "收到充能球后获得短时间的加速和攻击力提升；再次收到会刷新时间。",  # 技能说明
+    },
+    "shoot_electric_ball": {                 # 负极方块：发射电球
+        "display_name": "电球",               # 中文显示名
+        "description": "充能加成期间再次被充能时，朝最近的敌方方块发射电球；连续发射有失败概率。",  # 技能说明
+    },
+    "charge_negative": {                     # 负极方块：自身充能次数和充满效果
+        "display_name": "负极充能",           # 中文显示名
+        "description": "负极自身的充能次数上限；充满时回复自身生命。",  # 技能说明
+    },
+    "faction_hp_bonus_negative": {           # 负极方块：阵营生命上限增幅
+        "display_name": "负极阵营增幅",       # 中文显示名
+        "description": "同一阵营的存活负极数量首次达到上限时，提高该阵营所有负极的生命上限；之后新生成的负极也带这份增幅。",  # 技能说明
+    },
 }
 
 # ---------- 电极方块设置 ----------

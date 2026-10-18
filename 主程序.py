@@ -1006,38 +1006,35 @@ def battle_record_team_text(ball):
         ball.get("electrode_faction_name") or team)
 
 
+def parse_skill_ids(raw):
+    """
+    把图鉴里的 "技能" 字段拆成技能 id 列表。
+
+    参数：raw —— config.小球图鉴[方块id]["技能"] 的原始字符串，
+                格式 "skill_1,skill_2"；空字符串表示没有技能。
+    返回：技能 id 列表（去掉每一项前后的空格；空项会被忽略）。
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
 def battle_record_skill_text(ball_id):
     """
-    给"参战方块"里的"技能"一栏写一句人话（没有技能就写"无"）。
-    新加特殊方块时在这里补一句即可（数值从 config 里读，改了 config 记录里也跟着变）。
+    给“参战方块”里的“技能”一栏写中文技能名（没有技能就写“无”）。
+
+    技能来源只有一个：config.小球图鉴[ball_id]["技能"] 里的 id 列表；
+    中文显示名从 config.SKILL_DEFS 里查。不要在 主程序.py 里再按方块 id
+    写死技能描述，否则图鉴里的“技能”字段会和作战记录对不上。
     """
-    ice_skill = config.SPECIAL_ABILITIES.get("block_ice")
-    if ball_id == "block_ice" and ice_skill:
-        return "冰冻：撞到对方先施加冰-减速（{} 秒），再撞一次升级为冰冻（{} 秒）；" \
-               "有技能的方块互相免疫".format(
-                   _br_number(ice_skill["ice_slow_seconds"]),
-                   _br_number(ice_skill["freeze_seconds"]))
-    fire_skill = config.SPECIAL_ABILITIES.get("block_fire")
-    if ball_id == "block_fire" and fire_skill:
-        return "烧伤：撞到对方让它烧伤 +{} 级 +{} 层，并在碰撞处留下一团火焰；" \
-               "自己撞到东西也会给自己叠烧伤".format(
-                   _br_number(fire_skill["collide_burn_level"]),
-                   _br_number(fire_skill["collide_burn_stacks"]))
-    if ball_id == "block_positive":
-        return "充能：每 {} 秒沿导线发出充能球（给负极蓝球、给正极黄球）；" \
-               "充满时给同一电集团的正极各方回 {} 点生命；产出后有 {}% 概率长大、" \
-               "长大 {} 次后分裂出新正极方块".format(
-                   _br_number(config.CHARGE_BALL_INTERVAL),
-                   _br_number(config.POSITIVE_FULL_HEAL),
-                   _br_number(config.POSITIVE_GROW_CHANCE * 100),
-                   config.POSITIVE_GROW_TIMES)
-    if ball_id == "block_negative":
-        return "充能：收到充能球充能一次，充满回 {} 点生命；" \
-               "{} 秒内收到第二颗时朝最近的敌人发射电球（伤害 {}）".format(
-                   _br_number(config.CHARGE_HEAL),
-                   _br_number(config.NEGATIVE_BOOST_SECONDS),
-                   _br_number(config.ELECTRIC_BALL_DAMAGE))
-    return "无"
+    block_data = config.小球图鉴.get(ball_id)
+    if not block_data:
+        return "无"
+    names = []
+    for skill_id in parse_skill_ids(block_data.get("技能", "")):
+        skill = config.SKILL_DEFS.get(skill_id)
+        names.append(skill["display_name"] if skill else skill_id)
+    return "、".join(names) if names else "无"
 
 
 def battle_record_begin(balls):
@@ -1657,6 +1654,75 @@ def validate_polarity_settings():
         skill_polarity(caster_id)
 
 
+def _is_valid_skill_id(skill_id):
+    """
+    判断一个技能 id 是否符合命名规范：
+    只能用小写英文字母、数字和下划线（符号只能用 _），并且必须以小写字母开头。
+    """
+    if not isinstance(skill_id, str) or not skill_id:
+        return False
+    if skill_id[0] not in "abcdefghijklmnopqrstuvwxyz":
+        return False
+    return all(ch in "abcdefghijklmnopqrstuvwxyz0123456789_" for ch in skill_id)
+
+
+def validate_skill_settings():
+    """
+    启动时检查 config.py 里的技能登记：
+        1. SKILL_DEFS 的每个键都是合法技能 id，值里都有非空的 display_name / description；
+        2. 小球图鉴里每个方块都有 "技能" 字段（字符串）；
+        3. "技能" 的格式是 "技能1,技能2,技能3"（英文逗号分隔、不要空格、不要空项）；
+        4. 每个技能 id 都合法、不重复，并且已经在 SKILL_DEFS 里登记。
+    任何一项不对都直接抛中文 ValueError，不让游戏带着坏数据跑起来。
+    """
+    for skill_id, skill in config.SKILL_DEFS.items():
+        if not _is_valid_skill_id(skill_id):
+            raise ValueError(
+                "config.SKILL_DEFS 里的技能 id“{}”不合法：只能用小写英文字母、"
+                "数字和下划线，且必须以小写字母开头。".format(skill_id))
+        if not isinstance(skill, dict):
+            raise ValueError(
+                "config.SKILL_DEFS[{}] 必须是一个字典。".format(skill_id))
+        for field in ("display_name", "description"):
+            value = skill.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    "config.SKILL_DEFS[{}] 缺少非空的 {}。".format(skill_id, field))
+    for block_id, block in config.小球图鉴.items():
+        if "技能" not in block:
+            raise ValueError(
+                "config.小球图鉴[{}] 缺少“技能”字段；没有技能请写空字符串 \"\"。".format(
+                    block_id))
+        raw = block["技能"]
+        if not isinstance(raw, str):
+            raise ValueError(
+                "config.小球图鉴[{}] 的“技能”必须是字符串。".format(block_id))
+        if raw == "":
+            continue
+        if raw != raw.strip():
+            raise ValueError(
+                "config.小球图鉴[{}] 的“技能”前后不能有空格：{!r}".format(block_id, raw))
+        parts = raw.split(",")
+        if any(part == "" or part != part.strip() for part in parts):
+            raise ValueError(
+                "config.小球图鉴[{}] 的“技能”格式必须是 \"技能1,技能2,技能3\""
+                "（英文逗号分隔，不要空格、不要空项）：{!r}".format(block_id, raw))
+        seen = set()
+        for skill_id in parts:
+            if not _is_valid_skill_id(skill_id):
+                raise ValueError(
+                    "config.小球图鉴[{}] 的技能 id“{}”不合法：只能用小写英文字母、"
+                    "数字和下划线，且必须以小写字母开头。".format(block_id, skill_id))
+            if skill_id in seen:
+                raise ValueError(
+                    "config.小球图鉴[{}] 的技能 id“{}”重复了。".format(block_id, skill_id))
+            seen.add(skill_id)
+            if skill_id not in config.SKILL_DEFS:
+                raise ValueError(
+                    "config.小球图鉴[{}] 引用了未登记的技能 id“{}”；"
+                    "请先在 config.SKILL_DEFS 里登记。".format(block_id, skill_id))
+
+
 def flush_pending_effects(ball, balls):
     """
     方块**刚解冻那一刻**调用：把冻住期间欠下的"延迟生效"效果补做一遍。
@@ -2046,6 +2112,9 @@ def main():
         # "bad" / "good" / "delay" 三个之一。写漏或拼错就在这里直接报中文错误，
         # 不会等战斗里用到那个效果时才悄悄失效（检查报告 M2）。
         validate_polarity_settings()
+        # 图鉴里的 "技能" 字段和 config.SKILL_DEFS 也在这里检查：
+        # 格式必须是 "技能1,技能2,技能3"，id 必须已登记，避免作战记录里出现查不到的名字。
+        validate_skill_settings()
 
         # ---------- 第零步：藏起黑色控制台窗口 ----------
         # 双击"启动游戏.bat"时会执行到这里，把黑窗口藏起来，只留游戏窗口。
