@@ -66,7 +66,11 @@
 - 图鉴的 `"特殊效果"` 字段写被动、一直生效的效果 id 列表，格式 `"效果1,效果2"`；没有特殊效果写空字符串 `""`。当前有 `immune_burn`（免疫烧伤伤害）和 `immune_freeze`（免疫冰-减速/冰冻）。
 - 技能 id / 特殊效果 id 统一用小写英文字母、数字和下划线，符号只能用 `_`，且必须以小写字母开头；技能在 `config.SKILL_DEFS` 登记，特殊效果在 `config.EFFECT_DEFS` 登记（中文显示名和说明也写在那里）。
 - 作战记录的“技能”“特殊效果”两栏分别从 `config.小球图鉴[方块id]["技能"]` / `["特殊效果"]` 读取，再翻译成 `SKILL_DEFS` / `EFFECT_DEFS` 里的中文显示名；不要在 `主程序.py` 里按方块 id 写死描述。
-- 启动时 `validate_skill_settings()` / `validate_effect_settings()` 会检查：每个方块都有这两个字段；格式正确；id 合法、不重复、且已登记。写错会在启动时报中文错误。
+- 启动时 `collect_config_errors()` 会**收集全部配置错误**（不是遇到第一个就停），然后：
+  - 检查每个方块都有 `"技能"` / `"特殊效果"` 字段；格式正确；id 合法、不重复、且已登记；主动技能的必填参数齐全；`spawn_electrode.positive_block` / `negative_block`、`charge_positive.block_id` / `charge_negative.block_id` 指向的方块必须存在，`spawn_electrode` 不能指向自己或另一个带 `spawn_electrode` 的方块（会无限递归）。
+  - 检查**互斥技能**：`charge_positive` 和 `charge_negative` 不能同时出现在一个方块上；`spawn_electrode` 不能和同方块的其它技能或特殊效果共存（它会让方块创建时直接消失）。
+  - 检查**前置技能**：`dodge_charge` 需要正极或负极；`produce_charge` 需要 `charge_positive`；`grow_positive` 需要 `produce_charge`；`faction_hp_bonus_positive` / `faction_hp_bonus_negative` 需要对应的 `charge_positive` / `charge_negative`；`charge_boost` 需要 `charge_negative`；`shoot_electric_ball` 需要 `charge_negative` + `charge_boost`。
+  - 只要有一条错误，游戏**不进入主循环**，先弹出“配置错误”窗口，把所有错误逐条列出来（只列错误，不写改法）；内容长时可用滚轮 / 方向键 / PageUp、PageDown 滚动，按 ESC 或关闭窗口退出。窗口打不开时才退回控制台打印。
 - **技能/特殊效果必须由字段驱动**：代码里用 `has_skill(球, 技能id)` / `has_effect(球, 效果id)` 判定，参数分别用 `SKILL_DEFS[技能id]` / `EFFECT_DEFS[效果id]`，不许再按方块 id（`block_ice` / `block_fire` / `block_positive` …）写死分支。旧的 `SPECIAL_ABILITIES` / `CHARGE_DEFS` / `POLE_CHARGE` 已删除；下面历史段落里如果出现这些旧名字，按新规则理解。
 - 创建方块，一律按照 `("显示名字", (坐标), 'id')` 格式写在主程序"参战名单"区；复制一行改名字/坐标/id 即可新增方块，名单内所有方块自动上场。"显示名字"是结局时显示的胜利者名字（"xx胜利了！"里的 xx）。主程序里创建方块的统一入口是函数 `创建球("显示名字", 坐标x, 坐标y, "球id")`——参战名单和"图鉴编辑器"生成新方块（见"图鉴编辑器约定"）都走它。
 - 结局规则：判定"势力"——每个仍有存活的队伍 = 1 个势力，每个无队伍的方块单独 = 1 个势力（无任何阵营时"1 个方块 = 1 个势力"，与旧规则一致）。场上只剩 1 个势力时，先倒计时 `config.VICTORY_DELAY` 秒（期间游戏照常运行）：最后活着的势力是某个队伍 → 窗口正中间显示"xx队胜利了！"（不管队里还剩几个，xx = 队伍字母）；是唯一无队伍的方块 → 显示"xx胜利了！"（xx = 参战名单显示名字）。若倒计时结束时一个势力都不剩（同归于尽 / 最后一方在倒计时中全灭），则显示"平局"；显示后程序逻辑全部停止（物理、伤害/回血数字都不再更新），但窗口保持打开，仍可点叉号或按 ESC 关闭窗口。

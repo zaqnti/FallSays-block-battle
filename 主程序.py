@@ -1829,20 +1829,37 @@ def apply_burn_tick(ball, balls):
         remove_status(ball, "burn")   # 层数烧完了：烧伤结束
 
 
-def validate_polarity_settings():
+def collect_polarity_errors():
     """
-    启动时把 config.py 里**所有状态、所有技能**的 polarity（正负面）全检查一遍。
+    收集 config.py 里所有状态、所有带 polarity 的技能的 polarity 错误。
 
-    为什么要专门查一遍：config.py 和 help.md 都写着"写漏或写错，游戏启动时会直接用
-    中文报错提醒你"。如果只在战斗里第一次用到某个效果时才读 polarity，
-    那么一处写错可能整局都碰不到、悄悄失效（检查报告 M2 的另一半问题）。
-    所以这里在进主循环之前主动跑一遍，任何一处漏写/拼错都立刻抛中文 ValueError。
+    返回：中文错误字符串列表；没有错误返回空列表。
+    为什么用“收集”而不是“抛第一个”：游戏开始前要把所有错误一次性列给用户看。
     """
+    errors = []
     for status_id in list(config.STATUS_DEFS):
-        status_polarity(status_id)          # 顺带检查格式，写错直接抛中文错误
+        try:
+            status_polarity(status_id)          # 顺带检查格式，写错直接抛中文错误
+        except ValueError as exc:
+            errors.append(str(exc))
+        except Exception as exc:
+            errors.append("config.STATUS_DEFS[{}] 校验失败：{}".format(status_id, exc))
     for skill_id, skill in config.SKILL_DEFS.items():
-        if "polarity" in skill:
-            skill_polarity(skill_id)        # 只有主动技能才需要 polarity
+        if isinstance(skill, dict) and "polarity" in skill:
+            try:
+                skill_polarity(skill_id)        # 只有主动技能才需要 polarity
+            except ValueError as exc:
+                errors.append(str(exc))
+            except Exception as exc:
+                errors.append("config.SKILL_DEFS[{}] 校验失败：{}".format(skill_id, exc))
+    return errors
+
+
+def validate_polarity_settings():
+    """启动校验（兼容旧调用）：把收集到的 polarity 错误合并成一个 ValueError。"""
+    errors = collect_polarity_errors()
+    if errors:
+        raise ValueError("\n".join(errors))
 
 
 def _is_valid_skill_id(skill_id):
@@ -1857,29 +1874,102 @@ def _is_valid_skill_id(skill_id):
     return all(ch in "abcdefghijklmnopqrstuvwxyz0123456789_" for ch in skill_id)
 
 
-def validate_skill_settings():
+# ---------- 技能前置 / 冲突规则（启动校验用） ----------
+# 前置关系：键 = 技能 id，值 = 一组“或”条件。
+#   每个条件里的技能至少要有一个；多个条件表示“同时都要满足”。
+#   例如 shoot_electric_ball 需要（charge_negative）且（charge_boost）。
+SKILL_PREREQUISITES = {
+    "dodge_charge": (("charge_positive", "charge_negative"),),
+    "produce_charge": (("charge_positive",),),
+    "grow_positive": (("produce_charge",),),
+    "faction_hp_bonus_positive": (("charge_positive",),),
+    "charge_boost": (("charge_negative",),),
+    "shoot_electric_ball": (("charge_negative",), ("charge_boost",)),
+    "faction_hp_bonus_negative": (("charge_negative",),),
+}
+
+# 互斥技能组：同一组里的技能不能同时出现在一个方块上。
+SKILL_CONFLICT_GROUPS = (
+    ("charge_positive", "charge_negative"),
+)
+
+# “创建时把方块替换掉”的技能：它和同方块的其它技能/特殊效果不能共存。
+EXCLUSIVE_SKILLS = ("spawn_electrode",)
+
+
+def _skill_choice_text(group):
+    """把一组“或”条件写成中文，例如 charge_positive 或 charge_negative。"""
+    if len(group) == 1:
+        return group[0]
+    return "、".join(group[:-1]) + " 或 " + group[-1]
+
+
+def _skill_combination_errors(block_id, skill_ids):
     """
-    启动时检查 config.py 里的技能登记：
-        1. SKILL_DEFS 的每个键都是合法技能 id，值里都有非空的 display_name / description；
-        2. 小球图鉴里每个方块都有 "技能" 字段（字符串）；
-        3. "技能" 的格式是 "技能1,技能2,技能3"（英文逗号分隔、不要空格、不要空项）；
-        4. 每个技能 id 都合法、不重复，并且已经在 SKILL_DEFS 里登记。
-    任何一项不对都直接抛中文 ValueError，不让游戏带着坏数据跑起来。
+    检查一个方块的技能组合：互斥技能、前置技能。
+
+    参数：block_id —— 图鉴里的方块 id（用于错误信息）
+          skill_ids —— 这个方块技能栏里已经确认合法、已登记的技能 id 列表
+    返回：中文错误字符串列表（只写错误，不写改法）。
     """
+    errors = []
+    skills = set(skill_ids)
+
+    # 1. 互斥技能组
+    for group in SKILL_CONFLICT_GROUPS:
+        present = [skill_id for skill_id in group if skill_id in skills]
+        if len(present) > 1:
+            errors.append(
+                "config.小球图鉴[{}]：技能 {} 不能同时存在。".format(
+                    block_id, "、".join(present)))
+
+    # 2. spawn_electrode 这类“创建时替换方块”的技能：不能和其它技能共存
+    for exclusive in EXCLUSIVE_SKILLS:
+        if exclusive in skills:
+            others = [skill_id for skill_id in skill_ids if skill_id != exclusive]
+            if others:
+                errors.append(
+                    "config.小球图鉴[{}]：技能 {} 不能和其它技能同时存在；"
+                    "当前还有 {}。".format(block_id, exclusive, "、".join(others)))
+
+    # 3. 前置技能
+    for skill_id in skill_ids:
+        requirements = SKILL_PREREQUISITES.get(skill_id)
+        if not requirements:
+            continue
+        missing = []
+        for group in requirements:
+            if not any(required in skills for required in group):
+                missing.append(_skill_choice_text(group))
+        if missing:
+            errors.append(
+                "config.小球图鉴[{}]：技能 {} 缺少前置技能：{}。".format(
+                    block_id, skill_id, "；".join(missing)))
+    return errors
+
+
+def collect_skill_errors():
+    """
+    收集 config.py 里所有技能登记、格式、互斥、前置技能的错误。
+
+    返回：中文错误字符串列表；没有错误返回空列表。
+    """
+    errors = []
     for skill_id, skill in config.SKILL_DEFS.items():
         if not _is_valid_skill_id(skill_id):
-            raise ValueError(
+            errors.append(
                 "config.SKILL_DEFS 里的技能 id“{}”不合法：只能用小写英文字母、"
                 "数字和下划线，且必须以小写字母开头。".format(skill_id))
         if not isinstance(skill, dict):
-            raise ValueError(
-                "config.SKILL_DEFS[{}] 必须是一个字典。".format(skill_id))
+            errors.append("config.SKILL_DEFS[{}] 必须是一个字典。".format(skill_id))
+            continue
         for field in ("display_name", "description"):
             value = skill.get(field)
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(
+                errors.append(
                     "config.SKILL_DEFS[{}] 缺少非空的 {}。".format(skill_id, field))
-    # 几个"有实际逻辑"的技能必须带齐参数；缺了会在战斗里悄悄用默认值，所以启动就报错
+
+    # 几个"有实际逻辑"的技能必须带齐参数；缺了会在战斗里悄悄用默认值
     required_params = {
         "apply_freeze": ("polarity", "ice_slow_seconds", "freeze_seconds"),
         "extend_freeze": ("polarity", "freeze_extend"),
@@ -1911,67 +2001,126 @@ def validate_skill_settings():
     for skill_id, fields in required_params.items():
         if skill_id not in config.SKILL_DEFS:
             continue            # 没登记这个技能就不要求参数；方块引用它时会另外报错
+        skill = config.SKILL_DEFS[skill_id]
+        if not isinstance(skill, dict):
+            continue
         for field in fields:
-            if field not in config.SKILL_DEFS[skill_id]:
-                raise ValueError(
-                    "config.SKILL_DEFS[{}] 缺少参数 {}；有这个技能就必须写全。".format(
-                        skill_id, field))
+            if field not in skill:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 缺少参数 {}。".format(skill_id, field))
+
+    # 技能参数里引用的“方块 id”必须真实存在，否则创建/分裂时才 KeyError
+    reference_fields = {
+        "spawn_electrode": ("positive_block", "negative_block"),
+        "charge_positive": ("block_id",),
+        "charge_negative": ("block_id",),
+    }
+    for skill_id, fields in reference_fields.items():
+        skill = config.SKILL_DEFS.get(skill_id)
+        if not isinstance(skill, dict):
+            continue
+        for field in fields:
+            if field not in skill:
+                continue
+            target_block = skill.get(field)
+            if not isinstance(target_block, str) or target_block not in config.小球图鉴:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的 {} 指向不存在的方块 id“{}”。".format(
+                        skill_id, field, target_block))
+
     for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            errors.append("config.小球图鉴[{}] 必须是一个字典。".format(block_id))
+            continue
         if "技能" not in block:
-            raise ValueError(
-                "config.小球图鉴[{}] 缺少“技能”字段；没有技能请写空字符串 \"\"。".format(
-                    block_id))
+            errors.append("config.小球图鉴[{}] 缺少“技能”字段。".format(block_id))
+            continue
         raw = block["技能"]
         if not isinstance(raw, str):
-            raise ValueError(
-                "config.小球图鉴[{}] 的“技能”必须是字符串。".format(block_id))
+            errors.append("config.小球图鉴[{}] 的“技能”必须是字符串。".format(block_id))
+            continue
         if raw == "":
             continue
         if raw != raw.strip():
-            raise ValueError(
+            errors.append(
                 "config.小球图鉴[{}] 的“技能”前后不能有空格：{!r}".format(block_id, raw))
+            continue
         parts = raw.split(",")
         if any(part == "" or part != part.strip() for part in parts):
-            raise ValueError(
+            errors.append(
                 "config.小球图鉴[{}] 的“技能”格式必须是 \"技能1,技能2,技能3\""
                 "（英文逗号分隔，不要空格、不要空项）：{!r}".format(block_id, raw))
+            continue
         seen = set()
+        valid_skill_ids = []
         for skill_id in parts:
             if not _is_valid_skill_id(skill_id):
-                raise ValueError(
+                errors.append(
                     "config.小球图鉴[{}] 的技能 id“{}”不合法：只能用小写英文字母、"
                     "数字和下划线，且必须以小写字母开头。".format(block_id, skill_id))
+                continue
             if skill_id in seen:
-                raise ValueError(
+                errors.append(
                     "config.小球图鉴[{}] 的技能 id“{}”重复了。".format(block_id, skill_id))
+                continue
             seen.add(skill_id)
             if skill_id not in config.SKILL_DEFS:
-                raise ValueError(
-                    "config.小球图鉴[{}] 引用了未登记的技能 id“{}”；"
-                    "请先在 config.SKILL_DEFS 里登记。".format(block_id, skill_id))
+                errors.append(
+                    "config.小球图鉴[{}] 引用了未登记的技能 id“{}”。".format(
+                        block_id, skill_id))
+                continue
+            valid_skill_ids.append(skill_id)
+        errors.extend(_skill_combination_errors(block_id, valid_skill_ids))
+        # spawn_electrode 会递归创建方块；指向自己或另一个 spawn_electrode 方块会无限递归
+        if "spawn_electrode" in valid_skill_ids:
+            spawn_skill = config.SKILL_DEFS.get("spawn_electrode")
+            if isinstance(spawn_skill, dict):
+                for field, pole_name in (("positive_block", "正极"),
+                                         ("negative_block", "负极")):
+                    target_block = spawn_skill.get(field)
+                    if target_block == block_id:
+                        errors.append(
+                            "config.小球图鉴[{}]：spawn_electrode 的 {} 指向方块自己"
+                            "（会无限递归）。".format(block_id, pole_name))
+                    elif (isinstance(target_block, str)
+                          and target_block in config.小球图鉴):
+                        target = config.小球图鉴[target_block]
+                        if (isinstance(target, dict)
+                                and "spawn_electrode" in _field_ids(
+                                    target.get("技能", ""))):
+                            errors.append(
+                                "config.小球图鉴[{}]：spawn_electrode 的 {} 指向的 {} "
+                                "也拥有 spawn_electrode（会递归）。".format(
+                                    block_id, pole_name, target_block))
+    return errors
 
 
-def validate_effect_settings():
+def validate_skill_settings():
+    """启动校验（兼容旧调用）：把收集到的技能错误合并成一个 ValueError。"""
+    errors = collect_skill_errors()
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def collect_effect_errors():
     """
-    启动时检查 config.py 里的特殊效果登记：
-        1. EFFECT_DEFS 的每个键都是合法 id，值里都有非空的 display_name / description；
-        2. 小球图鉴里每个方块都有 "特殊效果" 字段（字符串）；
-        3. "特殊效果" 的格式是 "效果1,效果2"（英文逗号分隔、不要空格、不要空项）；
-        4. 每个效果 id 都合法、不重复，并且已经在 EFFECT_DEFS 里登记。
-    任何一项不对都直接抛中文 ValueError。
+    收集 config.py 里所有特殊效果登记、格式、重复的错误。
+
+    返回：中文错误字符串列表；没有错误返回空列表。
     """
+    errors = []
     for effect_id, effect in config.EFFECT_DEFS.items():
         if not _is_valid_skill_id(effect_id):
-            raise ValueError(
+            errors.append(
                 "config.EFFECT_DEFS 里的特殊效果 id“{}”不合法：只能用小写英文字母、"
                 "数字和下划线，且必须以小写字母开头。".format(effect_id))
         if not isinstance(effect, dict):
-            raise ValueError(
-                "config.EFFECT_DEFS[{}] 必须是一个字典。".format(effect_id))
+            errors.append("config.EFFECT_DEFS[{}] 必须是一个字典。".format(effect_id))
+            continue
         for field in ("display_name", "description"):
             value = effect.get(field)
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(
+                errors.append(
                     "config.EFFECT_DEFS[{}] 缺少非空的 {}。".format(effect_id, field))
     required_params = {
         "immune_burn": ("burn_tick_extra",),
@@ -1979,44 +2128,245 @@ def validate_effect_settings():
     for effect_id, fields in required_params.items():
         if effect_id not in config.EFFECT_DEFS:
             continue
+        effect = config.EFFECT_DEFS[effect_id]
+        if not isinstance(effect, dict):
+            continue
         for field in fields:
-            if field not in config.EFFECT_DEFS[effect_id]:
-                raise ValueError(
-                    "config.EFFECT_DEFS[{}] 缺少参数 {}；有这个效果就必须写全。".format(
-                        effect_id, field))
+            if field not in effect:
+                errors.append(
+                    "config.EFFECT_DEFS[{}] 缺少参数 {}。".format(effect_id, field))
     for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            errors.append("config.小球图鉴[{}] 必须是一个字典。".format(block_id))
+            continue
         if "特殊效果" not in block:
-            raise ValueError(
-                "config.小球图鉴[{}] 缺少“特殊效果”字段；没有特殊效果请写空字符串 \"\"。".format(
-                    block_id))
+            errors.append("config.小球图鉴[{}] 缺少“特殊效果”字段。".format(block_id))
+            continue
         raw = block["特殊效果"]
         if not isinstance(raw, str):
-            raise ValueError(
-                "config.小球图鉴[{}] 的“特殊效果”必须是字符串。".format(block_id))
+            errors.append("config.小球图鉴[{}] 的“特殊效果”必须是字符串。".format(block_id))
+            continue
         if raw == "":
             continue
         if raw != raw.strip():
-            raise ValueError(
+            errors.append(
                 "config.小球图鉴[{}] 的“特殊效果”前后不能有空格：{!r}".format(block_id, raw))
+            continue
         parts = raw.split(",")
         if any(part == "" or part != part.strip() for part in parts):
-            raise ValueError(
+            errors.append(
                 "config.小球图鉴[{}] 的“特殊效果”格式必须是 \"效果1,效果2\""
                 "（英文逗号分隔，不要空格、不要空项）：{!r}".format(block_id, raw))
+            continue
         seen = set()
         for effect_id in parts:
             if not _is_valid_skill_id(effect_id):
-                raise ValueError(
+                errors.append(
                     "config.小球图鉴[{}] 的特殊效果 id“{}”不合法：只能用小写英文字母、"
                     "数字和下划线，且必须以小写字母开头。".format(block_id, effect_id))
+                continue
             if effect_id in seen:
-                raise ValueError(
+                errors.append(
                     "config.小球图鉴[{}] 的特殊效果 id“{}”重复了。".format(block_id, effect_id))
+                continue
             seen.add(effect_id)
             if effect_id not in config.EFFECT_DEFS:
-                raise ValueError(
-                    "config.小球图鉴[{}] 引用了未登记的特殊效果 id“{}”；"
-                    "请先在 config.EFFECT_DEFS 里登记。".format(block_id, effect_id))
+                errors.append(
+                    "config.小球图鉴[{}] 引用了未登记的特殊效果 id“{}”。".format(
+                        block_id, effect_id))
+    return errors
+
+
+def _field_ids(raw):
+    """把“技能”/“特殊效果”字段宽松地拆成 id 列表，只用于交叉检查。"""
+    if not isinstance(raw, str):
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def collect_cross_field_errors():
+    """
+    收集“技能”和“特殊效果”两个字段之间的冲突。
+
+    目前只有一条：spawn_electrode 会让方块创建时直接消失，同方块的特殊效果
+    不会生效，所以两者不能同时存在。
+    """
+    errors = []
+    for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            continue
+        skill_ids = _field_ids(block.get("技能", ""))
+        effect_ids = _field_ids(block.get("特殊效果", ""))
+        for exclusive in EXCLUSIVE_SKILLS:
+            if exclusive in skill_ids and effect_ids:
+                errors.append(
+                    "config.小球图鉴[{}]：技能 {} 不能和特殊效果同时存在；"
+                    "当前特殊效果：{}。".format(
+                        block_id, exclusive, "、".join(effect_ids)))
+    return errors
+
+
+def validate_effect_settings():
+    """启动校验（兼容旧调用）：把收集到的特殊效果错误合并成一个 ValueError。"""
+    errors = collect_effect_errors()
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def collect_config_errors():
+    """
+    启动前收集 **全部** config 错误（不遇到第一个就停）。
+
+    返回：中文错误字符串列表；空列表 = 配置没问题。
+    任何一项收集器自己崩了，也会变成一条错误，不会挡住后面的收集器。
+    """
+    errors = []
+    collectors = (
+        collect_polarity_errors,
+        collect_skill_errors,
+        collect_effect_errors,
+        collect_cross_field_errors,
+    )
+    for collector in collectors:
+        try:
+            errors.extend(collector())
+        except Exception as exc:
+            errors.append("{} 执行失败：{}".format(collector.__name__, exc))
+    # 去重但保留顺序：同一个问题只显示一次
+    return list(dict.fromkeys(errors))
+
+
+def show_config_error_screen(errors):
+    """
+    在游戏开始前，用一个 pygame 窗口把所有配置错误列出来。
+
+    只显示错误本身，不写“怎么改”；内容太长时可以用滚轮 / 方向键 / PageUp、
+    PageDown 滚动，按 ESC 或点窗口关闭按钮退出。这个函数会自己初始化、
+    最后退出 pygame；如果窗口打不开，会退回控制台打印全部错误。
+    """
+    errors = [str(error) for error in errors if str(error).strip()]
+    if not errors:
+        return
+    try:
+        pygame.init()
+        pygame.display.set_caption("配置错误")
+        info = pygame.display.Info()
+        logical_w, logical_h = 1000, 720
+        margin = 40
+        max_w = (info.current_w - 100) if info.current_w > 0 else logical_w
+        max_h = (info.current_h - 140) if info.current_h > 0 else logical_h
+        scale = min(1.0, max_w / float(logical_w), max_h / float(logical_h))
+        win_w = max(560, int(round(logical_w * scale)))
+        win_h = max(420, int(round(logical_h * scale)))
+        screen = pygame.display.set_mode((win_w, win_h))
+        canvas = pygame.Surface((logical_w, logical_h))
+
+        body_size = 18
+        content_w = logical_w - margin * 2 - 24
+        view_top = 104
+        view_h = logical_h - view_top - 64
+        visible_h = max(1, view_h - 20)
+
+        # 先量每条错误换行后有多高，再把它们画到一张内容图上
+        paragraphs = []
+        for index, error in enumerate(errors, 1):
+            text = "{}. {}".format(index, error)
+            spans = ptext.layout(
+                text, pos=(0, 0), fontsize=body_size, width=content_w,
+                align=0, owidth=None, shadow=None)
+            height = max((rect.bottom for _, rect, _ in spans), default=body_size)
+            paragraphs.append((text, height))
+        total_h = sum(height for _, height in paragraphs)
+        total_h += 12 * max(0, len(paragraphs) - 1)
+        # 多留一点高度，避免 ptext 的实际绘制高度和 layout 测量值有一两像素出入
+        content = pygame.Surface((content_w, max(1, total_h + 100)), pygame.SRCALPHA)
+        y = 0
+        for text, height in paragraphs:
+            image, _ = ptext.draw(
+                text, pos=(0, y), surf=content, width=content_w,
+                fontsize=body_size, color=(35, 35, 35),
+                align=0, owidth=None, shadow=None)
+            y += (image.get_height() if image is not None else height) + 12
+        total_h = max(total_h, y)
+
+        max_scroll = max(0, total_h - visible_h)
+        scroll = 0
+        clock = pygame.time.Clock()
+        running = True
+        while running:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        running = False
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        scroll = min(max_scroll, scroll + 40)
+                    elif event.key in (pygame.K_UP, pygame.K_w):
+                        scroll = max(0, scroll - 40)
+                    elif event.key == pygame.K_PAGEDOWN:
+                        scroll = min(max_scroll, scroll + visible_h)
+                    elif event.key == pygame.K_PAGEUP:
+                        scroll = max(0, scroll - visible_h)
+                    elif event.key == pygame.K_HOME:
+                        scroll = 0
+                    elif event.key == pygame.K_END:
+                        scroll = max_scroll
+                elif event.type == pygame.MOUSEWHEEL:
+                    scroll = max(0, min(max_scroll, scroll - event.y * 60))
+
+            canvas.fill((246, 246, 246))
+            pygame.draw.rect(
+                canvas, (255, 255, 255),
+                (margin, view_top, content_w + 20, view_h))
+            pygame.draw.rect(
+                canvas, (200, 200, 200),
+                (margin, view_top, content_w + 20, view_h), 2)
+            ptext.draw(
+                "配置有错误，游戏没有开始",
+                pos=(margin, 28), surf=canvas,
+                fontsize=32, color=(170, 30, 30))
+            ptext.draw(
+                "共 {} 条错误".format(len(errors)),
+                pos=(margin, 72), surf=canvas,
+                fontsize=18, color=(90, 90, 90))
+
+            if total_h > 0 and scroll < total_h:
+                area = pygame.Rect(
+                    0, scroll, content_w,
+                    min(visible_h, total_h - scroll))
+                if area.height > 0:
+                    canvas.blit(content, (margin + 10, view_top + 10), area)
+
+            if max_scroll > 0:
+                track = pygame.Rect(
+                    logical_w - margin - 4, view_top + 10, 6, visible_h)
+                pygame.draw.rect(canvas, (225, 225, 225), track)
+                thumb_h = max(
+                    30, int(track.height * visible_h / float(total_h)))
+                thumb_y = track.y + int(
+                    (track.height - thumb_h) * scroll / float(max_scroll))
+                pygame.draw.rect(
+                    canvas, (150, 150, 150),
+                    (track.x, thumb_y, track.w, thumb_h))
+
+            ptext.draw(
+                "滚轮 / 方向键 / PageUp PageDown 滚动    ESC 或关闭窗口退出",
+                pos=(margin, logical_h - 36), surf=canvas,
+                fontsize=16, color=(100, 100, 100))
+            pygame.transform.smoothscale(canvas, (win_w, win_h), screen)
+            pygame.display.flip()
+            clock.tick(60)
+    except Exception as exc:
+        # 窗口打不开时退回控制台，至少让错误能看见
+        print("配置错误（错误窗口打开失败：{}）".format(exc))
+        for index, error in enumerate(errors, 1):
+            print("{}. {}".format(index, error))
+    finally:
+        try:
+            pygame.quit()
+        except Exception:
+            pass
 
 
 def flush_pending_effects(ball, balls):
@@ -2406,15 +2756,28 @@ def main():
     """
     try:
         # ---------- 第零步之前：先把 config 里最容易写错的设置检查一遍 ----------
-        # 每个状态、每个技能的 polarity（正负面）都必须写、而且只能是
-        # "bad" / "good" / "delay" 三个之一。写漏或拼错就在这里直接报中文错误，
-        # 不会等战斗里用到那个效果时才悄悄失效（检查报告 M2）。
-        validate_polarity_settings()
-        # 图鉴里的 "技能" 字段和 config.SKILL_DEFS 也在这里检查：
-        # 格式必须是 "技能1,技能2,技能3"，id 必须已登记，避免作战记录里出现查不到的名字。
-        validate_skill_settings()
-        # "特殊效果"字段和 config.EFFECT_DEFS 也在这里检查（被动免疫等效果）。
-        validate_effect_settings()
+        # 先“收集全部错误”（不是遇到第一个就停）：只要有一处错，就开一个
+        # 错误窗口把所有错误一次列出来，游戏不进入主循环。
+        config_errors = collect_config_errors()
+        if not config_errors:
+            # 兜底：万一收集器漏了某项，旧校验函数仍会拦住（正常不会触发）
+            try:
+                validate_polarity_settings()
+                validate_skill_settings()
+                validate_effect_settings()
+            except ValueError as exc:
+                config_errors = [line for line in str(exc).splitlines() if line.strip()]
+        if config_errors:
+            if IS_SELF_TEST:
+                # 自动测试模式不弹交互窗口，直接把全部错误打到控制台
+                print("配置错误，游戏没有开始：")
+                for index, error in enumerate(config_errors, 1):
+                    print("{}. {}".format(index, error))
+            else:
+                show_config_error_screen(config_errors)
+            finish_run_log("配置错误，游戏未开始")
+            finish_ai_log("config_error")
+            return
 
         # ---------- 第零步：藏起黑色控制台窗口 ----------
         # 双击"启动游戏.bat"时会执行到这里，把黑窗口藏起来，只留游戏窗口。
