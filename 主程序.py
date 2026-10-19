@@ -47,7 +47,12 @@
         拖动时平台右上角会显示这个方块当前的坐标（拖动时实时更新，
         松开后坐标留在右上角，直到下次拖动或开始游戏才消失），
         方便把摆好的位置抄进 config.py 的参战名单里。
-    11. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
+    11. 技能系统：每个方块的图鉴 "技能" 字段决定它拥有哪些技能。主程序里
+        所有技能效果都先用 has_skill(球, 技能id) 判定，技能参数从
+        config.SKILL_DEFS[技能id] 里按技能 id 读；不再按方块 id 写死。
+        例如 apply_freeze / extend_freeze / immune_freeze / apply_burn /
+        plant_fire / immune_burn / flame_upgrade / produce_charge / ...。
+    12. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
         冰块（block_ice）撞到别的方块时只负责"给谁哪个状态、持续多久"，
         具体效果（减速多少、掉多少血）全写在 config.py 的 状态图鉴（STATUS_DEFS）里。
         每种状态用一个 id 存在方块字典的 "statuses" 里（has_status/get_status/
@@ -60,8 +65,8 @@
           "冰冻"状态（效果：贴图冰蓝、攻击力变 0、不能动、被撞会较飞，
           冰冻结束掉"解冻伤害"）；
         - 目标已经有"冰冻" → 不再重复施加（冰块再撞它时冻住时间延长 freeze_extend 秒）；
-        - 冰块自己免疫：有特殊技能（登记在 config.py 的 SPECIAL_ABILITIES 里）
-          的方块不会吃到状态。
+        - 冰块自己免疫：拥有 immune_freeze 技能的方块（当前是冰冻方块和火焰方块）
+          不会吃到冰-减速/冰冻状态。
         冰冻方块撞到被冻住的方块的具体表现：
         - 被冻住的方块被别的方块撞到：额外掉 5 点生命，并朝被撞的方向
 被撞飞（速度 = 撞它的方块的速度 × 0.6），撞飞的速度每半秒衰减 5，
@@ -113,14 +118,14 @@
         各夹在 max_level / max_stacks（默认 999）之间。
 
 16. 火焰方块（block_fire）与地面火焰区：
-        - 火焰方块撞到别的（非队友的）方块时：被撞方的烧伤
-          等级 +2、层数 +2（数值在 config.SPECIAL_ABILITIES["block_fire"]
-          里调），并在"碰撞中心"留下一团贴在地上的火焰（火焰区）。
+        - 拥有 apply_burn 技能的方块撞到别的（非队友的）方块时：被撞方的烧伤
+          等级/层数按 config.SKILL_DEFS["apply_burn"] 里的参数累加，
+          并在"碰撞中心"留下一团贴在地上的火焰（火焰区，由 plant_fire 技能决定）。
           烧伤会让所有方块获得（冰块、其他火焰方块也一样），
-          只有"伤害"被火焰方块免疫；
-        - 火焰方块无论撞到谁的方块（含同一个队伍的方块），撞上那一
-          刻都会给自己叠加烧伤等级、层数（数值同样在 config 的
-          SPECIAL_ABILITIES["block_fire"] 里调：self_burn_level /
+          只有拥有 immune_burn 技能的方块免疫"伤害"；
+        - 拥有 apply_burn 的方块无论撞到谁的方块（含同一个队伍的方块），撞上那一
+          刻都会给自己叠加烧伤等级、层数（数值同样在
+          SKILL_DEFS["apply_burn"] 里调：self_burn_level /
           self_burn_stacks，默认不加等级、层数 +2（每次撞人叠 2 层）。
           它只免烧伤的"掉血"，所以给自己烧再多也不会掉血，
           只是自己状态栏里的烧伤图标越来越亮；撞墙壁不算撞人，
@@ -139,14 +144,14 @@
           用"调用贴图"的方式画出来（不是等别的方块到达坐标才触发）——
           每个物理步检查有哪个方块走进它的范围，方块一走进去就叠加烧伤
           等级 +2、层数 +0（在范围里待着不重复触发，走出去再走进来
-          才会再触发）。队友（和种火方块同队伍）不触发——只有火焰方块
-          例外：任何队伍的火焰区都会给它叠加烧伤等级/层数；
-        - 火焰方块免疫"烧伤"的伤害：它被烧到不掉血，但烧伤的等级/层数
+          才会再触发）。队友（和种火方块同队伍）不触发——拥有 immune_burn
+          的方块例外：任何队伍的火焰区都会给它叠加烧伤等级/层数；
+        - 拥有 immune_burn 的方块免疫"烧伤"的伤害：它被烧到不掉血，但烧伤的等级/层数
           照常累积、层数照常烧完（状态本身照常运行）；
-        - 只有冰冻方块（block_ice）撞到被冻住的方块才会延长冰冻时间。
+        - 只有拥有 extend_freeze 技能的方块撞到被冻住的方块才会延长冰冻时间。
 
-    17. 烈焰升级（火焰方块 block_fire 专属机制）：
-        - 火焰方块身上的"烧伤等级 + 烧伤层数"同时达到条件时（数值在
+    17. 烈焰升级（拥有 flame_upgrade 技能的方块专属机制）：
+        - 它身上的"烧伤等级 + 烧伤层数"同时达到条件时（数值在
           config.py 的 FLAME_UPGRADE 里调，默认第 1 次 等级≥15 且 层数≥5、
           第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20），
           自动消耗掉它全部烧伤等级与层数（烧伤状态结束），完成 1 次升级；
@@ -154,7 +159,7 @@
         - 第 1 次：航行速度 speed +50，立即失去 10 点生命；
           第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
           第 3 次：受到的碰撞伤害（基础伤害）减 5，烧伤层数每次 -1 时恢复 5 生命；
-        - 只有火焰方块（block_fire）能升级，其他方块永远不会触发。
+        - 只有拥有 flame_upgrade 技能的方块能升级，其他方块永远不会触发。
           效果的触发、数值全部在 config.FLAME_UPGRADE 里调（主程序只负责执行）。
         - 视觉反馈（"更换贴图"）：每次升级后，火焰方块画的贴图换成
           "中心高亮区域更大一圈"的变体（越升级越亮），升满 3 次后整个
@@ -175,25 +180,25 @@
           碰撞箱临时失效——不受墙壁阻挡、也不会顶开别的方块，
           可以直接穿过去拖进面板。
 
-     19. 电极方块（block_electrode）与"充能 / 电球"：
+     19. 电极方块（block_electrode，拥有 spawn_electrode 技能）与"充能 / 电球"：
         - 电极方块是过渡用方块：创建时立刻删掉自己，以它为中心、半径
-          config.ELECTRODE_RADIUS 随机选一条直径，两端各生成一个
-          "正极方块"（block_positive）和"负极方块"（block_negative），
+          技能里的 radius 随机选一条直径，两端各生成一个
+          技能里指定 id 的正极方块和负极方块，
           两者默认同属一个隐藏阵营（显示名 = 电极名 + 电极阵营后缀），
           并自动用"导线"（ROPE_DEFS["wire"]）连起来；开局前给任意一个
           极方块按 A/B/C/D，一对会一起加入该队伍；
-        - 充能：正极方块只要通过"导线"连着还在场上的负极方块，就每隔
-          config.CHARGE_BALL_INTERVAL 秒沿每条导线发一颗蓝色充能球；
+        - 充能：拥有 produce_charge 技能的方块只要通过"导线"连着还在场上的负极方块，
+          就每隔技能里的 interval 秒沿每条导线发一颗蓝色充能球；
           球飞到负极方块 → 负极充能次数 +1，攒到上限归 0 并触发充满效果
-          （当前 = 回复 config.CHARGE_HEAL 点生命）；
+          （数值在 charge_negative 技能的 full_heal 里）；
         - 额外蓝球（2026-10-18 新机制）：正极方块每轮产出还额外掷一次
-          config.INDIRECT_BALL_CHANCE（默认 25%）的硬币，中了就给"同一电集团里
+          技能里的 indirect_chance（默认 25%）硬币，中了就给"同一电集团里
           间接连接（只沿导线算的距离 ≥ 2）的负极方块"随机挑一个满足条件的
           （最近 config.INDIRECT_BALL_COOLDOWN_SECONDS 秒内既没收到过球、也没有球
           以它为最终目的地）补发一颗蓝球；这颗粒穿过中间方块时按
           config.INDIRECT_BALL_PASS_CHARGE_CHANCE 概率充能（这颗球专属的概率表）。
-        - 充能加成：负极方块每收到一颗充能球，就获得（或重新数满）
-          config.NEGATIVE_BOOST_SECONDS 秒的"充能加成"状态
+        - 充能加成：拥有 charge_boost 技能的负极方块每收到一颗充能球，就获得（或重新数满）
+          技能里 duration 秒的"充能加成"状态
           （速度 +10、攻击力 +2，数值在 STATUS_DEFS["charge_boost"] 里调，
           在 effective_attack 和"速度回归"里临时加上去，不改方块本身属性）；
         - 电球：收到球时如果身上已经带着这个加成（= 1.2 秒内第二次收到球），
@@ -204,15 +209,15 @@
           方块扣 config.ELECTRIC_BALL_DAMAGE 点生命后自己消失，碰到墙壁
           立刻消失；队友（含搭档极方块）不算敌人，电球直接穿过去。
           数值全在 config.py 的"电球（电极负极方块专属机制）设置"里调。
-        - 充能闪避（2026-10-18 新机制，原名"充能护盾"）：电极方块**收到伤害**时，
-          如果身上还带着充能层数，就有 config.ELECTRODE_CHARGE_DODGE_CHANCE（当前 60%）
-          的概率**消耗 1 层充能**、让这一次伤害完全无效；每个电极方块每场游戏最多
-          闪避 config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次。
+        - 充能闪避（2026-10-18 新机制，原名"充能护盾"）：拥有 dodge_charge 技能的方块**收到伤害**时，
+          如果身上还带着充能层数，就有技能里的 chance（当前 60%）
+          的概率**消耗 1 层充能**、让这一次伤害完全无效；每个方块每场游戏最多
+          闪避技能里的 max_times（默认 5）次。
           碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定。
           **闪避了碰撞 = 也不触发对方的碰撞技能**（火焰的烧伤/种火、冰冻的减速/冻住
           都不生效）；场地效果和不造成伤害的效果闪避不了（用户明确说明）。
-        - 充能护盾（2026-10-18 新机制，**闪避成功后发的"护盾"**）：电极方块闪避成功时，
-          给"和它**直接连接**（连接距离 1）的一个方块"加 config.CHARGE_SHIELD_PER_DODGE
+        - 充能护盾（2026-10-18 新机制，**闪避成功后发的"护盾"**）：拥有 dodge_charge 的方块闪避成功时，
+          给"和它**直接连接**（连接距离 1）的一个方块"加技能里的 shield
           （默认 20）点护盾；方块受到伤害时**先扣护盾**、护盾扣完剩下的才扣生命
           （闪避优先于护盾）。有护盾时血条上方多画一条蓝色护盾条（长度同血条、更细，
           按 护盾 ÷ 最大生命 的比例填充）。
@@ -1019,6 +1024,110 @@ def parse_skill_ids(raw):
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+def block_skill_ids(block_or_id):
+    """
+    查一个方块（方块字典，或图鉴里的方块 id 字符串）拥有的技能 id 列表。
+
+    方块字典优先读创建时缓存好的 skill_ids；旧数据没有这个键时，
+    再从 球["数据"]["技能"] 或图鉴里现拆一份，保证永远以 "技能" 字段为准。
+    """
+    if isinstance(block_or_id, dict):
+        cached = block_or_id.get("skill_ids")
+        if cached is not None:
+            return cached
+        block_data = block_or_id.get("数据")
+        if isinstance(block_data, dict):
+            return parse_skill_ids(block_data.get("技能", ""))
+        block_id = block_or_id.get("id")
+    else:
+        block_id = block_or_id
+    block_data = config.小球图鉴.get(block_id, {})
+    return parse_skill_ids(block_data.get("技能", ""))
+
+
+def has_skill(block_or_id, skill_id):
+    """这个方块有没有登记某个技能 id。所有技能效果都先经过这里判定。"""
+    return skill_id in block_skill_ids(block_or_id)
+
+
+def get_skill(block_or_id, skill_id):
+    """
+    取出这个方块某个技能的完整配置（config.SKILL_DEFS[skill_id]）。
+    没有这个技能时返回 None；有技能但图鉴里没登记时也返回 None（启动校验会提前拦住）。
+    """
+    if not has_skill(block_or_id, skill_id):
+        return None
+    return config.SKILL_DEFS.get(skill_id)
+
+
+def get_skill_param(block_or_id, skill_id, key, default=None):
+    """取某个技能的一项参数；方块没有这个技能时返回 default。"""
+    skill = get_skill(block_or_id, skill_id)
+    if skill is None:
+        return default
+    return skill.get(key, default)
+
+
+def is_positive_pole(block_or_id):
+    """是不是"正极"：以 charge_positive 技能为准，不再看方块 id。"""
+    return has_skill(block_or_id, "charge_positive")
+
+
+def is_negative_pole(block_or_id):
+    """是不是"负极"：以 charge_negative 技能为准，不再看方块 id。"""
+    return has_skill(block_or_id, "charge_negative")
+
+
+def is_charge_pole(block_or_id):
+    """是不是电极方块（正极或负极）。"""
+    return is_positive_pole(block_or_id) or is_negative_pole(block_or_id)
+
+
+def has_collision_skill(block_or_id):
+    """这个方块有没有"撞到别人时主动施展"的技能。"""
+    return any(has_skill(block_or_id, skill_id) for skill_id in (
+        "apply_freeze", "apply_burn", "plant_fire"))
+
+
+def pole_skill_for(block_or_id):
+    """返回这个方块对应的充能技能 id（charge_positive / charge_negative / None）。"""
+    if is_positive_pole(block_or_id):
+        return "charge_positive"
+    if is_negative_pole(block_or_id):
+        return "charge_negative"
+    return None
+
+
+def pole_block_id(pole_skill):
+    """充能技能对应的图鉴方块 id（例如 charge_positive → block_positive）。"""
+    return config.SKILL_DEFS.get(pole_skill, {}).get("block_id", pole_skill)
+
+
+def pole_tag(pole_skill):
+    """充能技能对应的中文极名（正极 / 负极）。"""
+    return "正极" if pole_skill == "charge_positive" else "负极"
+
+
+def get_charge_max(block_or_id):
+    """这个方块的充能次数上限：取它拥有的充能技能里最大的 max_charge。"""
+    max_charge = 0
+    for skill_id in ("charge_positive", "charge_negative"):
+        if has_skill(block_or_id, skill_id):
+            max_charge = max(
+                max_charge,
+                get_skill_param(block_or_id, skill_id, "max_charge", 0))
+    return max_charge
+
+
+def get_pole_charge(block_or_id):
+    """这个方块带的电荷数：把拥有的充能技能的 pole_charge 相加。"""
+    charge = 0
+    for skill_id in ("charge_positive", "charge_negative"):
+        if has_skill(block_or_id, skill_id):
+            charge += get_skill_param(block_or_id, skill_id, "pole_charge", 0)
+    return charge
+
+
 def battle_record_skill_text(ball_id):
     """
     给“参战方块”里的“技能”一栏写中文技能名（没有技能就写“无”）。
@@ -1318,7 +1427,7 @@ def effect_polarity(where, table, key):
 
     参数：
         where —— 出错提示里显示的位置说明（比如 'STATUS_DEFS["burn"]'）
-        table —— config 里的那张表（config.STATUS_DEFS 或 config.SPECIAL_ABILITIES）
+        table —— config 里的那张表（config.STATUS_DEFS 或 config.SKILL_DEFS）
         key   —— 表里的键（状态 id 或方块 id）
     返回：polarity 原文（"bad" / "good" / "delay"）。
     """
@@ -1346,16 +1455,16 @@ def status_polarity(status_id):
                            config.STATUS_DEFS, status_id)
 
 
-def skill_polarity(caster_id):
+def skill_polarity(skill_id):
     """
-    查一个方块特殊技能的正负面属性。
+    查一个技能的正负面属性。
 
-    参数：caster_id —— 施术方块的 id（比如 "block_fire"）
+    参数：skill_id —— 技能 id（比如 "apply_freeze"、"plant_fire"）
     返回："bad"（负面）/"good"（正面）/"delay"（冻结结束后生效）三个之一。
-    正负面写在 config.SPECIAL_ABILITIES[caster_id]["polarity"] 里。
+    正负面写在 config.SKILL_DEFS[skill_id]["polarity"] 里。
     """
-    return effect_polarity("SPECIAL_ABILITIES[\"" + caster_id + "\"]",
-                           config.SPECIAL_ABILITIES, caster_id)
+    return effect_polarity("SKILL_DEFS[\"" + skill_id + "\"]",
+                           config.SKILL_DEFS, skill_id)
 
 
 def frozen_blocks_effect(ball, status_id):
@@ -1388,18 +1497,21 @@ def frozen_blocks_skill(caster):
     """
     "冰冻时暂停"的判断口（技能版）：某个方块的**特殊技能**现在是不是被冻住、施展不出来。
 
-    规则：这个方块被冻住 + 它的技能不是负面（"good" 或 "delay"）
-          → 施展不出来（返回 True）；
-          其余情况（没被冻住、技能是负面、或者它压根没有特殊技能）
+    规则：这个方块被冻住 + 它拥有的任意一个"带 polarity 的主动技能"不是负面
+          （"good" 或 "delay"）→ 施展不出来（返回 True）；
+          其余情况（没被冻住、技能都是负面、或者它压根没有这类技能）
           → 照常施展（返回 False）。
 
     参数：caster —— 要施展技能的方块（施术者）
     返回：True = 它现在冻住了、技能不生效；False = 技能照常生效。
-
-    用起来就是：if frozen_blocks_skill(火方块): 不烧人、不种火
     """
-    if has_status(caster, "frozen") and caster["id"] in config.SPECIAL_ABILITIES:
-        return skill_polarity(caster["id"]) != "bad"
+    if not has_status(caster, "frozen"):
+        return False
+    for skill_id in block_skill_ids(caster):
+        skill = config.SKILL_DEFS.get(skill_id)
+        if skill is not None and "polarity" in skill:
+            if skill_polarity(skill_id) != "bad":
+                return True
     return False
 
 
@@ -1469,16 +1581,17 @@ def try_charge_dodge(ball, damage, source, balls):
         · 被闪避掉的伤害不弹红色伤害数字（血量没变），只写作战记录 + 一行 AI 日志；
         · 闪避和"充满效果"共用同一个充能层数：闪避一次就少攒一层，会拖慢攒满。
     """
-    if ball["id"] not in ("block_positive", "block_negative"):
-        return False
+    dodge_skill = get_skill(ball, "dodge_charge")
+    if dodge_skill is None:
+        return False                 # 没有这个技能：不能闪避
     if damage <= 0:
         return False                 # 本来就不掉血：没什么可躲的（不抽概率、不消耗充能）
-    max_times = config.ELECTRODE_CHARGE_DODGE_MAX_TIMES
+    max_times = dodge_skill.get("max_times", 0)
     if ball["charge_dodge_times"] >= max_times:
-        return False                 # 这场已经闪避满 5 次了：不再触发
+        return False                 # 本场闪避次数已经用满：不再触发
     if ball["charge_count"] < 1:
         return False                 # 身上没有充能层数：没法闪避
-    if random.random() >= config.ELECTRODE_CHARGE_DODGE_CHANCE:
+    if random.random() >= dodge_skill.get("chance", 0.0):
         return False                 # 这次没抽中：不消耗充能、也不占次数
     # ---- 触发：消耗 1 层充能，这次伤害无效 ----
     ball["charge_count"] -= 1
@@ -1513,6 +1626,12 @@ def grant_charge_shield(ball, balls):
           balls —— 场上所有方块（主程序的 小球列表；在里面找"直接相连的方块"）
     返回：拿到护盾的那个方块；没有可发的就返回 None。
     """
+    dodge_skill = get_skill(ball, "dodge_charge")
+    if dodge_skill is None:
+        return None
+    shield_amount = dodge_skill.get("shield", 0)
+    if shield_amount <= 0:
+        return None
     connected = ball["connection_distances"]
     candidates = [other for other in balls
                   if other is not ball and connected.get(id(other)) == 1]
@@ -1524,16 +1643,16 @@ def grant_charge_shield(ball, balls):
         return None
     target = random.choice(candidates)
     shield_before = target["shield"]
-    target["shield"] = shield_before + config.CHARGE_SHIELD_PER_DODGE
+    target["shield"] = shield_before + shield_amount
     # 作战记录：护盾发放（写明是谁的闪避发给谁的）
     battle_record_event(
         "{} 的闪避顺带给了直接相连的 {} **{} 点护盾**（{} → {}）".format(
             ball["display_name"], target["display_name"],
-            _br_number(config.CHARGE_SHIELD_PER_DODGE),
+            _br_number(shield_amount),
             _br_number(shield_before), _br_number(target["shield"])))
     # AI 日志：E 行 SHIELD = 护盾变化（正数 = 获得）；字段：方块编号 | 变化量 | 当前护盾
     ai_log("E", "SHIELD", target.get("log_id", 0),
-           ai_log_signed_number(config.CHARGE_SHIELD_PER_DODGE),
+           ai_log_signed_number(shield_amount),
            _br_number(target["shield"]))
     return target
 
@@ -1609,8 +1728,9 @@ def apply_burn_tick(ball, balls):
     burn_def = config.STATUS_DEFS["burn"]
     params = burn["params"]
     hp_before = ball["hp"]
-    # 火焰方块（block_fire）免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
-    if ball["id"] != "block_fire":
+    # 火焰方块免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
+    # 以 immune_burn 技能为准，不再看方块 id
+    if not has_skill(ball, "immune_burn"):
         烧伤伤害 = params["level"] * burn_def["coef"]   # 这次要掉的血 = 等级 × 烧伤系数
         # 统一走"闪避 → 护盾 → 生命"的结算（闪避/护盾可能把这次伤害吃掉）
         #（层数照常 -1：闪避和护盾挡的是"伤害"，不是烧伤本身）
@@ -1650,8 +1770,9 @@ def validate_polarity_settings():
     """
     for status_id in list(config.STATUS_DEFS):
         status_polarity(status_id)          # 顺带检查格式，写错直接抛中文错误
-    for caster_id in list(config.SPECIAL_ABILITIES):
-        skill_polarity(caster_id)
+    for skill_id, skill in config.SKILL_DEFS.items():
+        if "polarity" in skill:
+            skill_polarity(skill_id)        # 只有主动技能才需要 polarity
 
 
 def _is_valid_skill_id(skill_id):
@@ -1688,6 +1809,44 @@ def validate_skill_settings():
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(
                     "config.SKILL_DEFS[{}] 缺少非空的 {}。".format(skill_id, field))
+    # 几个"有实际逻辑"的技能必须带齐参数；缺了会在战斗里悄悄用默认值，所以启动就报错
+    required_params = {
+        "apply_freeze": ("polarity", "ice_slow_seconds", "freeze_seconds"),
+        "extend_freeze": ("polarity", "freeze_extend"),
+        "apply_burn": ("polarity", "collide_burn_level", "collide_burn_stacks",
+                       "self_burn_level", "self_burn_stacks"),
+        "plant_fire": ("polarity", "enter_burn_level", "enter_burn_stacks",
+                       "fire_zone_texture", "fire_zone_size_ratio",
+                       "fire_zone_duration", "fire_zone_wall_radius_multiplier",
+                       "fire_zone_wall_duration_multiplier"),
+        "immune_burn": ("burn_tick_extra",),
+        "spawn_electrode": ("radius", "faction_suffix",
+                            "positive_block", "negative_block"),
+        "produce_charge": ("interval", "trigger_chance", "indirect_chance",
+                           "yellow_max_distance"),
+        "dodge_charge": ("chance", "max_times", "shield"),
+        "grow_positive": ("chance", "amount", "times",
+                          "child_speed_bonus", "child_speed_decay"),
+        "faction_hp_bonus_positive": ("milestone_count", "hp_bonus"),
+        "faction_hp_bonus_negative": ("milestone_count", "hp_bonus"),
+        "charge_positive": ("max_charge", "pole_charge", "full_heal",
+                            "block_id", "spawn_group_limit",
+                            "spawn_faction_limit", "max_direct_negatives"),
+        "charge_negative": ("max_charge", "pole_charge", "full_heal",
+                            "block_id", "spawn_group_limit",
+                            "spawn_faction_limit", "negative_neg_limit"),
+        "charge_boost": ("duration",),
+        "shoot_electric_ball": ("damage", "speed", "homing_seconds",
+                                "radius", "heat_seconds", "heat_fail_chance"),
+    }
+    for skill_id, fields in required_params.items():
+        if skill_id not in config.SKILL_DEFS:
+            continue            # 没登记这个技能就不要求参数；方块引用它时会另外报错
+        for field in fields:
+            if field not in config.SKILL_DEFS[skill_id]:
+                raise ValueError(
+                    "config.SKILL_DEFS[{}] 缺少参数 {}；有这个技能就必须写全。".format(
+                        skill_id, field))
     for block_id, block in config.小球图鉴.items():
         if "技能" not in block:
             raise ValueError(
@@ -1843,29 +2002,30 @@ def do_freeze(ball, seconds, prev_speed):
 
 def apply_ice_status(hit_ball, ice_block):
     """
-    冰冻方块的特殊技能（现在以"状态"的方式施加效果）：
+    拥有 apply_freeze 技能的方块（现在以"状态"的方式施加效果）：
         - 撞到目标 → 给目标施加 xx 秒"冰-减速"状态；
         - 如果目标已经有"冰-减速"状态 → 先把它删掉，改而给目标施加 xx 秒"冰冻"；
         - 如果目标已经有"冰冻"状态 → 不再重复施加（已经被冻住的方块由碰撞代码
           里单独处理冻住时间延长）；
-        - 冰块自己免疫：有特殊技能（登记在 config.SPECIAL_ABILITIES 里）的方块
-          不会吃到状态。
+        - 目标拥有 immune_freeze 技能 → 不会吃到状态。
 
     数值分工（状态机制的核心）：
-        - 状态"持续多少秒"写在施术者的 SPECIAL_ABILITIES 里（这里查），
-          由施术者决定（限时状态的时长和施加者有关，状态本身不固定时长）；
+        - 状态"持续多少秒"写在 apply_freeze 技能配置里（这里查），
+          由技能决定（限时状态的时长和施加者有关，状态本身不固定时长）；
         - 状态"有什么效果"（减速比例、解冻伤害等）全部写在 config.STATUS_DEFS
-          的状态图鉴里，施术者不关心效果，只负责"给谁、给多久"。
+          的状态图鉴里，技能只负责"给谁、给多久"。
 
     参数：
         hit_ball  —— 被碰到的方块（要施加状态的那一个）
         ice_block —— 冰冻方块本身（冰块自己不中招）
     """
-    # 冰块自身免疫：有特殊技能的方块被别的冰块碰到也不中招
-    if hit_ball["id"] in config.SPECIAL_ABILITIES:
+    # 目标是否免疫冰冻：以 "immune_freeze" 技能为准，不再看方块 id
+    if has_skill(hit_ball, "immune_freeze"):
         return
-    # 从施术者（冰块）的配置里查出两个状态的持续秒数
-    skill = config.SPECIAL_ABILITIES[ice_block["id"]]
+    # 施术者必须真的拥有 apply_freeze 技能；持续时间也从技能配置里读
+    skill = get_skill(ice_block, "apply_freeze")
+    if skill is None:
+        return
     # 已经被冻住了：不重复生效（等冻住时间走完再说）
     if has_status(hit_ball, "frozen"):
         return
@@ -1970,13 +2130,13 @@ def apply_burn(ball, level, stacks):
             stacks = 1
         # 走通用的施加状态函数。剩下的层数到底烧多少次由 statuses 的周期结算。
         # 第一次"烧一层"要等多久：普通方块 = tick_interval；
-        # 火焰方块（block_fire）的间隔更慢 = tick_interval + tick_interval_fire_extra
+        # 带 immune_burn 技能的方块（默认火焰方块）间隔更慢 = tick_interval + burn_tick_extra
         # （默认 1.2 + 1.0 = 2.2 秒）。**第一次也要按这个慢间隔**，
         # 否则第一层 1.2 秒就被烧掉、之后才 2.2 秒，与 help.md 的"实际间隔 2.2 秒"不符
         #（检查报告 M4）。
         first_tick = burn_def["tick_interval"]
-        if ball["id"] == "block_fire":
-            first_tick += burn_def["tick_interval_fire_extra"]
+        if has_skill(ball, "immune_burn"):
+            first_tick += get_skill_param(ball, "immune_burn", "burn_tick_extra", 0.0)
         set_status(ball, "burn", 1e9, {
             "level": level,                                 # 烧伤等级：每次烧掉的血 = 等级 × 系数
             "stacks": stacks,                               # 烧伤层数：每被烧一次 -1，烧到 0 结束
@@ -1989,35 +2149,35 @@ def apply_burn(ball, level, stacks):
 
 def try_flame_upgrade(ball):
     """
-    烈焰升级：只有"火焰方块"（block_fire）能触发的自动强化机制。
+    烈焰升级：拥有 flame_upgrade 技能的方块（当前是火焰方块）能触发的自动强化机制。
 
     规则（触发条件和效果数值全部在 config.py 的 FLAME_UPGRADE 里调，主程序不用动）：
-        1. 火焰方块身上的"烧伤等级"和"烧伤层数"必须同时达到某一次升级的
+        1. 它身上的"烧伤等级"和"烧伤层数"必须同时达到某一次升级的
            要求才能触发（默认：第 1 次 等级≥15 且 层数≥5；第 2 次 等级≥20
            且 层数≥10；第 3 次 等级≥60 且 层数≥20）；
         2. 达到条件的那一刻（一般发生在把它烧伤叠进去之后），自动消耗掉
            它身上**全部**的烧伤等级与层数（烧伤状态直接结束），完成这一次升级；
         3. 升级必须按顺序 1 → 2 → 3 进行，总共最多 3 次，升满后不再触发；
-        4. 只有火焰方块（block_fire，按 id 判断）能升级，其他方块（哪怕
+        4. 只有拥有 flame_upgrade 技能的方块能升级，其他方块（哪怕
            带着烧伤）永远不会触发。
 
     三次升级的效果（默认数值都在 config.FLAME_UPGRADE 里调）：
-        第 1 次：本局航行速度（speed，图鉴里那个巡航速度）提升 20，
-                 立即失去 10 点生命；
-        第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
-        第 3 次：受到的碰撞伤害（基础伤害）减少 5 点；烧伤层数每次 -1
-                 （被烧一次）时恢复 5 点生命。
+        第 1 次：本局航行速度（speed，图鉴里那个巡航速度）提升，
+                 立即失去生命；
+        第 2 次：最大生命 +、当前生命 +、基础攻击力 +；
+        第 3 次：受到的碰撞伤害（基础伤害）减少；烧伤层数每次 -1
+                 （被烧一次）时恢复生命。
 
     触发时机：apply_burn 每次往方块身上叠加烧伤之后都会调用本函数
-    （函数开头会拦掉非火焰方块），所以条件一到，升级自动发生、无需玩家操作。
+    （函数开头会拦掉没有 flame_upgrade 技能的方块），所以条件一到，升级自动发生、无需玩家操作。
 
     冰冻规则（"冻结结束后生效"）：
     升级是**好事**（给自己加强），所以方块被冻住时不能升级——
     条件够了也先记在账上（写进 pending_effects），等解冻那一刻
     由 flush_pending_effects 自动补做一次，不会白叠烧伤。
     """
-    if ball["id"] != "block_fire":
-        return                           # 烈焰升级是火焰方块专属，别的方块不触发
+    if not has_skill(ball, "flame_upgrade"):
+        return                           # 烈焰升级只给拥有这个技能的方块
     # 被冻住时：现在不升级，先记账（同一种效果只记一笔），解冻时补做。
     # 注意这里必须写在"检查条件"之前，否则冻住期间叠的烧伤会白白浪费掉。
     if has_status(ball, "frozen"):
@@ -2406,13 +2566,24 @@ def main():
             """
             # 按 id 从 config.py 的"小球图鉴"里查出这个方块的全部属性
             数据 = config.小球图鉴[球id]
+            skill_ids = parse_skill_ids(数据.get("技能", ""))
             # 出生血量：图鉴初始值 + 阵营增幅（没触发过增幅时就是图鉴初始值）
             出生生命 = 数据["hp"] + hp_bonus
             出生上限 = 数据["max_hp"] + hp_bonus
 
-            # ---- 电极方块特殊效果：创建时立即删除自己，改生成一对正/负极 ----
-            if 球id == "block_electrode":
-                # 以电极方块中心为圆心，半径 = config.ELECTRODE_RADIUS，
+            # ---- 电极方块特殊效果：拥有 spawn_electrode 技能时，创建后立即删除自己，
+            # 改生成一对正/负极（要生成哪两个图鉴 id 也由技能配置决定） ----
+            if has_skill(球id, "spawn_electrode"):
+                electrode_skill = get_skill(球id, "spawn_electrode")
+                electrode_radius = electrode_skill.get(
+                    "radius", config.ELECTRODE_RADIUS)
+                faction_suffix = electrode_skill.get(
+                    "faction_suffix", config.ELECTRODE_FACTION_SUFFIX)
+                positive_id = electrode_skill.get(
+                    "positive_block", "block_positive")
+                negative_id = electrode_skill.get(
+                    "negative_block", "block_negative")
+                # 以电极方块中心为圆心，半径 = electrode_radius，
                 # 随机选一条直径，在直径两端各生成"正极方块"和"负极方块"。
                 if 数据["hitbox_type"] == "square":
                     electrode_w = 数据["size"]
@@ -2423,18 +2594,18 @@ def main():
                 center_x = float(坐标x) + electrode_w / 2.0
                 center_y = float(坐标y) + electrode_h / 2.0
                 angle = random.uniform(0, 2 * math.pi)
-                dx = math.cos(angle) * config.ELECTRODE_RADIUS
-                dy = math.sin(angle) * config.ELECTRODE_RADIUS
+                dx = math.cos(angle) * electrode_radius
+                dy = math.sin(angle) * electrode_radius
 
-                # 正/负极方块也按它们自己的图鉴尺寸摆放（默认和基础方块一样大）
-                positive_def = config.小球图鉴["block_positive"]
+                # 正/负极方块也按它们自己的图鉴尺寸摆放
+                positive_def = config.小球图鉴[positive_id]
                 if positive_def["hitbox_type"] == "square":
                     positive_w = positive_def["size"]
                     positive_h = positive_def["size"]
                 else:
                     positive_w = positive_def["size"] * 2
                     positive_h = positive_def["size"] * 2
-                negative_def = config.小球图鉴["block_negative"]
+                negative_def = config.小球图鉴[negative_id]
                 if negative_def["hitbox_type"] == "square":
                     negative_w = negative_def["size"]
                     negative_h = negative_def["size"]
@@ -2442,18 +2613,18 @@ def main():
                     negative_w = negative_def["size"] * 2
                     negative_h = negative_def["size"] * 2
 
-                # 隐藏阵营对外显示名 = 电极方块的显示名 + config 里的后缀（例如"电极A电极阵营"）
-                hidden_faction_name = 显示名字 + config.ELECTRODE_FACTION_SUFFIX
+                # 隐藏阵营对外显示名 = 电极方块的显示名 + 技能里配置的后缀
+                hidden_faction_name = 显示名字 + faction_suffix
                 positive = 创建球(
                     显示名字 + "正极",
                     center_x + dx - positive_w / 2.0,
                     center_y + dy - positive_h / 2.0,
-                    "block_positive")
+                    positive_id)
                 negative = 创建球(
                     显示名字 + "负极",
                     center_x - dx - negative_w / 2.0,
                     center_y - dy - negative_h / 2.0,
-                    "block_negative")
+                    negative_id)
 
                 # 隐藏阵营唯一 id：即使两个电极方块叫同一个名字，这两组正/负极
                 # 也必须是两个不同阵营。这里用这一对“正极方块对象”的 id 做唯一后缀，
@@ -2540,7 +2711,7 @@ def main():
             # 注意：变体基于"已经拉伸到碰撞箱大小"的基础贴图生成，
             # 所以和基础贴图一样大、正好罩住碰撞箱，不额外占空间。
             flame_textures = []
-            if 球id == "block_fire":
+            if has_skill(球id, "flame_upgrade"):
                 for flame_up in config.FLAME_UPGRADE:
                     flame_textures.append(make_flame_glow_texture(
                         texture,
@@ -2561,6 +2732,7 @@ def main():
                 "vx": 0.0,                               # 水平速度（像素/秒），开始为 0
                 "vy": 0.0,                               # 垂直速度（像素/秒），开始为 0
                 "数据": 数据,                             # 图鉴里的全部属性
+                "skill_ids": skill_ids,                  # 这个方块拥有的技能 id 列表（来自图鉴 "技能"）
                 "hp": 出生生命,                          # 当前生命值（出生时 = 初始生命值
                                                          #   + 阵营增幅，见上面的 hp_bonus）
                 "max_hp": 出生上限,                      # 最大生命值（图鉴初始上限 + 阵营增幅）
@@ -2575,8 +2747,8 @@ def main():
                 # "frozen"），值 = 状态的实例（结构见模块开头的 get_status 说明）。
                 # 状态的施加/查询/移除统一走 has_status / get_status /
                 # set_status / remove_status 四个函数，效果数值写在
-                # config.STATUS_DEFS（状态图鉴）里，时长由施加者写在
-                # config.SPECIAL_ABILITIES 里。
+                # config.STATUS_DEFS（状态图鉴）里，时长由技能写在
+                # config.SKILL_DEFS 里（按技能 id 查）。
                 "statuses": {},
                 # ---- 连接距离（见 config 的"电荷 / 连接距离 / 电集团"一节） ----
                 # 键 = 对方方块的 id(球)，值 = 中间至少要经过几根绳子（取最短路径）；
@@ -2587,16 +2759,16 @@ def main():
                 "connection_distances": {},
                 "wire_distances": {},
                 # 电荷：具有正负性的整数，默认 0（= 无电荷）。
-                # 正极方块 / 负极方块按 config.POLE_CHARGE 带各自的电荷，
-                # 其它方块是 0；这个数字跟着方块走，升级、变大都不会改它。
-                "charge": config.POLE_CHARGE.get(球id, 0),
+                # 正极方块 / 负极方块按各自 charge_positive / charge_negative 技能里的
+                # pole_charge 带电荷，其它方块是 0；这个数字跟着方块走，升级、变大都不会改它。
+                "charge": get_pole_charge(球id),
                 "team": None,               # 所属队伍（"A"/"B"/"C"/"D"；None = 没队伍）。
                                             # 还没开始游戏时把鼠标放到方块上按 A/B/C/D
                                             # 键编队，按 Q 键离队（见主循环的事件处理）。
                 "team_ring": None,          # 队伍边框图片：编入队伍时生成（见
                                             # make_team_ring），离队时清空；
                                             # 每帧画方块时直接贴上去（见画画面部分）。
-                # ---- 电极方块专属字段（只有 block_positive / block_negative 会用到） ----
+                # ---- 电极方块专属字段（拥有 charge_positive / charge_negative 技能时才会用到） ----
                 "electrode_parent_name": None,  # 生成这一对极方块的"电极方块"显示名字（用于 initial_team_map 按电极名一起编队）
                 "electrode_faction": None,      # 这对极方块的隐藏阵营唯一 id（例如"电极A电极阵营#12345"）；没有编入 A/B/C/D 时用这个当队伍
                 "electrode_faction_name": None, # 隐藏阵营对外显示的名字（例如"电极A电极阵营"），胜利文字用它，不用带#的唯一id
@@ -2606,7 +2778,7 @@ def main():
                                             # 提前做好，画 buff栏时直接贴，见画画面部分）
                 "buffbar_tile_side": buffbar_tile_side,  # 这个方块 buff栏一个格子的大小
                                                          # （显示像素，画 buff栏时用它排格子）
-                # ---- 烈焰升级相关（火焰方块 block_fire 专属，见 config.FLAME_UPGRADE） ----
+                # ---- 烈焰升级相关（拥有 flame_upgrade 技能时才会用到，见 config.FLAME_UPGRADE） ----
                 # 注意：图鉴（球["数据"]）是所有同 id 方块共用的，不能直接改它
                 #（改一个会连累所有同 id 的方块），所以升级改的是下面这些
                 # "每个方块自己一份"的属性：
@@ -2615,25 +2787,24 @@ def main():
                 "attack": 数据["attack"],    # 本局基础攻击力：开局 = 图鉴 attack；
                                              # 烈焰升级第 2 次会 +5（碰撞掉血、伤害结算都读它）
                 "flame_upgrade": 0,          # 烈焰升级已经完成的次数（0/1/2/3，
-                                             # 只有火焰方块会变成 1/2/3，见 try_flame_upgrade）
+                                             # 只有拥有 flame_upgrade 技能的方块会变成 1/2/3）
                 "collision_damage_reduce": 0.0,  # 受到的碰撞伤害（基础伤害）减免：
                                                  # 烈焰升级第 3 次 +5（最多减到 0）
                 "burn_heal_hp": 0.0,             # 烧伤层数每次 -1 时恢复的生命：
                                                  # 烈焰升级第 3 次给 5（其他方块永远 0）
-                "flame_textures": flame_textures,  # 烈焰升级的贴图变体列表（只有火焰方块
+                "flame_textures": flame_textures,  # 烈焰升级的贴图变体列表（拥有 flame_upgrade 技能的方块
                                                    # 是 3 张，其他方块是空列表）：
                                                    # 下标 0/1/2 = 第 1/2/3 次升级后要换上的
                                                    # 变体贴图（画画面按 flame_upgrade 挑）
-                # ---- 充能（电极正/负极方块专属机制，见 config.CHARGE_DEFS） ----
-                # charge_max = 这个方块的充能次数上限：只有正/负极方块 > 0，
-                #   其他方块是 0（没有充能属性，永远不显示次数、也不会发/接充能球）；
+                # ---- 充能（拥有 charge_positive / charge_negative 技能时才会用到，见 config.SKILL_DEFS） ----
+                # charge_max = 这个方块的充能次数上限：技能里的 max_charge，
+                #   没有充能技能就是 0（永远不显示次数、也不会发/接充能球）；
                 # charge_count = 当前充能次数：负极方块每接到一颗充能球 +1，
                 #   达到上限时归 0 并触发充满效果（当前 = 回复生命）；
                 # charge_timer = 正极方块生成充能球的倒计时（每物理步 +dt，
-                #   攒满 config.CHARGE_BALL_INTERVAL 秒就沿每条导线生成一颗球）。
+                #   攒满 produce_charge 技能里的 interval 秒就沿每条导线生成一颗球）。
                 "charge_count": 0,
-                "charge_max": (config.CHARGE_DEFS[球id]["max_charge"]
-                               if 球id in config.CHARGE_DEFS else 0),
+                "charge_max": get_charge_max(球id),
                 "charge_timer": 0.0,
                 # charge_recv_cooldown / charge_target_cooldown（2026-10-18 "额外蓝球"用）：
                 #   两个倒计时（秒），每物理步减 dt，见 update_charge_system 第 0 段。
@@ -2666,8 +2837,8 @@ def main():
                 # yellow_charge_idle = 距离"上一次成功充上"已经过了多少秒（只在概率 < 1 时才往上数），
                 #   用来判断"是不是很久没成功过了、该开始缓慢恢复了"。
                 "yellow_charge_idle": 0.0,
-                # ---- 正极方块"长大分裂"（见 config 的"正极方块长大分裂设置"） ----
-                "grow_count": 0,          # 已经"长大"了几次（0 ~ POSITIVE_GROW_TIMES-1）；
+                # ---- 正极方块"长大分裂"（参数在 SKILL_DEFS["grow_positive"] 里） ----
+                "grow_count": 0,          # 已经"长大"了几次（0 ~ grow_positive.times-1）；
                                           # 只有正极方块会用到，长满就复原并分裂出新方块
                 "speed_bonus_left": 0.0,  # 还剩多少"冲刺速度"（像素/秒）：新分裂出来的
                                           # 正极方块出生时带着它，每秒递减，减到 0 就恢复正常速度；
@@ -2749,7 +2920,7 @@ def main():
             # 烈焰升级的贴图变体（只有火焰方块有；这里照同一条规矩重做一份，
             # 免得以后别的方块也长大时忘了它）
             flame_textures = []
-            if ball["id"] == "block_fire":
+            if has_skill(ball, "flame_upgrade"):
                 for flame_up in config.FLAME_UPGRADE:
                     flame_textures.append(make_flame_glow_texture(
                         texture,
@@ -2797,46 +2968,40 @@ def main():
                     return (x, y)
             return None
 
-        def faction_pole_members(ball, pole_id):
+        def faction_pole_members(ball, pole_skill):
             """
-            找出和 ball **同一个阵营**、还活着、而且 id == pole_id 的方块
-            （pole_id 传 "block_positive" 或 "block_negative"）。
+            找出和 ball **同一个阵营**、还活着、而且拥有 pole_skill 技能的方块
+            （pole_skill 传 "charge_positive" 或 "charge_negative"）。
 
             "同一个阵营"就是 球["team"] 相同；**team 为 None 的方块算它自己一个势力**
             （和"结局判定"里"没有阵营的方块各自算一个势力"完全一致）。
             """
             if ball["team"] is None:
-                return [ball] if ball["id"] == pole_id else []
+                return [ball] if has_skill(ball, pole_skill) else []
             return [other for other in 小球列表
-                    if other["id"] == pole_id and other["team"] == ball["team"]]
+                    if has_skill(other, pole_skill) and other["team"] == ball["team"]]
 
-        def pole_spawn_allowed(parent, pole_id):
+        def pole_spawn_allowed(parent, pole_skill):
             """
-            判断"这个正极方块长满之后，能不能生成一个 pole_id 方块"
-            （数值在 config 的"电极方块生成上限 / 阵营里程碑奖励"一节）。
+            判断"这个正极方块长满之后，能不能生成一个拥有 pole_skill 的方块"。
 
-            按用户规定的**顺序**逐条判定，全过才算允许：
-                1. **电集团内**同极方块的数量 < 上限（默认 正极 6 / 负极 3）；
-                2. **场上存活的友方**同极方块的数量 < 上限（同上）。
-            注意"上限"是按"数量不超过它"实现的：数量到了上限就不再生成，
-            所以场上永远不会有第 7 个正极 / 第 4 个负极（这样"第一次刚好为 6 / 3"
-            的那个"阵营增幅"才成立）。
+            数量上限来自 pole_skill 的技能配置（spawn_group_limit /
+            spawn_faction_limit），不再按方块 id 写死。
 
-            返回 True = 可以生成，False = 这次不许生成。
+            按顺序逐条判定，全过才算允许：
+                1. **电集团内**同极方块的数量 < 上限；
+                2. **场上存活的友方**同极方块的数量 < 上限。
             """
-            if pole_id == "block_positive":
-                group_limit = config.POSITIVE_SPAWN_GROUP_LIMIT
-                faction_limit = config.POSITIVE_SPAWN_FACTION_LIMIT
-            else:
-                group_limit = config.NEGATIVE_SPAWN_GROUP_LIMIT
-                faction_limit = config.NEGATIVE_SPAWN_FACTION_LIMIT
+            pole_def = config.SKILL_DEFS.get(pole_skill, {})
+            group_limit = pole_def.get("spawn_group_limit", 0)
+            faction_limit = pole_def.get("spawn_faction_limit", 0)
             # 判定 1：电集团内（只算导线连着的这一团）同极方块的数量
             group_count = sum(1 for member in wire_group_members(parent)
-                              if member["id"] == pole_id)
+                              if has_skill(member, pole_skill))
             if group_count >= group_limit:
                 return False
             # 判定 2：场上存活的友方同极方块的数量
-            if len(faction_pole_members(parent, pole_id)) >= faction_limit:
+            if len(faction_pole_members(parent, pole_skill)) >= faction_limit:
                 return False
             return True
 
@@ -2847,18 +3012,13 @@ def main():
             """
             return ball["team"] if ball["team"] is not None else "无阵营"
 
-        def faction_pole_hp_bonus(pole_id, faction_key):
+        def faction_pole_hp_bonus(pole_skill, faction_key):
             """
             查"这个阵营的 正极 或 负极 生命上限增幅已经拿到多少"：
-                键 = (pole_id, 阵营键)，记录在 main() 级的 milestone_bonus 里。
+                键 = (pole_skill, 阵营键)，记录在 main() 级的 milestone_bonus 里。
             返回 0 = 这个阵营的这项增幅还没触发过。
-
-            用在两处：
-              · spawn_pole_clone 生成新方块时，把这个数传给 创建球，
-                让新方块**出生就带着这份增幅**（用户规则 2026-10-18）；
-              · 单元自检/查记录时想知道某个阵营拿到了多少。
             """
-            return milestone_bonus.get((pole_id, faction_key), 0)
+            return milestone_bonus.get((pole_skill, faction_key), 0)
 
         def update_pole_milestones():
             """
@@ -2892,29 +3052,34 @@ def main():
             什么时候调用：方块**生成**之后、方块**死亡**之后、回收之后、以及开战时
             各调一次（用户建议的"在生成、死亡的时候判定"，不要每帧都算）。
             """
-            # 先把"场上还活着的电极方块"按 阵营 + 正/负极 分组数一遍
-            for pole_id, count_needed, hp_bonus, tag in (
-                    ("block_positive", config.POSITIVE_MILESTONE_COUNT,
-                     config.POSITIVE_MILESTONE_HP_BONUS, "正极"),
-                    ("block_negative", config.NEGATIVE_MILESTONE_COUNT,
-                     config.NEGATIVE_MILESTONE_HP_BONUS, "负极")):
+            # 先把"场上还活着、同时拥有充能技能和阵营增幅技能的方块"按 阵营 + 极 分组数一遍
+            for pole_skill, bonus_skill in (
+                    ("charge_positive", "faction_hp_bonus_positive"),
+                    ("charge_negative", "faction_hp_bonus_negative")):
+                bonus_def = config.SKILL_DEFS.get(bonus_skill, {})
+                count_needed = bonus_def.get("milestone_count", 0)
+                hp_bonus = bonus_def.get("hp_bonus", 0)
+                tag = pole_tag(pole_skill)
                 counted = {}
                 for ball in 小球列表:
-                    if ball["id"] != pole_id:
+                    if not has_skill(ball, pole_skill):
+                        continue
+                    if not has_skill(ball, bonus_skill):
                         continue
                     key = pole_faction_key(ball)
                     counted[key] = counted.get(key, 0) + 1
                 for faction_key, count in counted.items():
                     if count < count_needed:
                         continue
-                    done_key = (pole_id, faction_key)
+                    done_key = (pole_skill, faction_key)
                     if done_key in milestone_bonus:
                         continue        # 这个阵营的这项增幅已经触发过了，不会再来一次
                     # 记下来：从此以后这个阵营的同极方块（含新生成的）都带着这份增幅
                     milestone_bonus[done_key] = hp_bonus
-                    # 发奖：这个阵营里**所有同极**方块（正极的奖只给正极、负极的奖只给负极）
+                    # 发奖：这个阵营里**所有同极且拥有该增幅技能**的方块
                     affected = [ball for ball in 小球列表
-                                if ball["id"] == pole_id
+                                if has_skill(ball, pole_skill)
+                                and has_skill(ball, bonus_skill)
                                 and pole_faction_key(ball) == faction_key]
                     faction_text = (battle_record_team_text(affected[0])
                                     if affected else str(faction_key))
@@ -2932,30 +3097,28 @@ def main():
                                 _br_number(hp_bonus), _br_number(ball["hp"]),
                                 _br_number(ball["max_hp"])))
 
-        def spawn_pole_clone(parent, pole_id):
+        def spawn_pole_clone(parent, pole_skill):
             """
             正极方块"长大满若干次"后调用：在场上随机找个放得下的位置，
-            生成一个全新的电极方块（`pole_id` = "block_positive" 生成正极、
-            "block_negative" 生成负极）。
+            生成一个拥有 pole_skill 技能的全新电极方块
+            （pole_skill = "charge_positive" 生成正极、"charge_negative" 生成负极；
+            具体用哪个图鉴方块 id 由该技能的 block_id 参数决定）。
 
             新方块：
                 · 除阵营和"这个阵营已经拿到的生命上限增幅"外，所有属性都是图鉴
                   初始值（尺寸、血量、攻击力、速度……）；
                 · 阵营跟母体一样；
-                · 母体"没有阵营"时：现造一个只属于它们俩的隐藏电极阵营
-                  （名字 = 母体的电极名 + 电极阵营后缀），母体和它一起进这个阵营；
+                · 母体"没有阵营"时：现造一个只属于它们俩的隐藏电极阵营；
                 · 如果母体所在阵营已经触发过同极的"阵营增幅（生命上限）"，
-                  新方块出生就把这份增幅加上（max_hp / hp 一起加 = 按新上限满血出生，
-                  见 faction_pole_hp_bonus / 创建球 的 hp_bonus 参数）——
-                  但**不会**再触发一次增幅（触发记录在 milestone_bonus 里）；
-                · 出生时带一段"冲刺速度"（比正常速度快一截，之后逐渐恢复正常，
-                  正极、负极生成的新方块都一样）。
+                  新方块出生就把这份增幅加上（max_hp / hp 一起加 = 按新上限满血出生）；
+                · 出生时带一段"冲刺速度"（数值来自母体的 grow_positive 技能）。
 
             参数：parent  —— 分裂出它的那个正极方块（母体）
-                  pole_id —— 要生成的方块 id（"block_positive" / "block_negative"）
+                  pole_skill —— 要生成的极方块技能（charge_positive / charge_negative）
             返回：新生成的方块；场上实在找不到空位时返回 None（这次不生成）。
             """
             nonlocal clone_index
+            pole_id = pole_block_id(pole_skill)
             # 新方块按图鉴初始尺寸占位置（"除阵营外所有属性都为初始值"；
             # 阵营增幅是唯一例外，在下面传给 创建球 的 hp_bonus 里）
             图鉴属性 = config.小球图鉴[pole_id]
@@ -2975,13 +3138,11 @@ def main():
             # 绳子的"连接状态"是按显示名字记的，重名会让连接判断出错。
             clone_index += 1
             base_name = parent.get("electrode_parent_name") or parent["display_name"]
-            极名 = "正极" if pole_id == "block_positive" else "负极"
-            # 阵营增幅（用户规则 2026-10-18）：这个阵营要是已经触发过同极的"生命上限增幅"，
+            极名 = pole_tag(pole_skill)
+            # 阵营增幅：这个阵营要是已经触发过同极的"生命上限增幅"，
             # 新方块**出生就直接带着它**（上限和当前生命一起 +N = 按新上限满血出生），
             # 但不会因为自己是第 N 个而再触发一次（触发记录在 milestone_bonus 里）。
-            # 正极、负极各查各的账：正极的增幅不会加到负极方块身上，反之亦然。
-            # 母体没有阵营时，下面会现造一个全新阵营（肯定还没触发过增幅）→ 0。
-            faction_hp_bonus = (faction_pole_hp_bonus(pole_id, parent["team"])
+            faction_hp_bonus = (faction_pole_hp_bonus(pole_skill, parent["team"])
                                 if parent["team"] is not None else 0)
             clone = 创建球(base_name + 极名 + str(clone_index),
                           position[0], position[1], pole_id, faction_hp_bonus)
@@ -2990,7 +3151,10 @@ def main():
             if parent["team"] is None:
                 # 母体没有阵营：现造一个"只属于它们俩"的隐藏电极阵营。
                 # 唯一 id 用新方块的 id 当后缀（和 创建球 里生成一对极方块时同一套做法）。
-                faction_name = base_name + config.ELECTRODE_FACTION_SUFFIX
+                faction_suffix = config.SKILL_DEFS.get(
+                    "spawn_electrode", {}).get(
+                        "faction_suffix", config.ELECTRODE_FACTION_SUFFIX)
+                faction_name = base_name + faction_suffix
                 faction_key = faction_name + "#" + str(id(clone))
                 for ball in (parent, clone):
                     ball["electrode_faction"] = faction_key
@@ -3009,8 +3173,11 @@ def main():
                 apply_team_value(clone, parent["team"])
             # 出生冲刺：初速度 = 正常速度 + 冲刺速度，方向随机；
             # 多出来的那一份由 step_physics 的"速度回归"段每秒递减，减到 0 就恢复正常。
-            clone["speed_bonus_left"] = config.POSITIVE_CHILD_SPEED_BONUS
-            dash_speed = clone["speed"] + config.POSITIVE_CHILD_SPEED_BONUS
+            grow_skill = get_skill(parent, "grow_positive") or {}
+            child_speed_bonus = grow_skill.get(
+                "child_speed_bonus", config.POSITIVE_CHILD_SPEED_BONUS)
+            clone["speed_bonus_left"] = child_speed_bonus
+            dash_speed = clone["speed"] + child_speed_bonus
             angle = random.uniform(0, 2 * math.pi)
             clone["vx"] = dash_speed * math.cos(angle)
             clone["vy"] = dash_speed * math.sin(angle)
@@ -3023,7 +3190,7 @@ def main():
                     _br_number(clone["hp"]), _br_number(clone["max_hp"]),
                     ("，含阵营增幅 +{}".format(_br_number(faction_hp_bonus))
                      if faction_hp_bonus else ""),
-                    _br_number(config.POSITIVE_CHILD_SPEED_BONUS)))
+                    _br_number(child_speed_bonus)))
             return clone
 
         def spawn_pole_type_by_charge(parent):
@@ -3041,12 +3208,12 @@ def main():
                 · **无法判定电荷**（这个正极方块还没连任何导线、不在任何电集团里）
                   → 默认生成**正极方块**。
 
-            返回 "block_positive" 或 "block_negative"（"想生成"的那一种，
+            返回 "charge_positive" 或 "charge_negative"（"想生成"的那一种，
             还没检查数量上限——上限在 spawn_from_positive 里判）。
             """
             # 无法判定：没有导线 = 不在任何电集团里 → 默认正极
             if not parent["wire_distances"]:
-                return "block_positive"
+                return "charge_positive"
             # 所在电集团的总电荷（正负相抵后的代数和，见 wire_group_charge）
             charge = wire_group_charge(wire_group_members(parent))
             charge_max = config.SPAWN_CHARGE_MAX
@@ -3054,13 +3221,13 @@ def main():
             span = charge_max - charge_min
             if span <= 0:
                 # 配置写错了（最高不大于最低）：退化成一个简单的门槛，不让它崩
-                return ("block_negative" if charge >= charge_max
-                        else "block_positive")
+                return ("charge_negative" if charge >= charge_max
+                        else "charge_positive")
             p_negative = (charge - charge_min) / span     # 0 = 必是正极，1 = 必是负极
             p_negative = max(0.0, min(1.0, p_negative))
             if random.random() < p_negative:
-                return "block_negative"
-            return "block_positive"
+                return "charge_negative"
+            return "charge_positive"
 
         def spawn_from_positive(parent):
             """
@@ -3078,61 +3245,67 @@ def main():
             返回：新生成的方块；没生成就返回 None。
             """
             preferred = spawn_pole_type_by_charge(parent)
-            other = ("block_negative" if preferred == "block_positive"
-                     else "block_positive")
-            for pole_id in (preferred, other):
-                if not pole_spawn_allowed(parent, pole_id):
+            other = ("charge_negative" if preferred == "charge_positive"
+                     else "charge_positive")
+            for pole_skill in (preferred, other):
+                if not pole_spawn_allowed(parent, pole_skill):
                     continue        # 这种方块到上限了，试另一种
-                clone = spawn_pole_clone(parent, pole_id)
+                clone = spawn_pole_clone(parent, pole_skill)
                 if clone is not None:
                     update_pole_milestones()   # 生成完立刻查一次"阵营增幅"触发
                     return clone
             # 两种都不许生成（或者场上真的挤不下）：这一轮只长大、不生成
+            grow_times = get_skill_param(parent, "grow_positive", "times", 0)
             battle_record_event(
                 "{} 长满 {} 次想生成新方块，但友方正极 / 负极都到上限了，这次不生成"
                 "（它自己变大、体型复原的效果照常）".format(
-                    parent["display_name"], config.POSITIVE_GROW_TIMES))
+                    parent["display_name"], grow_times))
             return None
 
         def try_positive_growth(ball):
             """
-            正极方块"长大分裂"的判定（数值全在 config 的"正极方块长大分裂设置"里）：
-                1. 每"产出一次充能球"后调用一次：按 POSITIVE_GROW_CHANCE（默认 50%）
-                   掷一次硬币，没中就直接返回（什么都不做，体型保持原样）；
-                2. 中了就"长大一次"：尺寸 +POSITIVE_GROW_AMOUNT（碰撞箱、贴图一起
+            正极方块"长大分裂"的判定（数值来自这个方块的 grow_positive 技能）：
+                1. 每"定时产出一次充能球"后调用一次：按技能里的 chance 掷一次硬币，
+                   没中就直接返回（什么都不做，体型保持原样）；
+                2. 中了就"长大一次"：尺寸 +技能里的 amount（碰撞箱、贴图一起
                    变大，质量/血量/攻击力不变），长大次数 +1；
-                # 3. 长大次数满 POSITIVE_GROW_TIMES（默认 5）时：体型**立刻恢复成图鉴
-                   初始尺寸**，长大次数清零，并生成一个同阵营的新正极方块
-                   （见 spawn_positive_clone，找不到空位就不生成）。
+                3. 长大次数满技能里的 times 时：体型**立刻恢复成图鉴初始尺寸**，
+                   长大次数清零，并尝试生成一个同阵营的新电极方块。
 
             参数：ball —— 刚产出过充能球的正极方块
             """
-            if random.random() >= config.POSITIVE_GROW_CHANCE:
+            grow_skill = get_skill(ball, "grow_positive")
+            if grow_skill is None:
+                return                      # 没有 grow_positive 技能：不会长大
+            chance = grow_skill.get("chance", 0.0)
+            amount = grow_skill.get("amount", 0)
+            grow_times = grow_skill.get("times", 0)
+            if grow_times <= 0:
+                return
+            if random.random() >= chance:
                 return          # 这次没中：不长大，保持原样
             ball["grow_count"] += 1
             # 作战记录：正极方块的长大机制（技能效果）
             battle_record_event(
                 "{} 触发**长大**（第 {}/{} 次，{}% 概率命中）".format(
                     ball["display_name"], ball["grow_count"],
-                    config.POSITIVE_GROW_TIMES,
-                    _br_number(config.POSITIVE_GROW_CHANCE * 100)))
-            if ball["grow_count"] >= config.POSITIVE_GROW_TIMES:
-                # 长满 5 次：体型复原（回到图鉴初始尺寸）+ 分裂出一个新正极方块
+                    grow_times,
+                    _br_number(chance * 100)))
+            if ball["grow_count"] >= grow_times:
+                # 长满：体型复原（回到图鉴初始尺寸）+ 分裂出一个新电极方块
                 size_before = ball["hitbox_size"]
                 apply_ball_size(ball, ball["数据"]["size"])
                 # 作战记录：体型复原（尺寸变回初始值）
                 battle_record_event("{} 长大满 {} 次：体型复原（{} → {}）".format(
-                    ball["display_name"], config.POSITIVE_GROW_TIMES,
+                    ball["display_name"], grow_times,
                     _br_number(size_before), _br_number(ball["hitbox_size"])))
                 ball["grow_count"] = 0
-                # 长满之后按"正极 → 负极 → 都不生成"的顺序试着生成新方块
-                #（只是禁用生成方块；上面"体型复原"的效果照旧、不受影响）
+                # 长满之后按"电荷判定 → 另一种 → 都不生成"的顺序试着生成新方块
                 spawn_from_positive(ball)
             else:
                 # 还没满：往大里长一档
                 size_before = ball["hitbox_size"]
-                apply_ball_size(ball,
-                                ball["hitbox_size"] + config.POSITIVE_GROW_AMOUNT)
+                apply_ball_size(ball, ball["hitbox_size"] + amount)
                 # 作战记录：尺寸变大
                 battle_record_event("{} 的体型变大：{} → {}".format(
                     ball["display_name"], _br_number(size_before),
@@ -3682,15 +3855,18 @@ def main():
                         # 返回 True 表示"还欠一次充能充满回血"，在这里按和
                         # 充能机制完全相同的算法加上（不会超过最大生命）。
                         if flush_pending_effects(球, 小球列表):
-                            if 球["hp"] < 球["max_hp"]:
+                            heal_amount = get_skill_param(
+                                球, "charge_negative", "full_heal",
+                                config.CHARGE_HEAL)
+                            if 球["hp"] < 球["max_hp"] and heal_amount > 0:
                                 thaw_heal_before = 球["hp"]
                                 球["hp"] = min(球["max_hp"],
-                                               球["hp"] + config.CHARGE_HEAL)
+                                               球["hp"] + heal_amount)
                                 # 作战记录：冻住期间"充满"该回的血，解冻后补做
                                 battle_record_hp(
                                     球, thaw_heal_before,
                                     "解冻后补做：冻住期间充满欠下的回血 +{}".format(
-                                        _br_number(config.CHARGE_HEAL)))
+                                        _br_number(heal_amount)))
                         # 正极方块冻住期间"充满"欠下的"集团回血"：也在这里补做
                         #（可能欠了不止一次，就一次一次补出来）。
                         # 同样必须等"frozen 状态已经移除"之后再做，否则补做会被
@@ -3775,10 +3951,11 @@ def main():
                 if burn:
                     burn_def = config.STATUS_DEFS["burn"]
                     params = burn["params"]
-                    # 这个方块烧一层的间隔（火焰方块更慢）
+                    # 这个方块烧一层的间隔（带 immune_burn 技能的方块更慢）
                     burn_interval = burn_def["tick_interval"]
-                    if 球["id"] == "block_fire":
-                        burn_interval += burn_def["tick_interval_fire_extra"]
+                    if has_skill(球, "immune_burn"):
+                        burn_interval += get_skill_param(
+                            球, "immune_burn", "burn_tick_extra", 0.0)
                     if frozen_blocks_effect(球, "burn"):
                         # 冻住 + 不是负面效果：现在不做
                         if status_is_delayed(球, "burn"):
@@ -3857,14 +4034,9 @@ def main():
                     球["vy"] = -球["vy"]  # 完全反弹
                     touching = True
                     hit_bottom = True
-                # 火焰方块撞墙（刚撞上这一刻）：在"碰撞接触点"留下一团火。
-                # 圆心始终锁定在碰撞点：撞到哪面墙，圆心就放哪面墙的边线
-                #（不是放到方块中心），不需要为了考虑墙而把圆心挪到场地里——
-                # 所以会有大约一半的火伸进墙里、被墙挡住看不见，这很正常。
-                # 撞墙的火比撞方块的火更大（半径 × 墙壁半径倍数，默认 2.5）、
-                # 烧得更久（默认时间 × 墙壁持续时间倍数，默认 1.5），
-                # 数值都在 config.py 的 SPECIAL_ABILITIES["block_fire"] 里调。
-                if (touching and 球["id"] == "block_fire"
+                # 拥有 plant_fire 技能的方块撞墙（刚撞上这一刻）：
+                # 在"碰撞接触点"留下一团火。数值从该技能配置里读。
+                if (touching and has_skill(球, "plant_fire")
                         and not wall_touch_state.get(id(球), False)):
                     # 圆心先默认 = 方块中心，然后按"撞到哪面墙"钉到墙边上
                     #（撞角落时 xy 面会一起改到顶上，圆心 = 角落点）。
@@ -4037,34 +4209,36 @@ def main():
                         battle_record_event("{} 撞上 {}{}".format(
                             a["display_name"], b["display_name"],
                             "（同队：只弹开、不掉血）" if same_team_now else ""))
-                    # ---- 火焰方块新机制（自己烧伤自己） ----
-                    # 火焰方块是"火做的"，撞到别的方块时，也会把自己给点着：
+                    # 拥有 apply_burn 技能的方块是"火做的"，撞到别的方块时也会把自己给点着：
                     # 每次和别的方块"刚撞上"那一刻（上一步没叠着 → 这一步刚叠着），
-                    # 火焰方块给自己叠加烧伤等级、层数（数值写在 config.py
-                    # SPECIAL_ABILITIES["block_fire"] 的 self_burn_level /
-                    # self_burn_stacks，默认不加等级、层数 +2（也就是每次撞到别人 +2 层，累加）。
+                    # 给自己叠加烧伤等级、层数（数值写在
+                    # SKILL_DEFS["apply_burn"] 的 self_burn_level / self_burn_stacks，
+                    # 默认不加等级、层数 +2（也就是每次撞到别人 +2 层，累加）。
                     # 火焰方块只免烧伤的"掉血"，获得/显示/消耗烧伤等级层数照常
                     #（见烧伤约定），所以它给自己烧再多都不会掉血，只是状态栏里
                     # 自己的烧伤图标越来越亮、层数随撞击越叠越多。
                     # 包含同队伍的方块碰来也给自己烧（对自己点火，不针对对方一队）；
                     # 撞墙壁不算"和别的方块碰撞"，不触发这个自己烧。
                     if not 碰撞状态.get(pair_key, False):
-                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
-                        if a["id"] == "block_fire":
-                            apply_burn(a, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                        burn_a = get_skill(a, "apply_burn")
+                        if burn_a is not None and not frozen_blocks_skill(a):
+                            apply_burn(a, burn_a["self_burn_level"],
+                                       burn_a["self_burn_stacks"])
                             # 作战记录：火焰方块撞到东西时自己也会被点着（技能附带效果）
                             battle_record_event(
                                 "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
                                     a["display_name"],
-                                    _br_number(fire_skill["self_burn_level"]),
-                                    _br_number(fire_skill["self_burn_stacks"])))
-                        if b["id"] == "block_fire":
-                            apply_burn(b, fire_skill["self_burn_level"], fire_skill["self_burn_stacks"])
+                                    _br_number(burn_a["self_burn_level"]),
+                                    _br_number(burn_a["self_burn_stacks"])))
+                        burn_b = get_skill(b, "apply_burn")
+                        if burn_b is not None and not frozen_blocks_skill(b):
+                            apply_burn(b, burn_b["self_burn_level"],
+                                       burn_b["self_burn_stacks"])
                             battle_record_event(
                                 "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
                                     b["display_name"],
-                                    _br_number(fire_skill["self_burn_level"]),
-                                    _br_number(fire_skill["self_burn_stacks"])))
+                                    _br_number(burn_b["self_burn_level"]),
+                                    _br_number(burn_b["self_burn_stacks"])))
                     # ---- 被冻住的方块被撞的特殊规则 ----
                     # 只要有一方带着"冰冻"状态（被冻住），这次碰撞就不按普通的弹性碰撞算，
                     # 改成：
@@ -4099,24 +4273,25 @@ def main():
                     # 冰冻规则：这里的烧伤是"自己这条技能"打出去的，
                     # 所以只看"自己有没有被冻住"——自己冻住就不烧
                     #（传给 apply_burn 的那个方块 = 这条技能的主人）。
+                    burn_a = get_skill(a, "apply_burn")
+                    burn_b = get_skill(b, "apply_burn")
                     if (colliding_now and same_team
                             and not 碰撞状态.get(pair_key, False)
-                            and a["id"] == "block_fire" and b["id"] == "block_fire"):
-                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
+                            and burn_a is not None and burn_b is not None):
                         # 传给 apply_burn 的那个方块 = "被烧的对象"，另一个才是
                         # 这条技能的主人，所以冰冻判断要看技能主人那一个。
                         if not frozen_blocks_skill(a):
-                            apply_burn(b, fire_skill["collide_burn_level"],
-                                       fire_skill["collide_burn_stacks"])
+                            apply_burn(b, burn_a["collide_burn_level"],
+                                       burn_a["collide_burn_stacks"])
                         if not frozen_blocks_skill(b):
-                            apply_burn(a, fire_skill["collide_burn_level"],
-                                       fire_skill["collide_burn_stacks"])
+                            apply_burn(a, burn_b["collide_burn_level"],
+                                       burn_b["collide_burn_stacks"])
                         # 作战记录：同队两个火焰方块相撞，互相叠烧伤（但不掉血、不种火）
                         battle_record_event(
                             "{} 和同队的 {} 相撞：互相叠加烧伤 +{} 级 +{} 层".format(
                                 a["display_name"], b["display_name"],
-                                _br_number(fire_skill["collide_burn_level"]),
-                                _br_number(fire_skill["collide_burn_stacks"])))
+                                _br_number(burn_a["collide_burn_level"]),
+                                _br_number(burn_a["collide_burn_stacks"])))
                     if colliding_now and not same_team and not 碰撞状态.get(pair_key, False):
                         # 双方互相扣血：各自用 collide_damage 算出"这次碰撞实际打出的
                         # 伤害"（= 攻击力 − 对方的碰撞伤害减免，再考虑背面撞击减伤）。
@@ -4177,49 +4352,45 @@ def main():
                         # 只按普通碰撞处理。
                         # 另外（2026-10-18）：**被冻住的那一方闪避了这一撞 → 不延长**
                         # （用户要求"闪避不触发别人的技能"；被护盾吃掉不算闪避，照常延长）。
-                        if (a["id"] == "block_ice" and has_status(b, "frozen")
+                        extend_a = get_skill(a, "extend_freeze")
+                        extend_b = get_skill(b, "extend_freeze")
+                        if (extend_a is not None and has_status(b, "frozen")
                                 and not b_dodged):
                             b_frozen = get_status(b, "frozen")
-                            b_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
+                            b_frozen["time_left"] += extend_a["freeze_extend"]
                             b_frozen["params"]["freeze_hit_count"] += 1
                             # 作战记录：冰块延长冰冻（技能效果）
                             battle_record_event(
                                 "{} 撞到被冻住的 {}：冰冻时间 +{} 秒（本次冻住已被撞 {} 次）".format(
                                     a["display_name"], b["display_name"],
-                                    _br_number(config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]),
+                                    _br_number(extend_a["freeze_extend"]),
                                     b_frozen["params"]["freeze_hit_count"]))
-                        elif (b["id"] == "block_ice" and has_status(a, "frozen")
+                        elif (extend_b is not None and has_status(a, "frozen")
                               and not a_dodged):
                             a_frozen = get_status(a, "frozen")
-                            a_frozen["time_left"] += config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]
+                            a_frozen["time_left"] += extend_b["freeze_extend"]
                             a_frozen["params"]["freeze_hit_count"] += 1
                             battle_record_event(
                                 "{} 撞到被冻住的 {}：冰冻时间 +{} 秒（本次冻住已被撞 {} 次）".format(
                                     b["display_name"], a["display_name"],
-                                    _br_number(config.SPECIAL_ABILITIES["block_ice"]["freeze_extend"]),
+                                    _br_number(extend_b["freeze_extend"]),
                                     a_frozen["params"]["freeze_hit_count"]))
-                        # 碰撞的双方里，任何一方有特殊技能（id 在 config.py 的
-                        # SPECIAL_ABILITIES 里登记过），就朝另一方施加这个技能。
-                        # 每种技能"要不要对有技能的方块生效"由技能自己的逻辑决定：
-                        #   block_ice（冰冻/冰-减速）→ 有技能的方块互相免疫，
-                        #     见 apply_ice_status 开头的"冰块自身免疫"检查；
-                        #   block_fire（烧伤）→ 任何非队友方块都会获得烧伤
-                        #     等级/层数（冰块、其他火焰方块也一样；火焰方块
-                        #     只是免疫烧伤的"伤害"，见烧伤周期结算）。
+                        # 碰撞的双方里，任何一方有"撞到别人时主动施展"的技能，
+                        # 就朝另一方施加这些技能；具体有哪些技能由 apply_collision_skill 判定。
                         # 用户要求（2026-10-18）：**闪避了就不触发别人的技能**——
                         #   · 躲掉火焰方块的这一撞 → 不获得这次碰撞的烧伤，也不在碰撞处种火；
                         #   · 躲掉冰冻方块的这一撞 → 不会被冰-减速/冻住（上面的"延长冰冻"也跳过了）。
                         # 注意：**被护盾吃掉伤害不算闪避**，技能照常生效；
                         # **场地效果**（比如站在已有的火焰区里被烧）和**不造成伤害的效果**
                         # 都不经过这里，闪避管不了它们（用户明确说明）。
-                        if a["id"] in config.SPECIAL_ABILITIES:
+                        if has_collision_skill(a):
                             if b_dodged:
                                 battle_record_event(
                                     "{} 闪避了 {} 的碰撞技能：这次不附加任何技能效果".format(
                                         b["display_name"], a["display_name"]))
                             else:
                                 apply_collision_skill(b, a)  # a 施术，对 b 生效
-                        if b["id"] in config.SPECIAL_ABILITIES:
+                        if has_collision_skill(b):
                             if a_dodged:
                                 battle_record_event(
                                     "{} 闪避了 {} 的碰撞技能：这次不附加任何技能效果".format(
@@ -4245,10 +4416,12 @@ def main():
                     # POSITIVE_CHILD_SPEED_DECAY，减到 0 就"恢复正常速度"。
                     # 放在状态判断之前：被冻住时也照样在走表，解冻后不会还留着一大截冲刺。
                     if 球["speed_bonus_left"] > 0.0:
+                        decay = get_skill_param(
+                            球, "grow_positive", "child_speed_decay",
+                            config.POSITIVE_CHILD_SPEED_DECAY)
                         球["speed_bonus_left"] = max(
                             0.0,
-                            球["speed_bonus_left"]
-                            - config.POSITIVE_CHILD_SPEED_DECAY * dt)
+                            球["speed_bonus_left"] - decay * dt)
                     if has_status(球, "ice_slow") or has_status(球, "frozen"):
                         continue   # 状态在管速度，不回归
                     当前速度 = (球["vx"] ** 2 + 球["vy"] ** 2) ** 0.5
@@ -4325,25 +4498,23 @@ def main():
                             <= (zone["radius"] + ball_radius) ** 2):
                         current_inside.append(ball)
                 for ball in current_inside:
-                    # 队友（同队伍）不触发火焰效果——但"火焰方块"除外：
-                    # 火焰方块只免疫烧伤的"伤害"（见烧伤周期结算），获得烧伤
-                    # 等级/层数照常，所以任何队伍留下的火焰（哪怕自己队伍
-                    # 的火焰区）烧到它都会叠加烧伤。
-                    if (ball["id"] != "block_fire"
+                    # 队友（同队伍）不触发火焰效果——但拥有 immune_burn 技能的方块除外：
+                    # 它只免疫烧伤的"伤害"，获得烧伤等级/层数照常，所以任何队伍留下的
+                    # 火焰（哪怕自己队伍的火焰区）烧到它都会叠加烧伤。
+                    if (not has_skill(ball, "immune_burn")
                             and zone["team"] is not None and zone["team"] == ball["team"]):
                         continue
                     if id(ball) not in zone["inside_ids"]:
                         # 刚走进来这一刻：叠加一次"走进火焰"的烧伤
-                        fire_skill = config.SPECIAL_ABILITIES["block_fire"]
-                        apply_burn(ball, fire_skill["enter_burn_level"],
-                                   fire_skill["enter_burn_stacks"])
+                        apply_burn(ball, zone["enter_burn_level"],
+                                   zone["enter_burn_stacks"])
                         # 作战记录：走进火焰区被烧
                         battle_record_event(
                             "{} 走进 {} 留下的火焰：烧伤 +{} 级 +{} 层".format(
                                 ball["display_name"],
                                 zone.get("creator_name", "火焰方块"),
-                                _br_number(fire_skill["enter_burn_level"]),
-                                _br_number(fire_skill["enter_burn_stacks"])))
+                                _br_number(zone["enter_burn_level"]),
+                                _br_number(zone["enter_burn_stacks"])))
                 # 记下"现在在范围内的方块"，供下一物理步判断"有没有刚进来"
                 zone["inside_ids"] = {id(ball) for ball in current_inside}
 
@@ -4404,7 +4575,7 @@ def main():
         #      不是"等别的方块到达某个坐标才触发"；
         #   3. 每个物理步（见 step_physics 里的判定）检查哪个方块走进了范围，
         #      非队友的方块每次走进来 → 获得"走进火焰"的烧伤（等级、层数
-        #      累加，数值在 config.SPECIAL_ABILITIES["block_fire"] 里）。
+        #      累加，数值在 SKILL_DEFS["plant_fire"] 里）。
         # 火焰区不留存到对局结束，中途不清除，也不需要额外动画。
         fire_zone_list = []          # 当前场上所有的火焰区
         # 火焰区贴图：只加载一次原始贴图，按"要缩放成多大的直径"缓存，
@@ -4420,14 +4591,13 @@ def main():
         rope_list = []           # 当前场上所有的绳子
         rope_texture_cache = {}  # 绳子贴图缓存：键 = 配置里的 texture 路径，值 = 原始贴图
 
-        # ---------- 第八点五七步：准备"充能"（电极正/负极方块专属机制） ----------
+        # ---------- 第八点五七步：准备"充能"（拥有 charge_positive / charge_negative 技能时使用） ----------
         # 充能机制的数据分两部分：
         #   1. 每个方块自己的字段 charge_count（当前次数）、charge_max（次数上限）、
         #      charge_timer（正极方块生成充能球的倒计时），创建方块时就写好（见 创建球）；
         #   2. 下面这个 charge_ball_list = 当前场上正在飞的“充能球”列表：
         #      每颗球记录它沿着哪条导线飞、从哪个正极方块飞向哪个负极方块、飞到哪了。
-        # 数值（2.4 秒间隔、球速度、次数上限、充满回血等）全在 config.py 的
-        # “充能（电极正/负极方块专属机制）设置”一节里调，主程序不用改。
+        # 技能参数（间隔、次数上限、充满回血等）在 config.SKILL_DEFS 的对应技能里调。
         charge_ball_list = []
 
         # 这一步"定时产出过充能球"的正极方块名单（等这一步走完统一掷"长大分裂"判定）。
@@ -4487,12 +4657,14 @@ def main():
                              False = 撞到方块时留下的普通火焰区：
                              正常半径，持续 fire_zone_duration 秒（默认时间）
 
-            火焰区的大小来自 config.SPECIAL_ABILITIES["block_fire"]：
-                fire_zone_size_ratio = 火焰直径 ÷ 火焰方块宽度（默认 0.8，
+            火焰区的大小来自 creator 的 plant_fire 技能配置：
+                fire_zone_size_ratio = 火焰直径 ÷ 种火方块宽度（默认 0.8，
                 直径比火方块小，所以是一团"较小的"圆形火）
             """
             nonlocal fire_zone_texture_raw   # 允许修改 main() 里的原始贴图变量
-            skill = config.SPECIAL_ABILITIES["block_fire"]
+            skill = get_skill(creator, "plant_fire")
+            if skill is None:
+                return
             # 第一团火需要时再加载原始贴图（懒加载），以后直接用缓存的
             if fire_zone_texture_raw is None:
                 fire_zone_texture_raw = pygame.image.load(
@@ -4536,6 +4708,10 @@ def main():
                 "texture": fire_zone_texture_cache[diameter],  # 已缩放好的贴图
                 "time_left": duration,      # 剩余持续时间（秒）：每物理步 -dt，减到 0 熄灭
                 "inside_ids": set(),        # 当前在范围内的方块编号集合（判断"每次进入"）
+                # 走进火焰时施加的烧伤：种火那一刻从 plant_fire 技能里抄一份，
+                # 这样不同方块种的火焰可以有不同的强度
+                "enter_burn_level": skill["enter_burn_level"],
+                "enter_burn_stacks": skill["enter_burn_stacks"],
                 # 作战记录用：种下它的火焰方块名字（熄灭时要写"谁的火焰灭了"）
                 "creator_name": creator["display_name"],
             })
@@ -4549,14 +4725,15 @@ def main():
 
         def apply_collision_skill(target, caster):
             """
-            有特殊技能的方块撞到对方那一刻，按施术者的 id 分工执行各自的技能。
+            有主动技能的方块撞到对方那一刻，按**施术者拥有的技能 id** 执行技能
+            （apply_freeze / apply_burn / plant_fire 等），不再看方块 id。
 
-            现在有两种特殊技能方块：
-              block_ice  → 见 apply_ice_status（冰-减速 / 冰冻）。
-                           "有技能的方块"互相免疫：冰块不会被减速/冻住，
-                           其他有技能的方块也不会（检查在 apply_ice_status 里）。
-              block_fire → 火焰方块：让"被撞方"烧伤等级、层数
-                          按 config.SPECIAL_ABILITIES["block_fire"] 里
+            （旧版按 block_ice / block_fire 分工的说明已作废：实际按技能 id 判定，
+            一个方块可以同时拥有多个技能，也可以一个都没有。）
+              apply_freeze → 见 apply_ice_status（冰-减速 / 冰冻）。
+                           拥有 immune_freeze 的方块互相免疫冰-减速/冰冻。
+              apply_burn → 让"被撞方"烧伤等级、层数
+                          按 SKILL_DEFS["apply_burn"] 里
                           collide_burn_level / collide_burn_stacks 的值累加，
                           并在碰撞中心种下一团火焰（普通火焰区，
                           持续 fire_zone_duration 秒）。
@@ -4583,25 +4760,33 @@ def main():
                 # polarity = "delay" 的还要记一笔：等它解冻那一刻对着同一个目标补做一次
                 # （补做写在 step_physics 的解冻分支里，那里能调到这个函数）。
                 # 同一个目标只记一笔，免得解冻时连着补放好几次。
-                if (skill_polarity(caster["id"]) == "delay"
+                has_delayed_skill = any(
+                    config.SKILL_DEFS.get(skill_id, {}).get("polarity") == "delay"
+                    for skill_id in block_skill_ids(caster))
+                if (has_delayed_skill
                         and target is not caster
                         and not any(t is target for t in caster["pending_skills"])):
                     caster["pending_skills"].append(target)
                 return
-            if caster["id"] == "block_ice":
+            # ---- 冰冻技能：施加冰-减速 / 冰冻 ----
+            if get_skill(caster, "apply_freeze") is not None:
                 apply_ice_status(target, caster)
-            elif caster["id"] == "block_fire":
-                fire_skill = config.SPECIAL_ABILITIES["block_fire"]
-                # 叠加烧伤：获得 = 等级 +2、层数 +2（apply_burn 内部是累加；数值在 config 里调）
-                apply_burn(target, fire_skill["collide_burn_level"],
-                           fire_skill["collide_burn_stacks"])
-                # 作战记录：火焰技能生效（烧伤 + 种火）
+
+            # ---- 烧伤技能：给目标累加烧伤 ----
+            burn_skill = get_skill(caster, "apply_burn")
+            if burn_skill is not None:
+                apply_burn(target, burn_skill["collide_burn_level"],
+                           burn_skill["collide_burn_stacks"])
+                # 作战记录：烧伤技能生效
                 battle_record_event(
-                    "{} 用火焰技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
+                    "{} 用烧伤技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
                         caster["display_name"], target["display_name"],
                         target["display_name"],
-                        _br_number(fire_skill["collide_burn_level"]),
-                        _br_number(fire_skill["collide_burn_stacks"])))
+                        _br_number(burn_skill["collide_burn_level"]),
+                        _br_number(burn_skill["collide_burn_stacks"])))
+
+            # ---- 种火技能：在碰撞中心种下火焰区 ----
+            if get_skill(caster, "plant_fire") is not None:
                 # 碰撞中心 = 两个方块外接正方形中心的连线中点，在那里种火
                 caster_cx = caster["x"] + caster["hitbox_width"] / 2.0
                 caster_cy = caster["y"] + caster["hitbox_height"] / 2.0
@@ -5000,7 +5185,11 @@ def main():
             active = len(shooter["electric_heat"])   # 还没恢复的惩罚条数
             if active <= 0:
                 return 0.0
-            return min(1.0, active * config.ELECTRIC_BALL_HEAT_FAIL_CHANCE)
+            skill = get_skill(shooter, "shoot_electric_ball")
+            if skill is None:
+                return 0.0
+            return min(1.0, active * skill.get(
+                "heat_fail_chance", config.ELECTRIC_BALL_HEAT_FAIL_CHANCE))
 
         def fire_electric_ball(shooter):
             """
@@ -5019,6 +5208,9 @@ def main():
                   电球被加进 electric_ball_list，之后每个物理步由
                   update_electric_balls 负责推进、判定命中。
             """
+            skill = get_skill(shooter, "shoot_electric_ball")
+            if skill is None:
+                return False            # 没有电球技能：不发射
             # ---- 0. 连发限制：刚发过就再发，有概率失败（失败 = 这次不发射） ----
             fail_chance = electric_ball_fail_chance(shooter)
             if fail_chance > 0 and random.random() < fail_chance:
@@ -5072,20 +5264,24 @@ def main():
                 "dir_x": dir_x,              # 当前飞行方向（单位向量）：锁定追踪期间每步重算
                 "dir_y": dir_y,
                 "target": target,            # 发射时锁定的目标方块（锁定期间追着它飞）
-                "homing_left": config.ELECTRIC_BALL_HOMING_SECONDS,  # 还剩多少秒"锁定追踪"
-                "radius": config.ELECTRIC_BALL_RADIUS,               # 电球半径（判定和显示都用它）
+                "homing_left": skill.get(
+                    "homing_seconds", config.ELECTRIC_BALL_HOMING_SECONDS),
+                "speed": skill.get("speed", config.ELECTRIC_BALL_SPEED),
+                "damage": skill.get("damage", config.ELECTRIC_BALL_DAMAGE),
+                "radius": skill.get("radius", config.ELECTRIC_BALL_RADIUS),
                 # 作战记录用：发射者名字（电球消失时要写"谁的电球没了"）
                 "owner_name": shooter["display_name"],
             })
             # 作战记录：电球生成（其他物品的"生成"）
             battle_record_event("{} 发射电球，锁定最近的敌人 {}（伤害 {}）".format(
                 shooter["display_name"], target["display_name"],
-                _br_number(config.ELECTRIC_BALL_DAMAGE)))
+                _br_number(skill.get("damage", config.ELECTRIC_BALL_DAMAGE))))
             # ---- 4. 记一条"连发惩罚"：从现在起这段时间内再发有概率失败 ----
             # 每发一条、各自计时（update_electric_balls 里每步各减 dt，到 0 就删掉），
             # 所以连发几颗就有几条惩罚同时在跑，各自到点恢复（用户要的"分开恢复"）。
-            if config.ELECTRIC_BALL_HEAT_SECONDS > 0:
-                shooter["electric_heat"].append(config.ELECTRIC_BALL_HEAT_SECONDS)
+            heat_seconds = skill.get("heat_seconds", config.ELECTRIC_BALL_HEAT_SECONDS)
+            if heat_seconds > 0:
+                shooter["electric_heat"].append(heat_seconds)
             return True
 
         def update_electric_balls(dt):
@@ -5128,7 +5324,7 @@ def main():
                             eb["dir_y"] = dy / dist
                     # 目标已经不在场上了：不追踪，按当前方向继续直线飞
                 # ---- 2. 前进这一小步 ----
-                step = config.ELECTRIC_BALL_SPEED * dt
+                step = eb.get("speed", config.ELECTRIC_BALL_SPEED) * dt
                 eb["x"] += eb["dir_x"] * step
                 eb["y"] += eb["dir_y"] * step
                 # ---- 3. 碰到墙壁：立刻消失 ----
@@ -5161,7 +5357,8 @@ def main():
                         break
                 if hit_ball is not None:
                     # 命中：扣固定伤害，然后电球自己消失
-                    electric_damage = config.ELECTRIC_BALL_DAMAGE
+                    electric_damage = eb.get(
+                        "damage", config.ELECTRIC_BALL_DAMAGE)
                     electric_source = "被 {} 的电球击中".format(
                         eb.get("owner_name", "负极方块"))
                     # 统一走"闪避 → 护盾 → 生命"的结算
@@ -5224,7 +5421,7 @@ def main():
                 if dist != 1:
                     continue                # 只数"直接连接"的
                 other = ball_by_id_lookup(other_id)
-                if other is not None and other["id"] == "block_negative":
+                if is_negative_pole(other):
                     count += 1
             return count
 
@@ -5276,8 +5473,21 @@ def main():
                 # 规则 2：在同一个电集团里（连接距离 ≥2）——只有"隔得远"才允许补直连
                 return dist > config.ELECTRODE_SHORTCUT_MIN_DISTANCE
             # ---- 规则 3：两个方块目前还没连上（分属不同电集团 / 各自孤立） ----
-            a_is_positive = (a["id"] == "block_positive")
-            b_is_positive = (b["id"] == "block_positive")
+            a_is_positive = is_positive_pole(a)
+            b_is_positive = is_positive_pole(b)
+            # a / b 各自充能技能里的"最多直连几个负极"和"负极连负极的负电荷上限"
+            max_direct_a = get_skill_param(
+                a, "charge_positive", "max_direct_negatives",
+                config.POSITIVE_MAX_DIRECT_NEGATIVES)
+            max_direct_b = get_skill_param(
+                b, "charge_positive", "max_direct_negatives",
+                config.POSITIVE_MAX_DIRECT_NEGATIVES)
+            neg_limit_a = get_skill_param(
+                a, "charge_negative", "negative_neg_limit",
+                config.NEGATIVE_NEG_CHARGE_LIMIT)
+            neg_limit_b = get_skill_param(
+                b, "charge_negative", "negative_neg_limit",
+                config.NEGATIVE_NEG_CHARGE_LIMIT)
             # a. 电集团电荷限制：各自的集团 + 对方那块方块的电荷，两边都要过得去
             charge_a = wire_group_charge(wire_group_members(a))
             charge_b = wire_group_charge(wire_group_members(b))
@@ -5292,15 +5502,15 @@ def main():
             # b. 正极方块的限制
             if a_is_positive and b_is_positive:
                 return False                # 正极之间不能直接连接
-            if a_is_positive and direct_negative_count(a) >= config.POSITIVE_MAX_DIRECT_NEGATIVES:
+            if a_is_positive and direct_negative_count(a) >= max_direct_a:
                 return False                # 这个正极已经连满负极个数了
-            if b_is_positive and direct_negative_count(b) >= config.POSITIVE_MAX_DIRECT_NEGATIVES:
+            if b_is_positive and direct_negative_count(b) >= max_direct_b:
                 return False
             # c. 负极连负极的条件（两边都要满足）
             if not a_is_positive and not b_is_positive:
-                if negative_charge_within_two(a) > config.NEGATIVE_NEG_CHARGE_LIMIT:
+                if negative_charge_within_two(a) > neg_limit_a:
                     return False
-                if negative_charge_within_two(b) > config.NEGATIVE_NEG_CHARGE_LIMIT:
+                if negative_charge_within_two(b) > neg_limit_b:
                     return False
             return True
 
@@ -5328,7 +5538,7 @@ def main():
             """
             # 先把场上"有阵营的电极方块"挑出来（正极和负极都算）
             poles = [b for b in 小球列表
-                     if b["id"] in ("block_positive", "block_negative")
+                     if is_charge_pole(b)
                      and b["team"] is not None]
             if len(poles) < 2:
                 return           # 不到两个，没什么可连的
@@ -5373,8 +5583,8 @@ def main():
                     other = rope["ball_a"]
                 else:
                     continue
-                if other["id"] not in ("block_positive", "block_negative"):
-                    continue        # 对面不是正/负极方块：这条导线不能用来充能
+                if not is_charge_pole(other):
+                    continue        # 对面不是电极方块：这条导线不能用来充能
                 if other not in 小球列表:
                     continue        # 对面已经不在场上了
                 ropes.append(rope)
@@ -5514,11 +5724,14 @@ def main():
             返回：[(目标正极方块, 路径方块列表), ...]；连一个都没有就返回空列表。
             """
             targets = []
+            max_distance = get_skill_param(
+                ball, "produce_charge", "yellow_max_distance",
+                config.POSITIVE_YELLOW_BALL_MAX_DISTANCE)
             for other_id, dist in ball["wire_distances"].items():
-                if dist > config.POSITIVE_YELLOW_BALL_MAX_DISTANCE:
+                if dist > max_distance:
                     continue            # 太远了，黄球送不到
                 other = ball_by_id_lookup(other_id)
-                if other is None or other["id"] != "block_positive":
+                if other is None or not is_positive_pole(other):
                     continue            # 黄球只送给正极方块
                 path = wire_path_between(ball, other)
                 if path is not None:
@@ -5539,13 +5752,16 @@ def main():
             for rope in charge_target_ropes(ball):
                 other = (rope["ball_b"] if rope["ball_a"] is ball
                          else rope["ball_a"])
-                if other["id"] == "block_negative":
+                if is_negative_pole(other):
                     return True
+            max_distance = get_skill_param(
+                ball, "produce_charge", "yellow_max_distance",
+                config.POSITIVE_YELLOW_BALL_MAX_DISTANCE)
             for other_id, dist in ball["wire_distances"].items():
-                if dist > config.POSITIVE_YELLOW_BALL_MAX_DISTANCE:
+                if dist > max_distance:
                     continue            # 太远了，黄球送不到
                 other = ball_by_id_lookup(other_id)
-                if other is not None and other["id"] == "block_positive":
+                if other is not None and is_positive_pole(other):
                     return True
             return False
 
@@ -5586,7 +5802,7 @@ def main():
                 if dist < 2:
                     continue            # 直接连接的负极由普通蓝球负责，这里只挑"间接连接"的
                 other = ball_by_id_lookup(other_id)
-                if other is None or other["id"] != "block_negative":
+                if other is None or not is_negative_pole(other):
                     continue            # 只给负极方块补球
                 # 条件①：最近收到过球；条件②：最近有球以它为最终目的地。
                 # 任意一条命中 → 说明"刚充过 / 马上要充"，跳过它。
@@ -5634,6 +5850,11 @@ def main():
                   （黄球虽然要晚 0.6 秒才出发，但目标已经定好了，也算在这一轮里。）
             """
             count = 0
+            produce_skill = get_skill(ball, "produce_charge")
+            if produce_skill is None:
+                return 0
+            indirect_chance = produce_skill.get(
+                "indirect_chance", config.INDIRECT_BALL_CHANCE)
             # ---- 蓝球：直接连接的负极方块（当步出发） ----
             for rope in charge_target_ropes(ball):
                 # 蓝球一律照发，不参与"排除"：充能球只可能由正极方块发出，
@@ -5641,7 +5862,7 @@ def main():
                 # 不可能是同一个方块，所以这条路不存在"发回给发球人"的问题。
                 other = (rope["ball_b"] if rope["ball_a"] is ball
                          else rope["ball_a"])
-                if other["id"] != "block_negative":
+                if not is_negative_pole(other):
                     continue    # 连到正极的导线不由这条路发球（黄球那条路会管）
                 if spawn_charge_ball(ball, [ball, other]):
                     count += 1
@@ -5661,8 +5882,8 @@ def main():
                 elif spawn_charge_ball(ball, path):
                     count += 1
             # ---- 额外蓝球：概率给"间接连接的负极"补一颗（一轮只掷一次） ----
-            if (config.INDIRECT_BALL_CHANCE > 0
-                    and random.random() < config.INDIRECT_BALL_CHANCE):
+            if (indirect_chance > 0
+                    and random.random() < indirect_chance):
                 picked_indirect = pick_indirect_negative_target(ball)
                 if picked_indirect is not None:
                     target, path = picked_indirect
@@ -5676,7 +5897,7 @@ def main():
                             "{} 额外掷中 {}% 概率：给间接连接的负极 {} 补发一颗充能球"
                             "（穿过 {} 个方块）".format(
                                 ball["display_name"],
-                                _br_number(config.INDIRECT_BALL_CHANCE * 100),
+                                _br_number(indirect_chance * 100),
                                 target["display_name"], len(path) - 2))
             return count
 
@@ -5704,12 +5925,16 @@ def main():
             # 作战记录：攒满 = "充满"
             battle_record_event("{} **充满**了（充能球攒满 {} 次）".format(
                 ball["display_name"], ball["charge_max"]))
-            if ball["id"] == "block_positive":
+            if is_positive_pole(ball):
                 # 正极方块的充满效果 = 让自己所在电集团里的所有正极方块回血
                 #（冰冻规则：回血是正面效果，冻住时先记账、解冻再补做）
                 trigger_positive_full_heal(ball)
-            elif config.CHARGE_HEAL > 0:
+            elif is_negative_pole(ball):
                 # 负极方块的充满效果 = 回复生命（不超过最大生命；满血时不回、不弹数字）。
+                heal_amount = get_skill_param(
+                    ball, "charge_negative", "full_heal", config.CHARGE_HEAL)
+                if heal_amount <= 0:
+                    return
                 # 冰冻规则（"冻结结束后生效"）：回血是"好事"，负极方块被冻住时
                 # 先不回、记在账上，解冻那一刻补做一次，不会白充。
                 if has_status(ball, "frozen"):
@@ -5718,15 +5943,15 @@ def main():
                     # 作战记录：冻住时充满，回血先记账
                     battle_record_event(
                         "{} 正被冻住：充满该回的 {} 点生命先记在账上，解冻时补回".format(
-                            ball["display_name"], _br_number(config.CHARGE_HEAL)))
+                            ball["display_name"], _br_number(heal_amount)))
                 elif ball["hp"] < ball["max_hp"]:
                     charge_heal_before = ball["hp"]
                     ball["hp"] = min(ball["max_hp"],
-                                     ball["hp"] + config.CHARGE_HEAL)
+                                     ball["hp"] + heal_amount)
                     # 作战记录：负极方块充满回血
                     battle_record_hp(
                         ball, charge_heal_before,
-                        "充满效果：回血 +{}".format(_br_number(config.CHARGE_HEAL)))
+                        "充满效果：回血 +{}".format(_br_number(heal_amount)))
 
         def try_positive_yellow_charge(ball):
             """
@@ -5748,6 +5973,8 @@ def main():
             返回 True = 这次抽中并充上了，False = 没充上。
             """
             chance = ball["yellow_charge_chance"]
+            if not is_positive_pole(ball):
+                return False        # 只有正极方块才按概率接收黄球
             if random.random() < chance:
                 charge_ball_hit_once(ball)
                 ball["yellow_charge_chance"] = max(
@@ -5773,7 +6000,7 @@ def main():
                   from_ball —— 发出这颗球的方块（= 球的 path[0]，一定是正极方块；
                                用它实现"B 不会把新球发回给 A"）
             """
-            if to_ball["id"] == "block_negative":
+            if is_negative_pole(to_ball):
                 # 冰冻规则（"冰冻时暂停"）：充能加成 + 发电球都是**正面效果**，
                 # 负极方块被冻住时全部不生效（充能次数上面已经照常 +1 了）。
                 if has_status(to_ball, "frozen"):
@@ -5781,25 +6008,35 @@ def main():
                     battle_record_event(
                         "{} 正被冻住：充能加成和电球都不触发".format(to_ball["display_name"]))
                     return
+                boost_skill = get_skill(to_ball, "charge_boost")
+                if boost_skill is None:
+                    return              # 没有充能加成技能：接球只加充能次数
                 already_boosted = has_status(to_ball, "charge_boost")
-                set_status(to_ball, "charge_boost", config.NEGATIVE_BOOST_SECONDS)
+                boost_duration = boost_skill.get(
+                    "duration", config.NEGATIVE_BOOST_SECONDS)
+                set_status(to_ball, "charge_boost", boost_duration)
                 # 作战记录：负极方块的充能加成（技能效果）
                 battle_record_event(
                     "{} 获得**充能加成**（{} 秒内速度 +{}、攻击力 +{}）".format(
                         to_ball["display_name"],
-                        _br_number(config.NEGATIVE_BOOST_SECONDS),
+                        _br_number(boost_duration),
                         _br_number(config.STATUS_DEFS["charge_boost"]["speed_bonus"]),
                         _br_number(config.STATUS_DEFS["charge_boost"]["attack_bonus"])))
                 if already_boosted:
                     # 加成还在的时候又收到一颗球 = 立刻朝最近的敌人放电球
                     fire_electric_ball(to_ball)
-            elif to_ball["id"] == "block_positive":
+            elif is_positive_pole(to_ball):
                 # 正极方块收到球：有概率"立刻再生成一轮球"，相当于电顺着导线
                 # 又往下传了一站；唯一的限制是不给"发球的那颗正极方块"再发黄球。
                 # 冰冻规则（"冰冻时暂停"）：这也是正面效果，冻住时不做、解冻也不补做。
                 if has_status(to_ball, "frozen"):
                     return
-                if random.random() < config.POSITIVE_TRIGGER_CHANCE:
+                produce_skill = get_skill(to_ball, "produce_charge")
+                if produce_skill is None:
+                    return              # 没有产球技能：接球只加充能次数
+                trigger_chance = produce_skill.get(
+                    "trigger_chance", config.POSITIVE_TRIGGER_CHANCE)
+                if random.random() < trigger_chance:
                     # 注意：这次产出**不记进 pending_growth_checks**——长大分裂只认
                     # "定时产出"（每 CHARGE_BALL_INTERVAL 秒一次）。以前这里也记，
                     # 连锁触发时产量被放大几十倍，正极方块就会疯狂长大分裂
@@ -5817,17 +6054,22 @@ def main():
             回血的绿色数字不用另外写：step_physics 结尾的"自动检测回血"会统一弹出来。
             """
             for member in wire_group_members(ball):
-                if member["id"] != "block_positive":
+                if not is_positive_pole(member):
                     continue        # 只给正极方块回血（负极方块不在这个效果里）
+                heal_amount = get_skill_param(
+                    member, "charge_positive", "full_heal",
+                    config.POSITIVE_FULL_HEAL)
+                if heal_amount <= 0:
+                    continue
                 if member["hp"] < member["max_hp"]:
                     group_heal_before = member["hp"]
                     member["hp"] = min(member["max_hp"],
-                                       member["hp"] + config.POSITIVE_FULL_HEAL)
+                                       member["hp"] + heal_amount)
                     # 作战记录：同一个电集团的正极方块一起回血（写明是谁充满的）
                     battle_record_hp(
                         member, group_heal_before,
                         "{} 充满：同一电集团的正极方块回血 +{}".format(
-                            ball["display_name"], _br_number(config.POSITIVE_FULL_HEAL)))
+                            ball["display_name"], _br_number(heal_amount)))
 
         def trigger_positive_full_heal(ball):
             """
@@ -5839,6 +6081,8 @@ def main():
             补做一次（和负极方块"冻住时充满回血"同一种处理）。
             注意：补做时按"解冻那一刻"的集团成员来算（集团可能已经变了）。
             """
+            if not has_skill(ball, "charge_positive"):
+                return
             if has_status(ball, "frozen"):
                 ball["pending_full_count"] += 1
                 return
@@ -5894,9 +6138,12 @@ def main():
             # ---- 1. 正极方块计时：到时间就"生成一轮充能球" ----
             pending_growth_checks[:] = []   # 本步"定时产出过充能球"的正极方块名单（末尾统一判定）
             for ball in 小球列表:
-                # 只有“有充能上限的正极方块”才发球（其他方块 charge_max = 0，直接跳过）
-                if ball["id"] != "block_positive" or ball["charge_max"] <= 0:
+                # 只有拥有 produce_charge 技能、而且充能上限 > 0 的方块才发球
+                produce_skill = get_skill(ball, "produce_charge")
+                if produce_skill is None or ball["charge_max"] <= 0:
                     continue
+                charge_interval = produce_skill.get(
+                    "interval", config.CHARGE_BALL_INTERVAL)
                 # 有没有可发球的目标？没有任何目标时倒计时清零：以后重新连上导线时，
                 # 要重新等满一个完整间隔才会发出第一颗球。
                 if not charge_has_any_target(ball):
@@ -5909,11 +6156,11 @@ def main():
                 if has_status(ball, "frozen"):
                     continue
                 ball["charge_timer"] += dt
-                if ball["charge_timer"] >= config.CHARGE_BALL_INTERVAL:
+                if ball["charge_timer"] >= charge_interval:
                     # 攒满一个间隔：倒计时减去一个间隔（多出来的零头保留），
                     # 然后"生成一轮球"（蓝球送给直接连着的负极方块，
                     # 黄球送给连接距离 ≤ 上限的正极方块，见 produce_charge_balls）。
-                    ball["charge_timer"] -= config.CHARGE_BALL_INTERVAL
+                    ball["charge_timer"] -= charge_interval
                     if produce_charge_balls(ball) > 0:
                         # 这一次"定时产出"要不要掷长大判定：等这一步的循环走完再统一判定，
                         # 因为"长满分裂"会往 小球列表 里加新方块，不能在遍历 小球列表
@@ -6017,7 +6264,7 @@ def main():
                 # 这一次"充能"：负极方块照旧必定充上；**正极方块收到的是黄球**，
                 # 要按它自己身上那份概率抽一次（见 try_positive_yellow_charge，
                 # 抽中一次之后它以后就更难充上，概率会一次次往下掉）。
-                if to_ball["id"] == "block_positive":
+                if is_positive_pole(to_ball):
                     charged = try_positive_yellow_charge(to_ball)
                 else:
                     charge_ball_hit_once(to_ball)
@@ -6582,7 +6829,7 @@ def main():
                    mouse_y - hitbox_side / 2.0, template["id"])
             # 从图鉴拖“电极方块”进战场时，会生成一对正/负极，
             # 这里马上用“导线”把它们连起来。
-            if template["id"] == "block_electrode":
+            if has_skill(template["id"], "spawn_electrode"):
                 connect_electrode_wires()
 
         def retire_ball(ball):
@@ -7405,7 +7652,7 @@ def main():
                 # 升满 3 次整个方块都变亮）。火焰方块不会被冻住/减速
                 #（有技能的方块互相免疫冰雪状态），所以这个判断放最前面，
                 # 和状态染色贴图不会打架。
-                if 球["id"] == "block_fire" and 球["flame_upgrade"] > 0:
+                if has_skill(球, "flame_upgrade") and 球["flame_upgrade"] > 0:
                     texture_to_draw = 球["flame_textures"][球["flame_upgrade"] - 1]
                 elif has_status(球, "frozen"):
                     texture_to_draw = 球["texture_frozen"]
@@ -7522,7 +7769,7 @@ def main():
                 ball_x = from_cx + (to_cx - from_cx) * t
                 ball_y = from_cy + (to_cy - from_cy) * t
                 # 按"这颗球最终要送给谁"挑颜色：送给正极方块用黄色，其余用蓝色
-                if cb["to_ball"]["id"] == "block_positive":
+                if is_positive_pole(cb["to_ball"]):
                     glow_color = config.CHARGE_BALL_POSITIVE_GLOW_COLOR
                     body_color = config.CHARGE_BALL_POSITIVE_COLOR
                     core_color = config.CHARGE_BALL_POSITIVE_CORE_COLOR

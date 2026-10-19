@@ -66,6 +66,7 @@
 - 技能 id 统一用小写英文字母、数字和下划线，符号只能用 `_`，且必须以小写字母开头；每个 id 必须先在 `config.SKILL_DEFS` 里登记（中文显示名和说明也写在那里）。
 - 作战记录的“技能”一栏统一从 `config.小球图鉴[方块id]["技能"]` 读取，再翻译成 `config.SKILL_DEFS` 里的中文显示名；不要在 `主程序.py` 里按方块 id 写死技能描述。
 - 启动时 `validate_skill_settings()` 会检查：每个方块都有 `"技能"` 字段；格式正确；id 合法、不重复、且已在 `SKILL_DEFS` 登记。写错会在启动时报中文错误。
+- **技能效果必须由 `"技能"` 字段驱动**：代码里用 `has_skill(球, 技能id)` 判定、用 `SKILL_DEFS[技能id]` 读参数，不许再按方块 id（`block_ice` / `block_fire` / `block_positive` …）写死技能分支。旧的 `SPECIAL_ABILITIES` / `CHARGE_DEFS` / `POLE_CHARGE` 已删除；下面历史段落里如果出现这些旧名字，按新规则理解（技能参数都在 `SKILL_DEFS`，按技能 id 查）。
 - 创建方块，一律按照 `("显示名字", (坐标), 'id')` 格式写在主程序"参战名单"区；复制一行改名字/坐标/id 即可新增方块，名单内所有方块自动上场。"显示名字"是结局时显示的胜利者名字（"xx胜利了！"里的 xx）。主程序里创建方块的统一入口是函数 `创建球("显示名字", 坐标x, 坐标y, "球id")`——参战名单和"图鉴编辑器"生成新方块（见"图鉴编辑器约定"）都走它。
 - 结局规则：判定"势力"——每个仍有存活的队伍 = 1 个势力，每个无队伍的方块单独 = 1 个势力（无任何阵营时"1 个方块 = 1 个势力"，与旧规则一致）。场上只剩 1 个势力时，先倒计时 `config.VICTORY_DELAY` 秒（期间游戏照常运行）：最后活着的势力是某个队伍 → 窗口正中间显示"xx队胜利了！"（不管队里还剩几个，xx = 队伍字母）；是唯一无队伍的方块 → 显示"xx胜利了！"（xx = 参战名单显示名字）。若倒计时结束时一个势力都不剩（同归于尽 / 最后一方在倒计时中全灭），则显示"平局"；显示后程序逻辑全部停止（物理、伤害/回血数字都不再更新），但窗口保持打开，仍可点叉号或按 ESC 关闭窗口。
 - 坐标 = 碰撞箱外接正方形的左上角；(0, 0) 是窗口左上角，x 越大越靠右，y 越大越靠下。
@@ -82,27 +83,27 @@
 
 ### 状态机制约定
 
-- 状态 = 施加到某个方块身上、在一定时间内产生特殊效果的标记。**特殊效果由状态本身提供**（数值写在 `config.py` 的 `STATUS_DEFS` 状态图鉴里）；施术者只负责"给谁、给多久"（时长写在 `config.py` 的 `SPECIAL_ABILITIES` 里，限时状态的时长和施加者有关，状态本身没有固定时长）。
+- 状态 = 施加到某个方块身上、在一定时间内产生特殊效果的标记。**特殊效果由状态本身提供**（数值写在 `config.py` 的 `STATUS_DEFS` 状态图鉴里）；技能只负责"给谁、给多久"（时长写在 `config.py` 的 `SKILL_DEFS` 里，按技能 id 查）。
 - 方块当前带的状态存在字典键 `球["statuses"]`（键 = 状态 id，值 = 状态实例，含 `time_left` 剩余秒数）；统一用 `has_status(球, id)` / `get_status(球, id)` / `set_status(球, id, 秒数, params)` / `remove_status(球, id)` 四个模块级函数操作，效果判断照"目标带没带某状态"写（如 `if has_status(球, "frozen")`）。
 - 目前有四种状态：`"ice_slow"`（冰-减速）和 `"frozen"`（冰冻），都由冰冻方块（block_ice）在碰撞时施加：目标没有"冰-减速"→ 施加 `ice_slow_seconds` 秒冰-减速；已有"冰-减速"→ 先删掉它、改而施加 `freeze_seconds` 秒冰冻；已冻住 → 不重复施加。**只有冰冻方块（block_ice）** 撞到"已经被冻住的方块"才延长冻住 `freeze_extend` 秒（其他特殊方块如火焰方块 block_fire 撞被冻住的方块只按普通碰撞处理，不延长）。第三种是 `"burn"`（烧伤），见下面的"烧伤（burn）状态约定"；第四种是 `"charge_boost"`（充能加成，电极负极方块收到充能球时获得），见下面的"电球（电极负极方块专属）约定"。
-- 有特殊技能（id 在 `SPECIAL_ABILITIES` 里登记）的方块互相免疫"冰冻/冰-减速"状态（冰块不会被减速/冻住）——**这条规则只约束冰-减速/冰冻**；烧伤**不在此列**：烧伤会被（几乎）任何方块获得（含冰块、其他火焰方块、同队伍的火焰方块），连"自己人/自己队伍"的火也照烧——唯一的豁免是"普通队友"（非火焰方块的同队成员）不会因碰撞或队友火焰而获得烧伤。火焰方块永远"获得照常、只是免掉血"。详见下面两个小节："烧伤（burn）状态约定"和"火焰方块（block_fire）与地面火焰区约定"。
+- 拥有 `immune_freeze` 技能的方块互相免疫"冰冻/冰-减速"（当前是冰冻方块和火焰方块）——**这条规则只约束冰-减速/冰冻**；烧伤**不在此列**：烧伤会被（几乎）任何方块获得（含冰块、其他火焰方块、同队伍的火焰方块），连"自己人/自己队伍"的火也照烧——唯一的豁免是"普通队友"（非火焰方块的同队成员）不会因碰撞或队友火焰而获得烧伤。拥有 `immune_burn` 的方块永远"获得照常、只是免掉血"。详见下面两个小节："烧伤（burn）状态约定"和"火焰方块（block_fire）与地面火焰区约定"。
 - 冻结状态相关的效果取值（如解冻伤害）都从 `config.STATUS_DEFS["frozen"]` 读，不再写在施术者的技能段里。
 
 ### 冰冻时暂停 / 冻结结束后生效（正负面 polarity）约定
 
-- **每个状态、每个技能都必须写一行 `"polarity"`（正负面属性）**，只有三个合法取值（`主程序.py` 的 `POLARITY_VALUES`），写在 `config.STATUS_DEFS[状态id]["polarity"]` 和 `config.SPECIAL_ABILITIES[方块id]["polarity"]` 里：
+- **每个状态、每个主动技能都必须写一行 `"polarity"`（正负面属性）**，只有三个合法取值（`主程序.py` 的 `POLARITY_VALUES`），写在 `config.STATUS_DEFS[状态id]["polarity"]` 和 `config.SKILL_DEFS[技能id]["polarity"]` 里：
   - `"bad"` = **负面 debuff**：完全不受冰冻影响，倒计时照常走、效果照常生效；
   - `"good"` = **正面 buff**：方块被冻住时倒计时**暂停**（不是清零，解冻后接着数）、期间效果不生效；
   - `"delay"` = **冻结结束后生效**：冻住期间**先不做，但也不白费**——记在账上，解冻那一刻自动补做一次。
 - 判断口全在 `主程序.py` 模块级，**不要在别处再写一遍冻没冻住的判断**：`status_polarity(id)` / `skill_polarity(id)`（查正负面）、`frozen_blocks_effect(球, 状态id)`（状态/倒计时版：该不该跳过）、`status_is_delayed(球, 状态id)`（跳过之后要不要"解冻补做"）、`frozen_blocks_skill(球)`（技能版：技能是不是被冻住施展不出来）。`polarity` 写漏或写错（包括拼错 `"good"`）会在启动时报**中文 ValueError**，这是刻意的——不许"猜一个默认值"，否则规则会悄悄失效。
-- **启动校验**：`main()` 一进门就调 `validate_polarity_settings()`（模块级），把 `STATUS_DEFS` 里每个状态、`SPECIAL_ABILITIES` 里每个技能的 polarity 全查一遍。以后新增状态/技能**必须**写 polarity，否则游戏启动直接报中文错误（2026-10-17 补，见检查报告 M2）。
+- **启动校验**：`main()` 一进门就调 `validate_polarity_settings()`（模块级），把 `STATUS_DEFS` 里每个状态、`SKILL_DEFS` 里每个带 polarity 的主动技能全查一遍。以后新增状态/技能**必须**写 polarity，否则游戏启动直接报中文错误（2026-10-17 补，见检查报告 M2）。
 - **每个开关都必须有真正的读取点**（2026-10-17 补齐，不许再留"死开关"）：
   - 状态倒计时：`ice_slow`、`frozen`、`charge_boost` 的 `time_left -= dt` 全部先过 `frozen_blocks_effect`（`"good"/"delay"` 时暂停；`frozen` 自己保持 `"bad"`，否则会永久冻住）；
   - 烧伤周期：`burn` 的 tick 也过 `frozen_blocks_effect`；`"delay"` 时倒计时照走、到点只 `queue_pending_effect(球, "burn_tick")`，解冻时由 `flush_pending_effects` 调 `apply_burn_tick` 补烧一次；
   - 技能：`apply_collision_skill` 开头过 `frozen_blocks_skill`；`"delay"` 时把目标记进 `球["pending_skills"]`，解冻分支里对着存活目标补做一次；
   - 一次性好事（充满回血、烈焰升级、烧伤回血）固定按 `"delay"` 处理（记 `"charge_heal"` / `"flame_upgrade"` / `pending_heal_hp`）。
 - 当前各机制的归类（改归类就改 config 里那一行 polarity，主程序不用动）：
-  - `"bad"`：`ice_slow`、`frozen`、`burn`（三个状态）；`block_ice`、`block_fire`（两个技能）。所以烧伤**照常在冻住的方块身上烧**、冰冻自己的剩余时间照常倒数（方块一定会解冻，不会被永久冻住）；
+  - `"bad"`：`ice_slow`、`frozen`、`burn`（三个状态）；`apply_freeze`、`extend_freeze`、`apply_burn`、`plant_fire`（四个主动技能）。所以烧伤**照常在冻住的方块身上烧**、冰冻自己的剩余时间照常倒数（方块一定会解冻，不会被永久冻住）；
   - `"good"`：`charge_boost`（充能加成的剩余时间冻住期间暂停）；
   - `"delay"`：充满回血（`update_charge_system` 里记 `"charge_heal"`）、烈焰升级（`try_flame_upgrade` 里记 `"flame_upgrade"`）、烧伤层数每次 -1 的回血（记 `pending_heal_hp` 数字）、冻住期间欠下的一次烧伤（记 `"burn_tick"`）、冻住期间没施展出来的技能（记 `pending_skills` 目标列表）。
 - **正极方块的发球倒计时**（`球["charge_timer"]`，在 `update_charge_system` 里）冻住时**连 `+= dt` 都不做**（暂停，不是清零）；已经在飞的充能球照常飞完（用户明确要求）。
@@ -110,20 +111,20 @@
 - **"延迟生效"的记账本**是方块字段 `球["pending_effects"]`（效果名单，同一种效果**只记一笔**，否则升级会越级跳；写名单统一用 `queue_pending_effect`）、`球["pending_heal_hp"]`（欠下的回血总额，按次数累加，所以用数字不用名单）和 `球["pending_skills"]`（冻住期间没施展出来的技能目标，按对象 `is` 比较去重）。补做统一走模块级函数 `flush_pending_effects(球)`（在 `step_physics` 的**解冻分支**里、且必须在 `remove_status(球, "frozen")` **之后**调用，否则补做的效果一看"还冻着"又会把自己记回账上、永远做不成）；技能补做由解冻分支自己循环 `pending_skills`（因为 `apply_collision_skill` 是 main() 里的嵌套函数，模块级函数调不到）。`flush_pending_effects` 返回 True 表示"还欠一次充满回血"，由调用处按 `config.CHARGE_HEAL` 加上（回血算法只写在充能机制旁边，不重复）。
 - **碰撞技能**统一在 `apply_collision_skill` 开头用 `frozen_blocks_skill(caster)` 拦（注意参数：`caster` 是施术者），`"delay"` 的技能记进 `caster["pending_skills"]` 等解冻补做。同队火焰方块互烧那条额外通道在主碰撞段 `same_team` 分支里，也要各自判断"技能主人"有没有被冻住（传给 `apply_burn` 的那个方块是**被烧的对象**，另一个才是技能主人）。
 - **测试这条机制时务必让冰冻自然到期**（用短时长，如 `do_freeze(球, 1.0, 0.0)` 再推物理步），**不要用 `remove_status(球, "frozen")` 手动解除**——手动解除**不会**触发解冻分支，欠下的"延迟生效"效果不会补做，会误判成功能坏了。
-- 已知现状：能冻住的方块目前都是普通方块（`block_ice` / `block_fire` 有特殊技能，互相免疫冰冻），所以"冻住就施展不出技能"这条现在实际拦不到东西（`block_fire` 的技能还是 `"bad"`，冻住也照常烧人），它是为以后新增方块预留的规则。
+- 已知现状：拥有 `immune_freeze` 技能的方块（当前是冰冻方块、火焰方块）不会被冻住；普通方块、靶子、正极、负极都可以被冻住。正极/负极的充能系统在冻住时会暂停/延后，具体见充能约定。
 
 ### 烧伤（burn）状态约定
 
 - 烧伤 = 带"等级 + 层数"两个属性的持续掉血状态，效果数值全在 `config.STATUS_DEFS["burn"]` 里调：每过 `tick_interval` 秒烧一次，扣 `等级 × coef` 的血，同时 层数 -1；层数烧到 0 自动结束。它**不是限时状态**（没有固定时长、不走 time_left 扣完），完全靠层数烧完结束。**火焰方块（block_fire）身上的烧伤，"烧一次"（层数 -1）的间隔比普通方块慢**：实际间隔 = `tick_interval` + `tick_interval_fire_extra`（默认 1.2 + 1.0 = 2.2 秒），想让火方块的火烧得久就调大 `STATUS_DEFS["burn"]` 的 `tick_interval_fire_extra`，想和普通方块一样快就写 0。
 - 施加统一用主程序模块级函数 `apply_burn(球, 等级, 层数)`：等级、层数先四舍五入再夹在 0 ~ `max_level` / `max_stacks` 之间（上限在 config 里调）；**等级 ≤ 0 才不施加**（烧了也没用）；**"获得 x 级 y 层" = 累加**——已经带着烧伤的方块再获得时等级 +x、层数 +y（各自夹在 0 ~ 上限之间），还没烧伤的方块 = 从 0 开始加。**只加等级的特殊用法（层数参数给 0）**：目标已带着烧伤 → 等级照常 +x、层数保持不变；目标还没烧伤 → 自动补 1 层"点着"（不会出现有等级却 0 层、烧不起来的烧伤）。火焰区常用这个配法（`enter_burn_stacks` 写 0 = 只加强度）。施术者只负责"给谁、多少等级、多少层"，掉血效果全读 `STATUS_DEFS["burn"]`。
-- 火焰方块（block_fire）**免疫烧伤的"伤害"**（任何队伍的火焰方块都一样，主程序按方块 id 判断，不看队伍）：主程序烧伤周期结算时跳过它的掉血，但它照样获得/显示/消耗烧伤等级与层数（层数照常烧完、烧伤照常结束）。**碰撞施加不认"有技能的方块互相免疫"**：被火焰方块撞到的任何"非队友"方块（冰块、其他火焰方块都一样）都会获得烧伤等级/层数。**同一个队伍的火焰方块互相撞** → 因为是同队，普通碰撞的掉血/技能结算照常跳过（见阵营约定），但主碰撞里另有一条通道：刚撞上那一刻双方都互相叠加烧伤等级与层数（火焰方块免掉血所以不掉血、也不在碰撞中心种火）。**任何队伍的火焰区**（含自己队伍留下的）烧到火焰方块也会给它叠加烧伤等级/层数（见"火焰方块"约定）。火焰方块永远响应：**获得照常、只是免掉血**。
+- 拥有 `immune_burn` 技能的方块（当前是火焰方块）**免疫烧伤的"伤害"**（主程序按技能判定，不看队伍）：主程序烧伤周期结算时跳过它的掉血，但它照样获得/显示/消耗烧伤等级与层数（层数照常烧完、烧伤照常结束）。**碰撞施加不认"有技能的方块互相免疫"**：被拥有 `apply_burn` 的方块撞到的任何"非队友"方块（冰块、其他火焰方块都一样）都会获得烧伤等级/层数。**同一个队伍的火焰方块互相撞** → 因为是同队，普通碰撞的掉血/技能结算照常跳过（见阵营约定），但主碰撞里另有一条通道：刚撞上那一刻双方都互相叠加烧伤等级与层数（火焰方块免掉血所以不掉血、也不在碰撞中心种火）。**任何队伍的火焰区**（含自己队伍留下的）烧到拥有 `immune_burn` 的方块也会给它叠加烧伤等级/层数（见"火焰方块"约定）。它永远响应：**获得照常、只是免掉血**。
 - 烧伤实例的参数存 `状态实例["params"]`：`level`（等级）、`stacks`（层数）、`tick_timer`（下一次烧的倒计时秒数，每物理步 -dt，到 0 烧一次并重置为 `tick_interval`）。
 - 显示：烧伤图标和文字都进**状态栏（buff栏）**（图标 = `STATUS_DEFS["burn"]["icon"]`，和别的状态图标一起缩存在 `球["buff_icons"]` 里，格子大小随方块变大）；但烧伤图标**在格子里占得比普通状态图标更大**——缩放尺寸 = 格子边长 × `config.BURN_ICON_GRID_RATIO`（想更醒目就调大它）；主程序画 buff栏时对烧伤图标特殊处理——在上面叠两个数字：**左下角 = 等级、右下角 = 层数**。数字"想要的字号" = 图标尺寸 × `config.BURN_NUM_FONT_SIZE_RATIO`（想数字在图标里占更多位置就调大它）；画面上带**自动适配**：每轮用 `ptext.layout`（参数与 `ptext.draw` 完全一致）实测两个数字加边距的真实总宽，若超过图标宽度就按比例缩小字号，直到放下为止——所以该比例随便调大，两个数字也只会尽量大地填满图标、绝不互相重叠（等级、层数上限在 config 里调——上限 999 就是 3 位数，靠上面的自动缩放保证不会挤在一起）。数字颜色 = `config.BURN_NUM_COLOR` 黄橙色、不透明度固定写满；因为图标本身是红/橙/黄火苗、和数字颜色太接近，而战场背景/方块又多白色，程序再给数字勾一圈**深色描边**（颜色 = `config.BURN_NUM_OUTLINE_COLOR`，粗细 = 数字字号 × `config.BURN_NUM_OUTLINE_WIDTH` 的比例算），深色边在白色背景和橙红火苗背景上都清楚、把数字从背景里"抠"出来。**自动缩字号适配数字大小时，描边厚度也一起计入实测宽度**，描边不会把数字挤出图标。
 
 ### 火焰方块（block_fire）与地面火焰区约定
 
-- 火焰方块基础属性同 block_ice（图鉴里另登记一个 `block_fire` 条目）；特殊技能配置在 `config.SPECIAL_ABILITIES["block_fire"]`。**撞到别的（非队友的）方块**（认不认技能不由碰撞决定：烧伤会被任何非队友方块获得，只有冰雪状态认"有技能的互相免疫"） → 被撞方烧伤等级 +`collide_burn_level`、层数 +`collide_burn_stacks`（数值在 config 里调，累加），并在"碰撞中心"（两个方块外接正方形中心的连线中点）留下一团地面火焰（火焰区）。**同一个队伍的火焰方块互相撞** → 因为是同队，整段掉血/技能结算照常跳过（正常弹开），但主碰撞里有一条额外通道：刚撞上那一刻双方都互相叠加烧伤等级与层数（数值同上，累加；火焰方块免掉血所以不掉血，也不在碰撞中心种火）。**撞到墙壁** → 也在"碰撞接触点"（方块真正碰到墙的那条边线）留下一团火。撞墙火焰的**圆心始终锁定在碰撞接触点**：撞到哪面墙，圆心就钉在哪面墙的边线上（不是挪到方块中心），约一半的火会伸进墙里被挡住看不见，这很正常；撞角落时圆心 = 角落点。
-- 火焰区 = 有自己 id（`"fire_zone"`）的**独立地面对象**（不是方块、不占参战名单），字段：`x`/`y`（圆心显示坐标）、`radius`（触发半径）、`team`（继承种火方块的队伍）、`time_left`（剩余秒数，每物理步 -dt，减到 0 从 `fire_zone_list` 移除 = 熄灭）、`texture`（已缩放贴图）、`inside_ids`（当前在范围内的方块 id 集合）。数值全在 `SPECIAL_ABILITIES["block_fire"]` 里调：`fire_zone_size_ratio`（直径 = 火焰方块宽 × 比例）、`fire_zone_duration`（"默认时间"）、`fire_zone_wall_radius_multiplier`（撞墙火半径倍数）、`fire_zone_wall_duration_multiplier`（撞墙火持续时间倍数，撞墙火持续 = 默认时间 × 倍数）、`enter_burn_level` / `enter_burn_stacks`（走进火焰每次累加的等级/层数）。
+- 拥有 `apply_burn` / `plant_fire` 技能的方块（当前是火焰方块）的技能参数在 `config.SKILL_DEFS` 里。**撞到别的（非队友的）方块**（认不认技能不由碰撞决定：烧伤会被任何非队友方块获得，只有冰雪状态认 `immune_freeze`） → 被撞方烧伤等级 +`collide_burn_level`、层数 +`collide_burn_stacks`（数值在 `apply_burn` 里调，累加），并在"碰撞中心"（两个方块外接正方形中心的连线中点）留下一团地面火焰（火焰区）。**同一个队伍的火焰方块互相撞** → 因为是同队，整段掉血/技能结算照常跳过（正常弹开），但主碰撞里有一条额外通道：刚撞上那一刻双方都互相叠加烧伤等级与层数（数值同上，累加；火焰方块免掉血所以不掉血，也不在碰撞中心种火）。**撞到墙壁** → 也在"碰撞接触点"（方块真正碰到墙的那条边线）留下一团火。撞墙火焰的**圆心始终锁定在碰撞接触点**：撞到哪面墙，圆心就钉在哪面墙的边线上（不是挪到方块中心），约一半的火会伸进墙里被挡住看不见，这很正常；撞角落时圆心 = 角落点。
+- 火焰区 = 有自己 id（`"fire_zone"`）的**独立地面对象**（不是方块、不占参战名单），字段：`x`/`y`（圆心显示坐标）、`radius`（触发半径）、`team`（继承种火方块的队伍）、`time_left`（剩余秒数，每物理步 -dt，减到 0 从 `fire_zone_list` 移除 = 熄灭）、`texture`（已缩放贴图）、`inside_ids`（当前在范围内的方块 id 集合）。数值全在 `SKILL_DEFS["plant_fire"]` 里调：`fire_zone_size_ratio`（直径 = 火焰方块宽 × 比例）、`fire_zone_duration`（"默认时间"）、`fire_zone_wall_radius_multiplier`（撞墙火半径倍数）、`fire_zone_wall_duration_multiplier`（撞墙火持续时间倍数，撞墙火持续 = 默认时间 × 倍数）、`enter_burn_level` / `enter_burn_stacks`（走进火焰每次累加的等级/层数）。
 - 火焰区用**"调用贴图"的方式绘制**（画画面阶段把 `texture` 中心对准 `x`/`y` blit，画在方块下面一层 = 贴在地上），不是"等别的方块到达指定坐标再触发"。
 - 触发靠每个物理步的距离判定（两方块中心距离 ≤ `radius` + 方块的半径），每个火焰区记录当前在范围内的方块（`inside_ids`），只有"上一步不在 → 这一步进去了"才触发一次叠加烧伤（`enter_burn_level`/`enter_burn_stacks`）；一直在范围内不重复触发，走出再走进会再次触发。
 - **同地点、同队伍的火焰区会合并**：`spawn_fire_zone` 先查"半径 2 像素内、同队伍"是否已经有火团，有就只把剩余时间刷成两者中更久的那个、不再新增一团。两个不同阵营的火焰方块相撞时双方各放一团、圆心几乎重合，不合并的话同一块地方的效果会被算两遍（检查报告 L24）。\n- 火焰区"非队友"判定：`team` 不为 None 且与球的 `team` 相同 = 队友，不触发——**普通方块照此判断**（普通队伍队友走进自家队伍的火焰区不会被烧）；**火焰方块例外**：不管火焰区是谁留下的（自己队伍的也一样），火焰方块走进去都会叠加烧伤等级/层数（它只免疫伤害、不免获得，见烧伤约定）。
@@ -131,11 +132,11 @@
 
 ### 烈焰升级（block_fire 专属）约定
 
-- 烈焰升级 = 火焰方块特有的自动强化：**只有火焰方块（block_fire，按 id 判断）能触发**，其他方块（哪怕带着烧伤）永远不会。当它身上的烧伤"等级"和"层数"同时达到某一次升级的要求（条件、效果全在 `config.py` 的 `FLAME_UPGRADE` 列表里调，默认：第 1 次 等级≥15 且 层数≥5、第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20）时，自动消耗掉它身上**全部**烧伤等级与层数（烧伤状态直接结束），完成 1 次升级；必须按顺序 1 → 2 → 3 进行，总共最多 3 次，升满后不再触发。
+- 烈焰升级 = 拥有 `flame_upgrade` 技能的方块（当前是火焰方块）的自动强化：**只有拥有这个技能的方块能触发**，其他方块（哪怕带着烧伤）永远不会。当它身上的烧伤"等级"和"层数"同时达到某一次升级的要求（条件、效果全在 `config.py` 的 `FLAME_UPGRADE` 列表里调，默认：第 1 次 等级≥15 且 层数≥5、第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20）时，自动消耗掉它身上**全部**烧伤等级与层数（烧伤状态直接结束），完成 1 次升级；必须按顺序 1 → 2 → 3 进行，总共最多 3 次，升满后不再触发。
 - 触发时机：统一在主程序模块级函数 `apply_burn` 的末尾调用 `try_flame_upgrade(球)` 检查（`apply_burn` 每次叠加烧伤后都会自动跑一遍）。`try_flame_upgrade` 只负责"判断条件 + 消耗烧伤 + 按第几次执行效果"，效果数值全读 `config.FLAME_UPGRADE`；条件不够 / 没带烧伤 / 已升满就直接 return，不做任何事。
 - 三次升级的效果（都在 `config.FLAME_UPGRADE` 里调）：第 1 次 = 本局航行速度 `球["speed"]` +`speed_bonus`、立即失去 `hp_cost` 生命；第 2 次 = 最大生命 `球["max_hp"]` +`max_hp_bonus`、当前生命 +`hp_bonus`、基础攻击力 +`attack_bonus`；第 3 次 = 受到的碰撞伤害（碰撞"基础伤害"，不含冰冻额外伤害）减 `collision_damage_reduce`（最多减到 0）、烧伤层数每次 −1（被烧一次）时恢复 `burn_heal_hp` 生命（在烧伤周期结算里生效）。
 - 升级效果不能直接改图鉴（`球["数据"]` 是所有同 id 方块**共用**的字典，改一个会连累所有同 id 方块），所以创建方块时给每个方块配了**每球一份**的属性：`球["speed"]`（本局航行速度，开局 = 图鉴 speed）、`球["attack"]`（本局基础攻击力，开局 = 图鉴 attack）、`球["flame_upgrade"]`（已升级次数 0/1/2/3）、`球["collision_damage_reduce"]`、`球["burn_heal_hp"]`。碰撞伤害结算（`a["hp"] -= max(0, effective_attack(b) - a["collision_damage_reduce"])`）、速度回归、开局初速度一律读这些每球属性，不再读 `球["数据"]` 里的 speed/attack。
-- **升级贴图变亮（"更换贴图"效果）**：烈焰升级的视觉反馈靠"更换贴图"实现——每次升级后，火焰方块画的贴图换成"中心高亮区域更大一圈"的变体，升满 3 次整个方块都变亮。创建方块时只给 `block_fire` 用 `make_flame_glow_texture(基础贴图, glow_radius, glow_strength)` 从基础贴图提前生成 3 张变体，存在 `球["flame_textures"]`（列表，下标 0/1/2 = 第 1/2/3 次升级要换上的贴图；其他方块是空列表）。画画面选贴图时把火焰方块判断放最前：`球["id"]=="block_fire" 且 球["flame_upgrade"]>0 → 画 球["flame_textures"][球["flame_upgrade"]-1]`（火焰方块不会被冻/减速，所以不会和状态染色贴图打架）。高亮半径/亮度在 `config.FLAME_UPGRADE` 每次升级的 `glow_radius`（1.0 = 覆盖整个方块）/ `glow_strength`（0 = 不变，1 = 高亮完全变成中心高亮色）里调，`glow_radius ≤ 0` = 该次升级不做贴图变化。**"中心高亮色"由 `make_flame_glow_texture` 运行时自动采样**：取原始贴图圆心附近约 20% 见方区域的平均色作为高亮色，扩散时不掺白（保证升级后火焰本色不变，只扩大高亮范围）。
+- **升级贴图变亮（"更换贴图"效果）**：烈焰升级的视觉反馈靠"更换贴图"实现——每次升级后，火焰方块画的贴图换成"中心高亮区域更大一圈"的变体，升满 3 次整个方块都变亮。创建方块时只给 `block_fire` 用 `make_flame_glow_texture(基础贴图, glow_radius, glow_strength)` 从基础贴图提前生成 3 张变体，存在 `球["flame_textures"]`（列表，下标 0/1/2 = 第 1/2/3 次升级要换上的贴图；其他方块是空列表）。画画面选贴图时把拥有 `flame_upgrade` 技能的方块判断放最前：`has_skill(球,"flame_upgrade") 且 球["flame_upgrade"]>0 → 画 球["flame_textures"][球["flame_upgrade"]-1]`（这类方块不会被冻/减速，所以不会和状态染色贴图打架）。高亮半径/亮度在 `config.FLAME_UPGRADE` 每次升级的 `glow_radius`（1.0 = 覆盖整个方块）/ `glow_strength`（0 = 不变，1 = 高亮完全变成中心高亮色）里调，`glow_radius ≤ 0` = 该次升级不做贴图变化。**"中心高亮色"由 `make_flame_glow_texture` 运行时自动采样**：取原始贴图圆心附近约 20% 见方区域的平均色作为高亮色，扩散时不掺白（保证升级后火焰本色不变，只扩大高亮范围）。
 
 ### 电极方块（block_electrode）约定
 
@@ -150,8 +151,8 @@
 
 ### 充能（电极正/负极方块专属）约定
 
-- 充能 = **只有正极方块（block_positive）、负极方块（block_negative）才有**的“次数”属性（其他方块没有）；数值全在 `config.py` 的"充能（电极正/负极方块专属机制）设置"一节（`CHARGE_DEFS` / `CHARGE_BALL_INTERVAL` / `CHARGE_BALL_SPEED` / `CHARGE_HEAL` / `POSITIVE_FULL_HEAL` / `CHARGE_BALL_POSITIVE_*` / `POSITIVE_TRIGGER_CHANCE` / `CHARGE_NUM_*`），主程序不用动。
-- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `CHARGE_DEFS`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`charge_recv_cooldown` / `charge_target_cooldown`（"额外蓝球"挑目标用的两个 1 秒倒计时：最近收到过球 / 最近有球以它为最终目的地，见下面的"额外蓝球"约定）、`charge_dodge_times`（"充能闪避"本场已经成功闪避了几次，见下面的"充能闪避 / 充能护盾"约定）、`shield`（"充能护盾"的护盾点数，任何方块都可能有，0 = 没有护盾）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `pass_charge_chances`（这颗球自己的"穿过充能"概率表，`None` = 用全局 `PASS_THROUGH_CHARGE_CHANCE`）/ `from_ball` / `to_ball`）。
+- 充能 = 拥有 `charge_positive` / `charge_negative` 技能的方块才有的“次数”属性（其他方块没有）；每个方块的次数上限、电荷、充满效果、生成上限、黄球距离等参数都在 `config.SKILL_DEFS` 的对应技能里，主程序不用动。
+- 每个方块字典里的字段：`charge_count`（当前次数）、`charge_max`（次数上限，来自 `charge_positive` / `charge_negative` 技能的 `max_charge`，其他方块为 0）、`charge_timer`（正极方块生成充能球的倒计时）、`charge_recv_cooldown` / `charge_target_cooldown`（"额外蓝球"挑目标用的两个 1 秒倒计时：最近收到过球 / 最近有球以它为最终目的地，见下面的"额外蓝球"约定）、`charge_dodge_times`（"充能闪避"本场已经成功闪避了几次，见下面的"充能闪避 / 充能护盾"约定）、`shield`（"充能护盾"的护盾点数，任何方块都可能有，0 = 没有护盾）、`pending_full_count`（正极方块被冻住期间"充满"欠下的"集团回血"次数，见下面的冰冻规则）；场上正在飞的充能球放在 `charge_ball_list` 里（**每颗球是一条"路径"**：`path`（依次经过的方块）/ `ropes`（相邻两方块之间的导线，比方块少一段）/ `hop`（当前飞第几段）/ `progress`（当前这一段的比例）/ `pass_charge_used`（这颗球"穿过充能"用过没有）/ `pass_charge_chances`（这颗球自己的"穿过充能"概率表，`None` = 用全局 `PASS_THROUGH_CHARGE_CHANCE`）/ `from_ball` / `to_ball`）。
 - **生成**：正极方块每隔 `CHARGE_BALL_INTERVAL` 秒（当前 2.4 秒）"生成一轮充能球"，统一走 `produce_charge_balls(球, exclude_block=None)`（**不要在别处再手写一遍发球逻辑**）：
   - **蓝球** = 沿每条"另一头是**还在场上的负极方块**"的导线各发一颗，点对点（连接距离 1），**当步就出发**。能不能发球/有哪些目标用 `charge_has_any_target(球)` 先问一句；没有目标时发球倒计时清零，重新连上要等满一个完整间隔。
   - **黄球** = **一轮只发一颗**：先 `pick_positive_yellow_target(球, exclude_block)` 从"**连接距离（只沿导线）≤ `POSITIVE_YELLOW_BALL_MAX_DISTANCE`（默认 3）的其他正极方块**"里 `random.choice` **随机挑一个**（用户规定：不管电集团里有几个正极方块，都只发一颗；一个候选都没有就不发），然后**顺着 `wire_path_between` 找出来的最短路径飞**（多段）。
@@ -197,13 +198,13 @@
 
 ### 电荷 / 连接距离 / 电集团（电极方块的连接规则）约定
 
-- 数值全在 `config.py` 的"电荷 / 连接距离 / 电集团（电极方块的连接规则）设置"一节（`POLE_CHARGE` / `POSITIVE_MAX_DIRECT_NEGATIVES` / `POSITIVE_YELLOW_BALL_MAX_DISTANCE` / `PASS_THROUGH_CHARGE_CHANCE`（**字典**：键 = 方块 id、值 = 概率） / `NEGATIVE_NEG_CHARGE_LIMIT` / `GROUP_CHARGE_HIGH` / `GROUP_CHARGE_LOW` / `ELECTRODE_SHORTCUT_MIN_DISTANCE`），主程序不用动。
+- 数值全在 `config.py` 的"电荷 / 连接距离 / 电集团（电极方块的连接规则）设置"一节与 `SKILL_DEFS` 的 `charge_positive` / `charge_negative` 技能里（`pole_charge` / `max_direct_negatives` / `negative_neg_limit` / `spawn_group_limit` / `spawn_faction_limit` 等），主程序不用动。
 - **两个"连接距离"地图**（都在 `update_connection_distances()` 里整体重算，**绳子和方块一变就重算，不要手动去增删某一条**）：
   - `球["connection_distances"]` = 沿**所有绳子**算的连接距离（**这就是"连接距离"的本体**，原来的"直接连接" = 距离 1、"间接连接" = 距离 > 1）；
   - `球["wire_distances"]` = **只沿导线**算的连接距离（**电集团内部的一切判断都用这份**：黄球飞多远、负极能不能连负极、抄近路、`wire_group_members`）。
   - 两份都是 `{对方 id(球): 距离}`，查不到对方 = 两者之间没有路径。统一用 `connection_distance(球, 对方, only_wire=False)` 查，**不要再写 `display_name in 某个列表` 那种判断**。
   - **旧字段 `connection_status` / `indirect_connection_status` 已删除**；唯一用到"直接连接"的地方（`effective_mass`）改成"遍历 `connection_distances` 里 `dist == 1` 的邻居"，用 `ball_by_id_lookup(id)` 找回方块对象。函数名也从 `update_indirect_connections` 改成 `update_connection_distances`。
-- **电荷**：`球["charge"]`，创建方块时按 `config.POLE_CHARGE` 抄（正极 +2、负极 −1），其它方块 0；升级/长大都不改它。
+- **电荷**：`球["charge"]`，创建方块时按拥有技能的 `pole_charge` 累加（当前正极 +2、负极 −1），其它方块 0；升级/长大都不改它。
 - **电集团**：`wire_group_members(球)` 沿 `wire_distances` 走出整团（只认导线）；`wire_group_charge(成员列表)` = 成员电荷的代数和（被导线连进来的普通方块电荷是 0，不影响结果）。这个数只用于连接判定。
 - **自动接线规则**：全部集中在 `can_auto_connect_poles(a, b)`（`auto_connect_electrode_wires` 只负责"挑有阵营的电极方块 → 比物理距离 → 调它 → `create_rope`"）：
   1. 已直接连着（`wire_distances` 里 == 1）→ False；
@@ -416,7 +417,7 @@
 - **M2 polarity 真开关**：见上面"冰冻时暂停"一节；新增 status_is_delayed / queue_pending_effect /
   pply_burn_tick / alidate_polarity_settings，启动时全量校验。
 - **M3 烧伤回血封顶**：pply_burn_tick 里 min(max_hp, …)。
-- **M4 火焰方块首层烧伤**：pply_burn 按方块 id 用 	ick_interval + tick_interval_fire_extra 初始化。
+- **M4 火焰方块首层烧伤**：apply_burn 按方块是否拥有 immune_burn 技能，用 tick_interval + burn_tick_extra 初始化。
 - **M5 冻住的方块不被绳子拖**：pply_rope_physics 里冻住的一方位移权重清零、速度段整段跳过。
 - **M6 性能**：update_pole_milestones 只在"这一步真有方块死掉"时调；charge_has_any_target 改用
   wire_distances 查表，不再每步建邻接表跑 BFS。
