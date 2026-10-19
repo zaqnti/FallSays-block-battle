@@ -148,6 +148,8 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
 # 图鉴里每个方块的 "技能" 字段只写 id 列表；中文名和说明统一在这里维护。
 # 注意：充能球的“接收时增加充能、穿过时概率充能、黄球接收成功率”等属于球属性，
 # 不是方块技能；方块的技能只记录“产生充能球”“自身充能次数/充满效果”这类能力。
+# 新增技能：除了在这里登记，还必须在主程序的 IMPLEMENTED_SKILL_IDS 里登记实现位置，
+# 否则启动校验会报“登记了但主程序没有实现”。
 SKILL_DEFS = {
     "apply_freeze": {                        # 冰冻方块：碰撞时施加冰-减速/冰冻
         "display_name": "冰冻撞击",           # 中文显示名（作战记录等地方用）
@@ -192,8 +194,8 @@ SKILL_DEFS = {
         "description": "创建后立即消失，召唤一组正极方块和负极方块。",  # 技能说明
         "radius": 100.0,                     # 正/负极方块离电极中心的距离（像素）
         "faction_suffix": "电极阵营",         # 隐藏阵营名后缀：电极显示名 + 这个后缀
-        "positive_block": "block_positive",  # 生成正极时使用的图鉴方块 id
-        "negative_block": "block_negative",  # 生成负极时使用的图鉴方块 id
+        "positive_block": "block_positive",  # 生成正极用的图鉴方块 id（必须拥有 charge_positive，且不能又是 spawn_electrode 方块）
+        "negative_block": "block_negative",  # 生成负极用的图鉴方块 id（必须拥有 charge_negative，且不能又是 spawn_electrode 方块）
     },
     "produce_charge": {                      # 正极方块：产生充能球
         "display_name": "充能球生产",         # 中文显示名
@@ -231,7 +233,7 @@ SKILL_DEFS = {
         "max_charge": 5,                     # 充能次数上限
         "pole_charge": 2,                    # 这个方块带的电荷数
         "full_heal": 10,                     # 充满时给同电集团正极回多少生命
-        "block_id": "block_positive",        # 这个技能对应的图鉴方块 id（生成/分裂时用）
+        "block_id": "block_positive",        # 生成/分裂用的图鉴方块 id（必须拥有 charge_positive，且不能又是 spawn_electrode 方块）
         "spawn_group_limit": 6,              # 电集团内同极方块数量上限
         "spawn_faction_limit": 6,            # 场上存活友方同极方块数量上限
         "max_direct_negatives": 2,           # 最多直接连接几个负极
@@ -257,7 +259,7 @@ SKILL_DEFS = {
         "max_charge": 5,                     # 充能次数上限
         "pole_charge": -1,                   # 这个方块带的电荷数
         "full_heal": 20,                     # 充满时回复自身多少生命
-        "block_id": "block_negative",        # 这个技能对应的图鉴方块 id（生成/分裂时用）
+        "block_id": "block_negative",        # 生成/分裂用的图鉴方块 id（必须拥有 charge_negative，且不能又是 spawn_electrode 方块）
         "spawn_group_limit": 3,              # 电集团内同极方块数量上限
         "spawn_faction_limit": 3,            # 场上存活友方同极方块数量上限
         "negative_neg_limit": 2,             # 自己连接距离≤2内的负电荷总数上限
@@ -273,6 +275,8 @@ SKILL_DEFS = {
 # ---------- 特殊效果图鉴（EFFECT_DEFS） ----------
 # 键 = 特殊效果 id（只能用小写英文字母、数字和下划线，符号只能用 _）；值 = 说明。
 # 图鉴里每个方块的 "特殊效果" 字段只写 id 列表；被动、一直生效的效果登记在这里。
+# 新增特殊效果：除了在这里登记，还必须在主程序的 IMPLEMENTED_EFFECT_IDS 里登记实现位置，
+# 否则启动校验会报“登记了但主程序没有实现”。
 EFFECT_DEFS = {
     "immune_burn": {                         # 免疫烧伤伤害
         "display_name": "烧伤免疫",           # 中文显示名
@@ -617,8 +621,8 @@ ELECTRODE_SHORTCUT_MIN_DISTANCE = 2 # 同一个电集团内部：两个方块的
 #                          （比如"充满回血 20 点"、"烈焰升级"这种一次性好事）。
 # 加新状态时这一行**必须写**，写漏或写错程序会直接在启动时报中文错误提醒你。
 #
-# 以后想加新状态：按下面格式抄一组（键 = 状态 id），再到该方块图鉴的 "技能" 字段
-# 里登记对应技能 id 即可（主程序不用动）。
+# 以后想加新状态：按下面格式抄一组（键 = 状态 id），再在主程序里写“谁在什么时机
+# 施加它”（调用 set_status / apply_burn 这类入口）；只登记技能 id 不会自动生效。
 STATUS_DEFS = {
     "ice_slow": {                  # 冰-减速 状态（id = ice_slow，显示名"冰-减速"）
         "display_name": "冰-减速",  # 这个状态在数据/文字上显示的名字（就是"冰-减速"）
@@ -705,14 +709,15 @@ STATUS_DEFS = {
 #   · 烧伤层数每次 -1 时的回血（烈焰升级第 3 次效果）：冻住期间欠几次就记几次，
 #     解冻那一刻一次性补回；
 #   · 烧伤的周期性结算：冻住期间倒计时照走，但到点先不烧、记一笔，解冻那一刻补烧一次；
-#   · 技能的 "delay"：施术者冻住时技能施展不出来，但会记下当时的目标，
-#     解冻那一刻对着那个目标补做一次（目标已经死了就不补）。
+#   · 技能的 "delay"：施术者冻住时这个技能施展不出来，但会记下“哪个技能、当时的目标”，
+#     解冻那一刻只补做这一个技能（目标已经死了就不补），不会把同方块其它技能重放一遍。
 #
 # 【主动技能】
-#   方块被冻住时，它的"碰撞时会施加的状态/技能"整段不生效
-#   （例如火焰方块"碰撞时施加烧伤 + 种火"）——冻住了就施展不出来。
-#   反过来，冰块撞到"已经被冻住的方块"时延长冻住时间这条**不受影响**：
-#   延长的是"打人那一方"的效果，被冻住的方块只是被动挨打。
+#   方块被冻住时，**按每个技能自己的 polarity 逐个判断**：
+#   polarity = "bad" 的技能照常施展；"good" / "delay" 的技能单独停。
+#   同一个方块上的 bad 技能不会因为另一个 good 技能被一起停掉。
+#   反过来，拥有 extend_freeze 的方块撞到"已经被冻住的方块"时延长冻住时间这条
+#   **不受影响**：延长的是"打人那一方"的效果，被冻住的方块只是被动挨打。
 #
 # 怎么控制？看两处 "polarity"（正负面）属性，只能写 "bad" / "good" / "delay" 三种：
 #   1. 上面状态图鉴 STATUS_DEFS 里每个状态的 "polarity"；
@@ -723,7 +728,7 @@ STATUS_DEFS = {
 #   延迟补做在 flush_pending_effects 与解冻分支。
 # 另外主程序里还有两处"单独的好事"（充满回血、烈焰升级）固定按 "delay" 处理，
 # 它们的判断写在主程序 update_charge_system / try_flame_upgrade 两处。
-# **启动时会把所有状态、所有技能的 polarity 全查一遍**：写漏或拼错会直接弹中文报错，
+# **启动时会把所有状态、所有带 polarity 的技能全查一遍**：写漏或拼错会直接弹中文报错，
 # 不会等到战斗里才悄悄失效（校验入口：主程序 validate_polarity_settings）。
 
 # ---------- buff栏（状态图标栏）设置 ----------

@@ -67,7 +67,8 @@
 - 技能 id / 特殊效果 id 统一用小写英文字母、数字和下划线，符号只能用 `_`，且必须以小写字母开头；技能在 `config.SKILL_DEFS` 登记，特殊效果在 `config.EFFECT_DEFS` 登记（中文显示名和说明也写在那里）。
 - 作战记录的“技能”“特殊效果”两栏分别从 `config.小球图鉴[方块id]["技能"]` / `["特殊效果"]` 读取，再翻译成 `SKILL_DEFS` / `EFFECT_DEFS` 里的中文显示名；不要在 `主程序.py` 里按方块 id 写死描述。
 - 启动时 `collect_config_errors()` 会**收集全部配置错误**（不是遇到第一个就停），然后：
-  - 检查每个方块都有 `"技能"` / `"特殊效果"` 字段；格式正确；id 合法、不重复、且已登记；主动技能的必填参数齐全；`spawn_electrode.positive_block` / `negative_block`、`charge_positive.block_id` / `charge_negative.block_id` 指向的方块必须存在，`spawn_electrode` 不能指向自己或另一个带 `spawn_electrode` 的方块（会无限递归）。
+  - 检查每个方块都有 `"技能"` / `"特殊效果"` 字段；格式正确；id 合法、不重复、且已登记；主动技能的必填参数齐全；`spawn_electrode.positive_block` / `negative_block`、`charge_positive.block_id` / `charge_negative.block_id` 指向的方块必须存在、必须是真正的正/负极，`spawn_electrode` 不能指向自己或另一个带 `spawn_electrode` 的方块（会无限递归）。
+  - **每个 `SKILL_DEFS` / `EFFECT_DEFS` 条目都必须在主程序的 `IMPLEMENTED_SKILL_IDS` / `IMPLEMENTED_EFFECT_IDS` 里登记实现位置**；只登记、没实现的 id 会在启动时报错（新增技能/效果时必须同时写实现并补登记表）。
   - 检查**互斥技能**：`charge_positive` 和 `charge_negative` 不能同时出现在一个方块上；`spawn_electrode` 不能和同方块的其它技能或特殊效果共存（它会让方块创建时直接消失）。
   - 检查**前置技能**：`dodge_charge` 需要正极或负极；`produce_charge` 需要 `charge_positive`；`grow_positive` 需要 `produce_charge`；`faction_hp_bonus_positive` / `faction_hp_bonus_negative` 需要对应的 `charge_positive` / `charge_negative`；`charge_boost` 需要 `charge_negative`；`shoot_electric_ball` 需要 `charge_negative` + `charge_boost`。
   - 只要有一条错误，游戏**不进入主循环**，先弹出“配置错误”窗口，把所有错误逐条列出来（只列错误，不写改法）；内容长时可用滚轮 / 方向键 / PageUp、PageDown 滚动，按 ESC 或关闭窗口退出。窗口打不开时才退回控制台打印。
@@ -90,7 +91,7 @@
 
 - 状态 = 施加到某个方块身上、在一定时间内产生特殊效果的标记。**特殊效果由状态本身提供**（数值写在 `config.py` 的 `STATUS_DEFS` 状态图鉴里）；技能只负责"给谁、给多久"（时长写在 `config.py` 的 `SKILL_DEFS` 里，按技能 id 查）。
 - 方块当前带的状态存在字典键 `球["statuses"]`（键 = 状态 id，值 = 状态实例，含 `time_left` 剩余秒数）；统一用 `has_status(球, id)` / `get_status(球, id)` / `set_status(球, id, 秒数, params)` / `remove_status(球, id)` 四个模块级函数操作，效果判断照"目标带没带某状态"写（如 `if has_status(球, "frozen")`）。
-- 目前有四种状态：`"ice_slow"`（冰-减速）和 `"frozen"`（冰冻），都由冰冻方块（block_ice）在碰撞时施加：目标没有"冰-减速"→ 施加 `ice_slow_seconds` 秒冰-减速；已有"冰-减速"→ 先删掉它、改而施加 `freeze_seconds` 秒冰冻；已冻住 → 不重复施加。**只有冰冻方块（block_ice）** 撞到"已经被冻住的方块"才延长冻住 `freeze_extend` 秒（其他特殊方块如火焰方块 block_fire 撞被冻住的方块只按普通碰撞处理，不延长）。第三种是 `"burn"`（烧伤），见下面的"烧伤（burn）状态约定"；第四种是 `"charge_boost"`（充能加成，电极负极方块收到充能球时获得），见下面的"电球（电极负极方块专属）约定"。
+- 目前有四种状态：`"ice_slow"`（冰-减速）和 `"frozen"`（冰冻），都由**拥有 `apply_freeze` 技能**的方块在碰撞时施加：目标没有"冰-减速"→ 施加 `ice_slow_seconds` 秒冰-减速；已有"冰-减速"→ 先删掉它、改而施加 `freeze_seconds` 秒冰冻；已冻住 → 不重复施加。**拥有 `extend_freeze` 技能**的方块撞到"已经被冻住的方块"才会延长冻住 `freeze_extend` 秒（没有这个技能的方块只按普通碰撞处理，不延长）。第三种是 `"burn"`（烧伤），见下面的"烧伤（burn）状态约定"；第四种是 `"charge_boost"`（充能加成，拥有 `charge_negative` 的方块收到充能球时获得），见下面的"电球（电极负极方块专属）约定"。
 - 拥有特殊效果 `immune_freeze` 的方块互相免疫"冰冻/冰-减速"（当前是冰冻方块和火焰方块）——**这条规则只约束冰-减速/冰冻**；烧伤**不在此列**：烧伤会被（几乎）任何方块获得（含冰块、其他火焰方块、同队伍的火焰方块），连"自己人/自己队伍"的火也照烧——唯一的豁免是"普通队友"（非火焰方块的同队成员）不会因碰撞或队友火焰而获得烧伤。拥有特殊效果 `immune_burn` 的方块永远"获得照常、只是免掉血"。详见下面两个小节："烧伤（burn）状态约定"和"火焰方块（block_fire）与地面火焰区约定"。
 - 冻结状态相关的效果取值（如解冻伤害）都从 `config.STATUS_DEFS["frozen"]` 读，不再写在施术者的技能段里。
 
@@ -100,21 +101,21 @@
   - `"bad"` = **负面 debuff**：完全不受冰冻影响，倒计时照常走、效果照常生效；
   - `"good"` = **正面 buff**：方块被冻住时倒计时**暂停**（不是清零，解冻后接着数）、期间效果不生效；
   - `"delay"` = **冻结结束后生效**：冻住期间**先不做，但也不白费**——记在账上，解冻那一刻自动补做一次。
-- 判断口全在 `主程序.py` 模块级，**不要在别处再写一遍冻没冻住的判断**：`status_polarity(id)` / `skill_polarity(id)`（查正负面）、`frozen_blocks_effect(球, 状态id)`（状态/倒计时版：该不该跳过）、`status_is_delayed(球, 状态id)`（跳过之后要不要"解冻补做"）、`frozen_blocks_skill(球)`（技能版：技能是不是被冻住施展不出来）。`polarity` 写漏或写错（包括拼错 `"good"`）会在启动时报**中文 ValueError**，这是刻意的——不许"猜一个默认值"，否则规则会悄悄失效。
-- **启动校验**：`main()` 一进门就调 `validate_polarity_settings()`（模块级），把 `STATUS_DEFS` 里每个状态、`SKILL_DEFS` 里每个带 polarity 的主动技能全查一遍。以后新增状态/技能**必须**写 polarity，否则游戏启动直接报中文错误（2026-10-17 补，见检查报告 M2）。
+- 判断口全在 `主程序.py` 模块级，**不要在别处再写一遍冻没冻住的判断**：`status_polarity(id)` / `skill_polarity(id)`（查正负面）、`frozen_blocks_effect(球, 状态id)`（状态/倒计时版：该不该跳过）、`status_is_delayed(球, 状态id)`（跳过之后要不要"解冻补做"）、`frozen_blocks_skill(球, 技能id)`（技能版：**某一个具体技能**是不是被冻住施展不出来；不是整个方块一起停）。`polarity` 写漏或写错（包括拼错 `"good"`）会在启动时报**中文 ValueError**，这是刻意的——不许"猜一个默认值"，否则规则会悄悄失效。
+- **启动校验**：`main()` 一进门就调 `collect_config_errors()`（模块级），把 `STATUS_DEFS` 里每个状态、`SKILL_DEFS` 里每个带 polarity 的主动技能全查一遍；有错误先弹错误窗口。以后新增状态/技能**必须**写 polarity，否则游戏启动直接报中文错误（2026-10-17 补，见检查报告 M2）。
 - **每个开关都必须有真正的读取点**（2026-10-17 补齐，不许再留"死开关"）：
   - 状态倒计时：`ice_slow`、`frozen`、`charge_boost` 的 `time_left -= dt` 全部先过 `frozen_blocks_effect`（`"good"/"delay"` 时暂停；`frozen` 自己保持 `"bad"`，否则会永久冻住）；
   - 烧伤周期：`burn` 的 tick 也过 `frozen_blocks_effect`；`"delay"` 时倒计时照走、到点只 `queue_pending_effect(球, "burn_tick")`，解冻时由 `flush_pending_effects` 调 `apply_burn_tick` 补烧一次；
-  - 技能：`apply_collision_skill` 开头过 `frozen_blocks_skill`；`"delay"` 时把目标记进 `球["pending_skills"]`，解冻分支里对着存活目标补做一次；
+  - 技能：`apply_collision_skill` **逐个技能**过 `frozen_blocks_skill(caster, 技能id)`；`"delay"` 时把 `(技能id, 目标)` 记进 `球["pending_skills"]`，解冻分支里只补做当时被冻住的那一个技能（不是整个方块所有技能重放）；
   - 一次性好事（充满回血、烈焰升级、烧伤回血）固定按 `"delay"` 处理（记 `"charge_heal"` / `"flame_upgrade"` / `pending_heal_hp`）。
 - 当前各机制的归类（改归类就改 config 里那一行 polarity，主程序不用动）：
   - `"bad"`：`ice_slow`、`frozen`、`burn`（三个状态）；`apply_freeze`、`extend_freeze`、`apply_burn`、`plant_fire`（四个主动技能）。所以烧伤**照常在冻住的方块身上烧**、冰冻自己的剩余时间照常倒数（方块一定会解冻，不会被永久冻住）；
   - `"good"`：`charge_boost`（充能加成的剩余时间冻住期间暂停）；
-  - `"delay"`：充满回血（`update_charge_system` 里记 `"charge_heal"`）、烈焰升级（`try_flame_upgrade` 里记 `"flame_upgrade"`）、烧伤层数每次 -1 的回血（记 `pending_heal_hp` 数字）、冻住期间欠下的一次烧伤（记 `"burn_tick"`）、冻住期间没施展出来的技能（记 `pending_skills` 目标列表）。
+  - `"delay"`：充满回血（`update_charge_system` 里记 `"charge_heal"`）、烈焰升级（`try_flame_upgrade` 里记 `"flame_upgrade"`）、烧伤层数每次 -1 的回血（记 `pending_heal_hp` 数字）、冻住期间欠下的一次烧伤（记 `"burn_tick"`）、冻住期间没施展出来的技能（记 `pending_skills` 的 `(技能id, 目标)` 列表）。
 - **正极方块的发球倒计时**（`球["charge_timer"]`，在 `update_charge_system` 里）冻住时**连 `+= dt` 都不做**（暂停，不是清零）；已经在飞的充能球照常飞完（用户明确要求）。
 - **负极方块被冻住时**：球到达后充能次数照常 +1，但不给充能加成、不发电球（这一段在 `update_charge_system` 的到达分支里提前 `continue`）。
-- **"延迟生效"的记账本**是方块字段 `球["pending_effects"]`（效果名单，同一种效果**只记一笔**，否则升级会越级跳；写名单统一用 `queue_pending_effect`）、`球["pending_heal_hp"]`（欠下的回血总额，按次数累加，所以用数字不用名单）和 `球["pending_skills"]`（冻住期间没施展出来的技能目标，按对象 `is` 比较去重）。补做统一走模块级函数 `flush_pending_effects(球)`（在 `step_physics` 的**解冻分支**里、且必须在 `remove_status(球, "frozen")` **之后**调用，否则补做的效果一看"还冻着"又会把自己记回账上、永远做不成）；技能补做由解冻分支自己循环 `pending_skills`（因为 `apply_collision_skill` 是 main() 里的嵌套函数，模块级函数调不到）。`flush_pending_effects` 返回 True 表示"还欠一次充满回血"，由调用处按 `config.CHARGE_HEAL` 加上（回血算法只写在充能机制旁边，不重复）。
-- **碰撞技能**统一在 `apply_collision_skill` 开头用 `frozen_blocks_skill(caster)` 拦（注意参数：`caster` 是施术者），`"delay"` 的技能记进 `caster["pending_skills"]` 等解冻补做。同队火焰方块互烧那条额外通道在主碰撞段 `same_team` 分支里，也要各自判断"技能主人"有没有被冻住（传给 `apply_burn` 的那个方块是**被烧的对象**，另一个才是技能主人）。
+- **"延迟生效"的记账本**是方块字段 `球["pending_effects"]`（效果名单，同一种效果**只记一笔**，否则升级会越级跳；写名单统一用 `queue_pending_effect`）、`球["pending_heal_hp"]`（欠下的回血总额，按次数累加，所以用数字不用名单）和 `球["pending_skills"]`（冻住期间没施展出来的技能，每笔记 `(技能id, 目标)`，按“技能 id + 对象 `is`”去重）。补做统一走模块级函数 `flush_pending_effects(球)`（在 `step_physics` 的**解冻分支**里、且必须在 `remove_status(球, "frozen")` **之后**调用，否则补做的效果一看"还冻着"又会把自己记回账上、永远做不成）；技能补做由解冻分支自己循环 `pending_skills`（因为 `apply_collision_skill` 是 main() 里的嵌套函数，模块级函数调不到）。`flush_pending_effects` 返回 True 表示"还欠一次充满回血"，由调用处按 `config.CHARGE_HEAL` 加上（回血算法只写在充能机制旁边，不重复）。
+- **碰撞技能**在 `apply_collision_skill` 里**逐个技能**用 `frozen_blocks_skill(caster, 技能id)` 判断（注意参数：`caster` 是施术者）；`"delay"` 的技能把 `(技能id, 目标)` 记进 `caster["pending_skills"]` 等解冻补做。同队火焰方块互烧那条额外通道在主碰撞段 `same_team` 分支里，也要各自判断"技能主人"的 `apply_burn` 有没有被冻住（传给 `apply_burn` 的那个方块是**被烧的对象**，另一个才是技能主人）。
 - **测试这条机制时务必让冰冻自然到期**（用短时长，如 `do_freeze(球, 1.0, 0.0)` 再推物理步），**不要用 `remove_status(球, "frozen")` 手动解除**——手动解除**不会**触发解冻分支，欠下的"延迟生效"效果不会补做，会误判成功能坏了。
 - 已知现状：拥有特殊效果 `immune_freeze` 的方块（当前是冰冻方块、火焰方块）不会被冻住；普通方块、靶子、正极、负极都可以被冻住。正极/负极的充能系统在冻住时会暂停/延后，具体见充能约定。
 
@@ -180,9 +181,9 @@
   - **这个概率只管"到达那次充能"**：`on_charge_ball_arrive` 里的"再传一站（50% 产出）"、以及"穿过充能"（现在是 0，已关闭）都是**另外的效果**，不受它影响。返回 True/False 给调用处决定作战记录怎么写。
 - **`charge_ball_hit_once(方块)`** = "球落到某个方块身上、把它充能一次"（到达和穿过都走它）：`charge_count` +1；攒满上限时归 0 并触发充满效果（正极 = `trigger_positive_full_heal`、负极 = 自己回血，含冻结的延迟记账）。**充满效果的算法只写在这一处**，别再抄一份。
 - **充能闪避 + 充能护盾（2026-10-18 用户新机制，模块级函数；**以前那个"消耗充能挡伤害"现在叫"充能闪避"，"充能护盾"这个名字改给下面的护盾**）**：
-  - **充能闪避 `try_charge_dodge(球, 伤害, 来源, balls)`**：电极方块（`block_positive` / `block_negative`）**收到伤害**时，只要 `charge_count ≥ 1`，就有 `config.ELECTRODE_CHARGE_DODGE_CHANCE`（当前 0.6）的概率**消耗 1 层充能**，让**这一次伤害完全不生效**；每个电极方块每场游戏最多闪避 `config.ELECTRODE_CHARGE_DODGE_MAX_TIMES`（默认 5）次（记在 `球["charge_dodge_times"]`，重开一局/方块重建时归 0）。**没抽中时不消耗充能、也不占次数**；非电极方块、没充能层数、次数用满 → 直接返回 False（不抽概率）。闪避成功写作战记录 + AI 日志 `E DODGE | 方块i | 剩余充能 | 本场已闪避次数`；血量没变，所以 `D` 行不会出现、也不弹红色伤害数字。
+  - **充能闪避 `try_charge_dodge(球, 伤害, 来源, balls)`**：**拥有 `dodge_charge` 技能**的方块**收到伤害**时，只要 `charge_count ≥ 1`，就有 `SKILL_DEFS["dodge_charge"]["chance"]`（当前 0.6）的概率**消耗 1 层充能**，让**这一次伤害完全不生效**；每个方块每场游戏最多闪避 `SKILL_DEFS["dodge_charge"]["max_times"]`（默认 5）次（记在 `球["charge_dodge_times"]`，重开一局/方块重建时归 0）。**没抽中时不消耗充能、也不占次数**；没有这个技能、没充能层数、次数用满 → 直接返回 False（不抽概率）。闪避成功写作战记录 + AI 日志 `E DODGE | 方块i | 剩余充能 | 本场已闪避次数`；血量没变，所以 `D` 行不会出现、也不弹红色伤害数字。
   - **闪避 = 这一下没打中（2026-10-18 增强）**：碰撞那边用 `apply_damage_to_ball` 的**第二个返回值**（是否闪避）决定要不要放技能——`b_dodged` 为 True 时**跳过 `apply_collision_skill(b, a)`**（火焰的烧伤 + 种火、冰冻的冰-减速/冻住都不生效），冰块的"延长冰冻"也加了 `not b_dodged` 条件。**被护盾吃掉的伤害不算闪避**（技能照常生效）。**场地效果（火焰区）和不造成伤害的效果闪避不了**——它们不走伤害这条路，用户明确要求不要覆盖。
-  - **充能护盾 `grant_charge_shield(球, balls)`**（闪避成功时自动调用）：从 `球["connection_distances"]` 里 `== 1`（**直接连接**，任意绳子都算；间接连接 > 1 不算）的、仍在 `balls` 里的方块中 `random.choice` **随机挑一个**，给它 `shield += config.CHARGE_SHIELD_PER_DODGE`（默认 20）。没有直接相连的方块 → 不发（闪避本身照常生效）。发放时写作战记录 + AI 日志 `E SHIELD | 方块i | 变化量(+20) | 当前护盾`。
+  - **充能护盾 `grant_charge_shield(球, balls)`**（闪避成功时自动调用）：从 `球["connection_distances"]` 里 `== 1`（**直接连接**，任意绳子都算；间接连接 > 1 不算）的、仍在 `balls` 里的方块中 `random.choice` **随机挑一个**，给它 `shield += SKILL_DEFS["dodge_charge"]["shield"]`（默认 20）。没有直接相连的方块 → 不发（闪避本身照常生效）。发放时写作战记录 + AI 日志 `E SHIELD | 方块i | 变化量(+20) | 当前护盾`。
   - **护盾规则**：`球["shield"]` 是"额外的血"，**先扣护盾、护盾扣完剩下的才扣生命**，护盾没扣完之前不会死；护盾不会自动消失，只有受伤才消耗；任何方块都可能有（只要和电极方块直接相连）；重开一局/方块重建归 0。
   - **统一入口 `apply_damage_to_ball(球, 伤害, 来源, balls)`**（模块级）：**闪避 → 护盾 → 生命**，返回 `(这次真正从 hp 扣掉多少, 这次是否闪避成功)`。**所有掉血的地方都必须走它**，不要再各写一份 `if not dodge: hp -= damage`。顺序上**闪避优先于护盾**：闪避成功时这次伤害直接没了、护盾一点不消耗。
   - **调用点（6 处）**：`apply_burn_tick`（烧伤发作，烧伤层数照常 -1；函数签名因此变成 `apply_burn_tick(球, balls)`，`flush_pending_effects(球, balls)` 也一样带上名单）、解冻代价（thaw_damage + 额外损失）、碰撞伤害 ×2（`collide_damage` 两边各一次）、被冻住时又被撞的冰冻额外伤害 ×2、电球命中（`ELECTRIC_BALL_DAMAGE`）。**新增任何掉血机制时记得也接上它**；烈焰升级自己扣的 `hp_cost` 不算"收到伤害"，**不要接**。
@@ -220,8 +221,8 @@
 
 ### 电球（电极负极方块专属）约定
 
-- 数值全在 `config.py` 的"电球（电极负极方块专属机制）设置"一节（`NEGATIVE_BOOST_SECONDS` / `ELECTRIC_BALL_SPEED` / `ELECTRIC_BALL_DAMAGE` / `ELECTRIC_BALL_HOMING_SECONDS` / `ELECTRIC_BALL_RADIUS` / `ELECTRIC_BALL_COLOR` 等）与状态图鉴 `STATUS_DEFS["charge_boost"]`（`speed_bonus` / `attack_bonus` / `icon`）里，主程序不用动。
-- **充能加成（状态 `"charge_boost"`）**：负极方块（`block_negative`）**每收到一颗充能球**就 `set_status(球, "charge_boost", config.NEGATIVE_BOOST_SECONDS)`（默认 1.2 秒；重复收到会刷新 `time_left`，等于重新数满）。它只负责"到点消失"（计时分支写在 step_physics 的状态段里，照 burn 那样单独一段）；**效果在使用处临时加上去，不改 `球["attack"]` / `球["speed"]` 本身**：`effective_attack` 里 +`attack_bonus`（冰冻优先级更高，仍返回 0），"速度回归"段里巡航速度 +`speed_bonus`（所以方块真的会跑得更快）。图标 `textures/status/charge_boost.png`，进 buff栏按普通状态规则排格。
+- 数值全在 `SKILL_DEFS` 的 `shoot_electric_ball`（伤害/速度/追踪/半径/连发惩罚）、`charge_boost`（持续时间）、`charge_negative`（充满回血等）与状态图鉴 `STATUS_DEFS["charge_boost"]`（`speed_bonus` / `attack_bonus` / `icon`）里；改数值不用改主程序。
+- **充能加成（状态 `"charge_boost"`）**：拥有 `charge_negative` 的方块**每收到一颗充能球**就 `set_status(球, "charge_boost", SKILL_DEFS["charge_boost"]["duration"])`（默认 1.2 秒；重复收到会刷新 `time_left`，等于重新数满）。它只负责"到点消失"（计时分支写在 step_physics 的状态段里，照 burn 那样单独一段）；**效果在使用处临时加上去，不改 `球["attack"]` / `球["speed"]` 本身**：`effective_attack` 里 +`attack_bonus`（冰冻优先级更高，仍返回 0），"速度回归"段里巡航速度 +`speed_bonus`（所以方块真的会跑得更快）。图标 `textures/status/charge_boost.png`，进 buff栏按普通状态规则排格。
 - **触发**：写在 `update_charge_system` 的"到达"段——球到达负极方块时先记 `already_boosted = has_status(to_ball, "charge_boost")`，再刷新状态；`already_boosted` 为真（= 1.2 秒内第二次收到球）就调 `fire_electric_ball(to_ball)` 发射电球。没有敌方目标时不发射。
 - **连发限制（`球["electric_heat"]`，用户要求）**：`fire_electric_ball(球)` **一进门**先算 `electric_ball_fail_chance(球) = min(1.0, len(球["electric_heat"]) * config.ELECTRIC_BALL_HEAT_FAIL_CHANCE)`（每条默认 +0.4），抽中了就**直接 `return False`**——那颗电球不出现、也**不加**新惩罚（只写一条作战记录）。**真的发出去之后**才 `球["electric_heat"].append(config.ELECTRIC_BALL_HEAT_SECONDS)`（默认 0.5 秒），所以连发几颗就有几条同时在跑；`update_electric_balls(dt)` **开头**逐条 `-dt`、`≤0` 删掉（**各自计时、分开恢复**，暂停时不动、冻住时照常走表）。`fire_electric_ball` 的返回值因此改成 `True/False`（发射成功/被拦下或没敌人），调用处不用改。
 - **电球本体**：每颗球存在 `electric_ball_list` 里，字段 `team`（**发射那一刻的阵营**，不是发射者对象，所以发射者先死也照样判定）、`x`/`y`（圆心）、`dir_x`/`dir_y`（当前方向单位向量）、`target`（锁定的目标方块）、`homing_left`（剩余锁定秒数）、`radius`。飞行、追踪、命中、碰墙全部在 `update_electric_balls(dt)` 里，由 step_physics 在 `update_charge_system(dt)` 之后调用一次。
@@ -233,9 +234,9 @@
 
 ### 正极方块"长大分裂"约定
 
-- 数值全在 `config.py` 的"正极方块长大分裂设置"一节（`POSITIVE_GROW_CHANCE` / `POSITIVE_GROW_AMOUNT` / `POSITIVE_GROW_TIMES` / `POSITIVE_CHILD_SPEED_BONUS` / `POSITIVE_CHILD_SPEED_DECAY`）**和"电极方块生成上限 / 阵营里程碑奖励"一节**（`*_SPAWN_*_LIMIT` / `*_MILESTONE_*`），主程序不用动。
+- 数值全在 `SKILL_DEFS` 的 `grow_positive`（长大概率/幅度/次数/分裂冲刺速度）和 `faction_hp_bonus_positive` / `faction_hp_bonus_negative`（阵营增幅）以及 `charge_positive` / `charge_negative`（生成上限）里；改数值不用改主程序。
 - **判定入口**：`update_charge_system` 里，正极方块每"**定时**产出一次充能球"就把自己记进 `pending_growth_checks`（main() 级列表），等**遍历 `小球列表` 的循环和充能球飞行都走完**再在函数末尾统一调 `try_positive_growth(球)`——因为分裂会往 `小球列表` 里加新方块，不能在遍历它的过程中加。**一次产出不管发了几颗球都只记一次**（用户明确要求：同时连两条导线也只算一次机会）。**"收到球触发的连锁产出"不算**（2026-10-17 用户要求，原因见"充能约定"里那两条）。
-- `try_positive_growth` 只做三件事：掷 `POSITIVE_GROW_CHANCE` 的硬币 → 中了就长大一档（`apply_ball_size(球, 球["hitbox_size"] + POSITIVE_GROW_AMOUNT)`）→ 长满 `POSITIVE_GROW_TIMES` 时先 `apply_ball_size(球, 球["数据"]["size"])`（**尺寸按图鉴初始值复原**，不是减回去）、`grow_count` 清零，再 `spawn_from_positive(球)`（**不是**直接生成，见下面"生成上限"）。**"禁用生成"只拦最后这一步：前面"长大 / 体型复原"照旧，用户明确要求不许因此取消变大效果。**
+- `try_positive_growth` 只做三件事：掷 `SKILL_DEFS["grow_positive"]["chance"]` 的硬币 → 中了就长大一档（`apply_ball_size(球, 球["hitbox_size"] + SKILL_DEFS["grow_positive"]["amount"])`）→ 长满 `SKILL_DEFS["grow_positive"]["times"]` 时先 `apply_ball_size(球, 球["数据"]["size"])`（**尺寸按图鉴初始值复原**，不是减回去）、`grow_count` 清零，再 `spawn_from_positive(球)`（**不是**直接生成，见下面"生成上限"）。**"禁用生成"只拦最后这一步：前面"长大 / 体型复原"照旧，用户明确要求不许因此取消变大效果。**
 - **生成哪种方块（`spawn_pole_type_by_charge(母体)`，2026-10-18 用户改的规则）**：不再"固定先试正极"，改成**按所在电集团的电荷**抽：
   - `母体["wire_distances"]` 为空（不在任何电集团里）→ **无法判定电荷 → 直接返回 `"block_positive"`**；
   - 否则 `charge = wire_group_charge(wire_group_members(母体))`，`p_负极 = clamp((charge - SPAWN_CHARGE_MIN) / (SPAWN_CHARGE_MAX - SPAWN_CHARGE_MIN), 0, 1)`；`random() < p_负极` → 负极，否则正极。所以电荷 ≥ `SPAWN_CHARGE_MAX`(4) 必出负极、≤ `SPAWN_CHARGE_MIN`(-2) 必出正极、正中间(1)是 50/50。

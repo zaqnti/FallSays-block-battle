@@ -1563,26 +1563,30 @@ def frozen_blocks_effect(ball, status_id):
             and status_polarity(status_id) != "bad")
 
 
-def frozen_blocks_skill(caster):
+def frozen_blocks_skill(caster, skill_id):
     """
-    "冰冻时暂停"的判断口（技能版）：某个方块的**特殊技能**现在是不是被冻住、施展不出来。
+    "冰冻时暂停"的判断口（技能版）：**某一个具体技能**现在是不是被冻住、施展不出来。
 
-    规则：这个方块被冻住 + 它拥有的任意一个"带 polarity 的主动技能"不是负面
+    规则：这个方块被冻住 + 它真的拥有这个技能 + 这个技能带 polarity 且不是负面
           （"good" 或 "delay"）→ 施展不出来（返回 True）；
-          其余情况（没被冻住、技能都是负面、或者它压根没有这类技能）
+          其余情况（没被冻住、没有这个技能、技能是负面、或者技能没有 polarity）
           → 照常施展（返回 False）。
 
-    参数：caster —— 要施展技能的方块（施术者）
-    返回：True = 它现在冻住了、技能不生效；False = 技能照常生效。
+    注意：这里是**按技能逐个判断**，不是“方块有任意一个 good/delay 技能就整块停”；
+    同一个方块上的 bad 技能不会因为另一个 good 技能而被一起冻住。
+
+    参数：caster   —— 要施展技能的方块（施术者）
+          skill_id —— 要判断的具体技能 id
+    返回：True = 这个技能现在冻住了、不生效；False = 照常生效。
     """
     if not has_status(caster, "frozen"):
         return False
-    for skill_id in block_skill_ids(caster):
-        skill = config.SKILL_DEFS.get(skill_id)
-        if skill is not None and "polarity" in skill:
-            if skill_polarity(skill_id) != "bad":
-                return True
-    return False
+    if not has_skill(caster, skill_id):
+        return False
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict) or "polarity" not in skill:
+        return False
+    return skill_polarity(skill_id) != "bad"
 
 
 def status_is_delayed(ball, status_id):
@@ -1615,16 +1619,15 @@ def queue_pending_effect(ball, effect):
 
 def try_charge_dodge(ball, damage, source, balls):
     """
-    电极方块"充能闪避"（2026-10-18 新机制；数值在 config 的
-    "电极方块充能闪避设置"一节。**这个机制以前叫"充能护盾"，现在改名"充能闪避"**，
+    拥有 dodge_charge 技能的方块"充能闪避"（2026-10-18 新机制；数值在
+    config.SKILL_DEFS["dodge_charge"] 的 chance / max_times / shield 里。
+    **这个机制以前叫"充能护盾"，现在改名"充能闪避"**，
     "充能护盾"这个名字留给下面真正加护盾的那条机制）：
 
-        电极方块（正极 block_positive / 负极 block_negative）**收到伤害**时，
-        如果身上还带着充能层数（charge_count ≥ 1），就有
-        ELECTRODE_CHARGE_DODGE_CHANCE（当前 60%）的概率**消耗 1 层充能**，
+        拥有 dodge_charge 技能的方块**收到伤害**时，如果身上还带着充能层数
+        （charge_count ≥ 1），就有 chance（默认 60%）的概率**消耗 1 层充能**，
         让**这一次伤害完全不生效**（一点血都不掉）。
-        每个电极方块**每场游戏最多触发
-        ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5）次**。
+        每个方块**每场游戏最多触发 max_times（默认 5）次**。
 
     这个函数只负责"判定 + 扣充能 + 记账 + 发护盾"，**自己不扣血**：
     返回 True 的调用方**不要再扣血**；返回 False 的调用方照常扣血。
@@ -1682,11 +1685,12 @@ def try_charge_dodge(ball, damage, source, balls):
 
 def grant_charge_shield(ball, balls):
     """
-    "充能护盾"的发放（2026-10-18 新机制，数值在 config 的"充能护盾设置"一节）：
+    "充能护盾"的发放（2026-10-18 新机制，数值在
+    config.SKILL_DEFS["dodge_charge"]["shield"] 里）：
 
-        电极方块"充能闪避"成功之后调用：从"和它**直接连接**"（连接距离 1，
-        任意绳子都算：导线、普通绳子都行）的方块里**随机挑一个**，给它加
-        config.CHARGE_SHIELD_PER_DODGE（默认 20）点**护盾**。
+        拥有 dodge_charge 技能的方块"充能闪避"成功之后调用：从"和它**直接连接**"
+        （连接距离 1，任意绳子都算：导线、普通绳子都行）的方块里**随机挑一个**，
+        给它加 shield（默认 20）点**护盾**。
 
     "直接连接"看的是 球["connection_distances"]（沿所有绳子算的那份，
     就是"连接距离"的本体），值 == 1 的才是直接连接；间接连接（> 1）不算。
@@ -1731,8 +1735,9 @@ def apply_damage_to_ball(ball, damage, source, balls):
     """
     "一个方块受到一次伤害"的统一处理（**所有会掉血的地方都必须走这里**）：
 
-        1. **充能闪避**（只有电极方块有）：60% 概率消耗 1 层充能、这次伤害无效，
-           闪避成功还会给"和它直接相连的一个方块"发 20 点护盾（见 grant_charge_shield）；
+        1. **充能闪避**（只有拥有 dodge_charge 技能的方块有）：按技能配置的概率消耗
+           1 层充能、这次伤害无效；闪避成功还会给"和它直接相连的一个方块"发护盾
+           （见 grant_charge_shield）；
         2. **充能护盾**：如果这个方块身上有护盾，**先扣护盾**；
         3. 护盾扣完还剩的伤害，才**扣生命**（hp）。
 
@@ -1896,6 +1901,56 @@ SKILL_CONFLICT_GROUPS = (
 # “创建时把方块替换掉”的技能：它和同方块的其它技能/特殊效果不能共存。
 EXCLUSIVE_SKILLS = ("spawn_electrode",)
 
+# ---------- 已实现技能 / 特殊效果登记表 ----------
+# 作用：config.SKILL_DEFS / config.EFFECT_DEFS 里的每个 id 都必须在这两张表里，
+# 否则启动校验会报“登记了但主程序没有实现”。新增技能/效果时：
+#   1. 在 config 里登记；
+#   2. 在主程序里写真正的效果；
+#   3. 把 id 和实现位置补到下面这张表。
+# 这里只是“实现登记”，不存参数；参数仍然在 SKILL_DEFS / EFFECT_DEFS。
+IMPLEMENTED_SKILL_IDS = {
+    "apply_freeze": "apply_ice_status（碰撞时施加冰-减速/冰冻）",
+    "extend_freeze": "碰撞段的延长冰冻分支",
+    "apply_burn": "apply_collision_skill / apply_burn_tick",
+    "plant_fire": "apply_collision_skill / 撞墙种火",
+    "flame_upgrade": "try_flame_upgrade",
+    "spawn_electrode": "创建球的 spawn_electrode 分支",
+    "produce_charge": "update_charge_system / produce_charge_balls",
+    "dodge_charge": "try_charge_dodge / grant_charge_shield",
+    "grow_positive": "try_positive_growth / spawn_pole_clone",
+    "faction_hp_bonus_positive": "update_pole_milestones",
+    "charge_positive": "charge_ball_hit_once / trigger_positive_full_heal",
+    "charge_boost": "on_charge_ball_arrive（负极接球）",
+    "shoot_electric_ball": "fire_electric_ball / update_electric_balls",
+    "charge_negative": "charge_ball_hit_once（负极充满回血）",
+    "faction_hp_bonus_negative": "update_pole_milestones",
+}
+IMPLEMENTED_EFFECT_IDS = {
+    "immune_burn": "apply_burn_tick（免烧伤伤害）/ apply_burn（burn_tick_extra）",
+    "immune_freeze": "apply_ice_status（免冰-减速/冰冻）",
+}
+
+
+def collect_implementation_errors():
+    """
+    收集“只登记、没实现”的技能/特殊效果。
+
+    规则：SKILL_DEFS / EFFECT_DEFS 里出现的每个 id，都必须在
+    IMPLEMENTED_SKILL_IDS / IMPLEMENTED_EFFECT_IDS 里登记过；
+    否则说明 config 里加了一个主程序根本不认识的 id，启动时报错。
+    """
+    errors = []
+    for skill_id in config.SKILL_DEFS:
+        if skill_id not in IMPLEMENTED_SKILL_IDS:
+            errors.append(
+                "config.SKILL_DEFS 登记了技能 id“{}”，但主程序没有实现。".format(skill_id))
+    for effect_id in config.EFFECT_DEFS:
+        if effect_id not in IMPLEMENTED_EFFECT_IDS:
+            errors.append(
+                "config.EFFECT_DEFS 登记了特殊效果 id“{}”，但主程序没有实现。".format(
+                    effect_id))
+    return errors
+
 
 def _skill_choice_text(group):
     """把一组“或”条件写成中文，例如 charge_positive 或 charge_negative。"""
@@ -2009,17 +2064,20 @@ def collect_skill_errors():
                 errors.append(
                     "config.SKILL_DEFS[{}] 缺少参数 {}。".format(skill_id, field))
 
-    # 技能参数里引用的“方块 id”必须真实存在，否则创建/分裂时才 KeyError
-    reference_fields = {
-        "spawn_electrode": ("positive_block", "negative_block"),
-        "charge_positive": ("block_id",),
-        "charge_negative": ("block_id",),
+    # 技能参数里引用的“方块 id”必须真实存在、是真正的极、且不能又触发 spawn_electrode
+    reference_specs = {
+        "spawn_electrode": (
+            ("positive_block", "charge_positive", "正极"),
+            ("negative_block", "charge_negative", "负极"),
+        ),
+        "charge_positive": (("block_id", "charge_positive", "正极"),),
+        "charge_negative": (("block_id", "charge_negative", "负极"),),
     }
-    for skill_id, fields in reference_fields.items():
+    for skill_id, field_specs in reference_specs.items():
         skill = config.SKILL_DEFS.get(skill_id)
         if not isinstance(skill, dict):
             continue
-        for field in fields:
+        for field, required_skill, pole_name in field_specs:
             if field not in skill:
                 continue
             target_block = skill.get(field)
@@ -2027,6 +2085,33 @@ def collect_skill_errors():
                 errors.append(
                     "config.SKILL_DEFS[{}] 的 {} 指向不存在的方块 id“{}”。".format(
                         skill_id, field, target_block))
+                continue
+            target_data = config.小球图鉴[target_block]
+            if not isinstance(target_data, dict):
+                continue
+            target_skills = _field_ids(target_data.get("技能", ""))
+            target_has_spawn = "spawn_electrode" in target_skills
+            if target_has_spawn:
+                # spawn_electrode 指向另一个 spawn_electrode 方块的递归检查，
+                # 在下面的“方块遍历”里按来源方块 id 统一做；这里只处理
+                # charge_positive / charge_negative 的 block_id 指向 spawn 方块的情况。
+                if skill_id != "spawn_electrode":
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的 {} 指向的 {} 拥有 spawn_electrode"
+                        "（会递归）。".format(skill_id, field, target_block))
+            elif required_skill not in target_skills:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的 {} 指向的 {} 不是{}（缺少 {} 技能）。".format(
+                        skill_id, field, target_block, pole_name, required_skill))
+
+    spawn_skill = config.SKILL_DEFS.get("spawn_electrode")
+    if isinstance(spawn_skill, dict):
+        if "faction_suffix" in spawn_skill and not isinstance(
+                spawn_skill.get("faction_suffix"), str):
+            errors.append("config.SKILL_DEFS[spawn_electrode] 的 faction_suffix 不是字符串。")
+        if "radius" in spawn_skill and not isinstance(
+                spawn_skill.get("radius"), (int, float)):
+            errors.append("config.SKILL_DEFS[spawn_electrode] 的 radius 不是数字。")
 
     for block_id, block in config.小球图鉴.items():
         if not isinstance(block, dict):
@@ -2071,7 +2156,8 @@ def collect_skill_errors():
                 continue
             valid_skill_ids.append(skill_id)
         errors.extend(_skill_combination_errors(block_id, valid_skill_ids))
-        # spawn_electrode 会递归创建方块；指向自己或另一个 spawn_electrode 方块会无限递归
+        # spawn_electrode 不能指向方块自己，也不能指向另一个 spawn_electrode 方块
+        # （都会无限递归）。
         if "spawn_electrode" in valid_skill_ids:
             spawn_skill = config.SKILL_DEFS.get("spawn_electrode")
             if isinstance(spawn_skill, dict):
@@ -2225,6 +2311,7 @@ def collect_config_errors():
         collect_polarity_errors,
         collect_skill_errors,
         collect_effect_errors,
+        collect_implementation_errors,
         collect_cross_field_errors,
     )
     for collector in collectors:
@@ -3087,6 +3174,33 @@ def main():
                     "positive_block", "block_positive")
                 negative_id = electrode_skill.get(
                     "negative_block", "block_negative")
+                # 生成前先确认参数类型和两个目标方块：真的存在、真的是正/负极、
+                # 且不会再触发 spawn_electrode（否则会 KeyError、生成出不会充能的
+                # 普通方块、或无限递归）。
+                if not isinstance(positive_id, str) or not isinstance(negative_id, str):
+                    log("电极生成失败：positive_block / negative_block 不是方块 id 字符串", "错误")
+                    return None
+                if not isinstance(faction_suffix, str):
+                    log("电极生成失败：faction_suffix 不是字符串", "错误")
+                    return None
+                if not isinstance(electrode_radius, (int, float)):
+                    log("电极生成失败：radius 不是数字", "错误")
+                    return None
+                positive_def = config.小球图鉴.get(positive_id)
+                negative_def = config.小球图鉴.get(negative_id)
+                if not isinstance(positive_def, dict) or not isinstance(negative_def, dict):
+                    log("电极生成失败：positive_block / negative_block 指向不存在的方块 id", "错误")
+                    return None
+                if (has_skill(positive_id, "spawn_electrode")
+                        or has_skill(negative_id, "spawn_electrode")):
+                    log("电极生成失败：positive_block / negative_block 本身又拥有 "
+                        "spawn_electrode，会无限递归", "错误")
+                    return None
+                if (not has_skill(positive_id, "charge_positive")
+                        or not has_skill(negative_id, "charge_negative")):
+                    log("电极生成失败：positive_block / negative_block 不是真正的正/负极"
+                        "（缺少 charge_positive / charge_negative）", "错误")
+                    return None
                 # 以电极方块中心为圆心，半径 = electrode_radius，
                 # 随机选一条直径，在直径两端各生成"正极方块"和"负极方块"。
                 if 数据["hitbox_type"] == "square":
@@ -3102,14 +3216,12 @@ def main():
                 dy = math.sin(angle) * electrode_radius
 
                 # 正/负极方块也按它们自己的图鉴尺寸摆放
-                positive_def = config.小球图鉴[positive_id]
                 if positive_def["hitbox_type"] == "square":
                     positive_w = positive_def["size"]
                     positive_h = positive_def["size"]
                 else:
                     positive_w = positive_def["size"] * 2
                     positive_h = positive_def["size"] * 2
-                negative_def = config.小球图鉴[negative_id]
                 if negative_def["hitbox_type"] == "square":
                     negative_w = negative_def["size"]
                     negative_h = negative_def["size"]
@@ -3129,6 +3241,14 @@ def main():
                     center_x - dx - negative_w / 2.0,
                     center_y - dy - negative_h / 2.0,
                     negative_id)
+                if positive is None or negative is None:
+                    # 正常配置下不会走到这里（启动校验已经拦住）；防御性兜底，
+                    # 避免后面的 positive["..."] / id(positive) 直接崩掉。
+                    for created in (positive, negative):
+                        if created is not None:
+                            小球列表[:] = [b for b in 小球列表 if b is not created]
+                    log("电极生成失败：生成正/负极时返回 None", "错误")
+                    return None
 
                 # 隐藏阵营唯一 id：即使两个电极方块叫同一个名字，这两组正/负极
                 # 也必须是两个不同阵营。这里用这一对“正极方块对象”的 id 做唯一后缀，
@@ -3320,13 +3440,13 @@ def main():
                 "charge_recv_cooldown": 0.0,
                 "charge_target_cooldown": 0.0,
                 # charge_dodge_times = "充能闪避"本场已经成功触发了几次
-                #   （用一层充能闪掉一次伤害）：只有正/负极方块会用到，
-                #   上限 = config.ELECTRODE_CHARGE_DODGE_MAX_TIMES（默认 5 次）；
+                #   （用一层充能闪掉一次伤害）：只有拥有 dodge_charge 技能的方块会用到，
+                #   上限 = SKILL_DEFS["dodge_charge"]["max_times"]（默认 5 次）；
                 #   到上限就不再闪避。方块重建（重置/重新生成）时归 0。
                 "charge_dodge_times": 0,
                 # shield = "充能护盾"的护盾点数（2026-10-18 新机制）：
-                #   · 电极方块"充能闪避"成功时，会给"和它直接相连的一个方块"加
-                #     config.CHARGE_SHIELD_PER_DODGE（默认 20）点护盾，存在这个字段里；
+                #   · 拥有 dodge_charge 的方块"充能闪避"成功时，会给"和它直接相连的一个方块"加
+                #     SKILL_DEFS["dodge_charge"]["shield"]（默认 20）点护盾，存在这个字段里；
                 #   · 受到伤害时**先扣护盾**，护盾扣完剩下的才扣生命（见 apply_damage_to_ball）；
                 #   · 护盾不会自己消失，只有受伤才消耗；任何方块都可能是 0（= 没有护盾），
                 #     有护盾时血条上方会多画一条蓝色护盾条（见画血条那一段）。
@@ -3354,9 +3474,9 @@ def main():
                 #    "burn_tick"=冻住期间欠下的一次烧伤）；
                 # pending_heal_hp = 因为被冻住而"欠下的回血总量"（烧伤层数每次 -1 的
                 #   回血是按次数累加的，所以用数字记账而不是名单）；
-                # pending_skills = 因为施术者自己被冻住而"没施展出来"的技能，记下当时的目标，
-                #   解冻那一刻由 step_physics 的解冻分支对着这些目标补做一次
-                #   （只有技能 polarity = "delay" 时才会记账）。
+                # pending_skills = 因为施术者自己被冻住而"没施展出来"的技能，
+                #   每笔记 (技能 id, 当时的目标)，解冻那一刻由 step_physics 的解冻分支
+                #   只补做被冻住的那一个技能（只有技能 polarity = "delay" 时才会记账）。
                 # 平时这几个都是空的，只在方块被冻住期间才可能装上东西；
                 # 解冻那一刻由 flush_pending_effects / 解冻分支一次性补做完并清空。
                 "pending_effects": [],
@@ -3651,6 +3771,11 @@ def main():
                                 if parent["team"] is not None else 0)
             clone = 创建球(base_name + 极名 + str(clone_index),
                           position[0], position[1], pole_id, faction_hp_bonus)
+            if clone is None:
+                battle_record_event(
+                    "{} 想分裂出新方块，但生成目标 {} 没有生成成功，这次没有生成".format(
+                        parent["display_name"], pole_id))
+                return None
             # 继承"来自哪个电极方块"的信息（隐藏阵营胜利时显示的名字要用它）
             clone["electrode_parent_name"] = parent.get("electrode_parent_name")
             if parent["team"] is None:
@@ -4380,13 +4505,14 @@ def main():
                             球["pending_full_count"] -= 1
                             heal_positive_group(球)
                         # 冻住期间"没施展出来"的延迟技能（技能 polarity = "delay"）：
-                        # 解冻这一刻对着当时记下的目标各补做一次。
+                        # 解冻这一刻对着当时记下的目标、**只补做当时被冻住的那一个技能**。
                         # 目标已经死了/被回收的不再补（列表里找不到就跳过）。
                         if 球["pending_skills"]:
-                            for skill_target in list(球["pending_skills"]):
+                            for skill_id, skill_target in list(球["pending_skills"]):
                                 # 用 is 比较（方块是字典，== 会做整份字典深比较，又慢又没必要）
                                 if any(b is skill_target for b in 小球列表):
-                                    apply_collision_skill(skill_target, 球)
+                                    apply_single_collision_skill(
+                                        skill_id, skill_target, 球)
                             球["pending_skills"][:] = []
                     else:
                         # 还没解冻：撞飞获得的速度随时间衰减
@@ -4542,6 +4668,7 @@ def main():
                 # 拥有 plant_fire 技能的方块撞墙（刚撞上这一刻）：
                 # 在"碰撞接触点"留下一团火。数值从该技能配置里读。
                 if (touching and has_skill(球, "plant_fire")
+                        and not frozen_blocks_skill(球, "plant_fire")
                         and not wall_touch_state.get(id(球), False)):
                     # 圆心先默认 = 方块中心，然后按"撞到哪面墙"钉到墙边上
                     #（撞角落时 xy 面会一起改到顶上，圆心 = 角落点）。
@@ -4726,7 +4853,7 @@ def main():
                     # 撞墙壁不算"和别的方块碰撞"，不触发这个自己烧。
                     if not 碰撞状态.get(pair_key, False):
                         burn_a = get_skill(a, "apply_burn")
-                        if burn_a is not None and not frozen_blocks_skill(a):
+                        if burn_a is not None and not frozen_blocks_skill(a, "apply_burn"):
                             apply_burn(a, burn_a["self_burn_level"],
                                        burn_a["self_burn_stacks"])
                             # 作战记录：火焰方块撞到东西时自己也会被点着（技能附带效果）
@@ -4736,7 +4863,7 @@ def main():
                                     _br_number(burn_a["self_burn_level"]),
                                     _br_number(burn_a["self_burn_stacks"])))
                         burn_b = get_skill(b, "apply_burn")
-                        if burn_b is not None and not frozen_blocks_skill(b):
+                        if burn_b is not None and not frozen_blocks_skill(b, "apply_burn"):
                             apply_burn(b, burn_b["self_burn_level"],
                                        burn_b["self_burn_stacks"])
                             battle_record_event(
@@ -4785,10 +4912,10 @@ def main():
                             and burn_a is not None and burn_b is not None):
                         # 传给 apply_burn 的那个方块 = "被烧的对象"，另一个才是
                         # 这条技能的主人，所以冰冻判断要看技能主人那一个。
-                        if not frozen_blocks_skill(a):
+                        if not frozen_blocks_skill(a, "apply_burn"):
                             apply_burn(b, burn_a["collide_burn_level"],
                                        burn_a["collide_burn_stacks"])
-                        if not frozen_blocks_skill(b):
+                        if not frozen_blocks_skill(b, "apply_burn"):
                             apply_burn(a, burn_b["collide_burn_level"],
                                        burn_b["collide_burn_stacks"])
                         # 作战记录：同队两个火焰方块相撞，互相叠烧伤（但不掉血、不种火）
@@ -4851,16 +4978,17 @@ def main():
                         # freeze_extend 秒（config.py 里调，默认 0.5 秒），
                         # 同时把"被冻住的方块本次被冰块撞到的次数" +1
                         # （解冻时要按这个次数叠加额外损失，见解冻分支）。
-                        # 注意：只有"冰冻方块"（block_ice）撞到被冻住的方块时，
-                        # 才会延长它的冰冻时间；其他特殊方块（如火焰方块
-                        # block_fire）撞到被冻住的方块不会延长冰冻，
-                        # 只按普通碰撞处理。
+                        # 注意：只有拥有 extend_freeze 技能的方块撞到被冻住的方块时，
+                        # 才会延长它的冰冻时间；没有这个技能的方块只按普通碰撞处理。
                         # 另外（2026-10-18）：**被冻住的那一方闪避了这一撞 → 不延长**
                         # （用户要求"闪避不触发别人的技能"；被护盾吃掉不算闪避，照常延长）。
+                        # 冰冻规则按技能逐个判断：extend_freeze 自己被冻住施展不出来时，
+                        # 不会延长；同方块其它 bad 技能不受影响。
                         extend_a = get_skill(a, "extend_freeze")
                         extend_b = get_skill(b, "extend_freeze")
                         if (extend_a is not None and has_status(b, "frozen")
-                                and not b_dodged):
+                                and not b_dodged
+                                and not frozen_blocks_skill(a, "extend_freeze")):
                             b_frozen = get_status(b, "frozen")
                             b_frozen["time_left"] += extend_a["freeze_extend"]
                             b_frozen["params"]["freeze_hit_count"] += 1
@@ -4871,7 +4999,8 @@ def main():
                                     _br_number(extend_a["freeze_extend"]),
                                     b_frozen["params"]["freeze_hit_count"]))
                         elif (extend_b is not None and has_status(a, "frozen")
-                              and not a_dodged):
+                              and not a_dodged
+                              and not frozen_blocks_skill(b, "extend_freeze")):
                             a_frozen = get_status(a, "frozen")
                             a_frozen["time_left"] += extend_b["freeze_extend"]
                             a_frozen["params"]["freeze_hit_count"] += 1
@@ -5228,6 +5357,39 @@ def main():
                     _br_number(center_x), _br_number(center_y),
                     _br_number(radius), _br_number(duration)))
 
+        def apply_single_collision_skill(skill_id, target, caster):
+            """
+            执行**一个**碰撞技能。调用方负责判断这个技能是否存在、是否被冻住；
+            这个函数只做“技能本身的效果”，不再看方块 id。
+            """
+            if skill_id == "apply_freeze":
+                # 冰冻技能：施加冰-减速 / 冰冻
+                apply_ice_status(target, caster)
+            elif skill_id == "apply_burn":
+                # 烧伤技能：给目标累加烧伤
+                burn_skill = get_skill(caster, "apply_burn")
+                if burn_skill is None:
+                    return
+                apply_burn(target, burn_skill["collide_burn_level"],
+                           burn_skill["collide_burn_stacks"])
+                # 作战记录：烧伤技能生效
+                battle_record_event(
+                    "{} 用烧伤技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
+                        caster["display_name"], target["display_name"],
+                        target["display_name"],
+                        _br_number(burn_skill["collide_burn_level"]),
+                        _br_number(burn_skill["collide_burn_stacks"])))
+            elif skill_id == "plant_fire":
+                # 种火技能：在碰撞中心种下火焰区
+                caster_cx = caster["x"] + caster["hitbox_width"] / 2.0
+                caster_cy = caster["y"] + caster["hitbox_height"] / 2.0
+                target_cx = target["x"] + target["hitbox_width"] / 2.0
+                target_cy = target["y"] + target["hitbox_height"] / 2.0
+                spawn_fire_zone(caster,
+                                (caster_cx + target_cx) / 2.0,
+                                (caster_cy + target_cy) / 2.0,
+                                False)
+
         def apply_collision_skill(target, caster):
             """
             有主动技能的方块撞到对方那一刻，按**施术者拥有的技能 id** 执行技能
@@ -5251,56 +5413,29 @@ def main():
             同一个队伍的火焰方块互相撞时，不走这里（apply_collision_skill）：
             主碰撞代码会直接给双方互相 apply_burn 叠加烧伤等级/层数，
             但不掉血、也不种火（见主碰撞段"same_team"的火焰方块分支）。
-            以后想加新的特殊方块：在这里按 id 加一个分支，主碰撞代码不用动。
+            以后想加新的碰撞技能：在 apply_single_collision_skill 里加一个分支，
+            再把技能 id 加进这里的循环和 has_collision_skill。
 
             冰冻规则（"冰冻时暂停"，见 config.py 的同名说明）：
-            施术者（caster）被冻住时，它自己的技能施展不出来——函数一开头
-            就直接 return，不烧人也不种火。哪些技能算"冻住就施展不出来"
-            由 config 里每个技能的 polarity 决定（"good"/"delay" = 会，
-            见 frozen_blocks_skill）。注意：被冻住的那一方只是"挨打的对象"，
-            不影响对方施展技能（比如冰块照样能延长它的冻住时间）。
+            施术者（caster）被冻住时，**按每个技能自己的 polarity 逐个判断**：
+            polarity = "good"/"delay" 的技能跳过，polarity = "bad" 的技能照常施展。
+            同一个方块上的 bad 技能不会因为另一个 good/delay 技能被一起冻住。
+            "delay" 的技能会把（技能 id, 目标）记进 pending_skills，解冻时只补做
+            这一个技能。注意：被冻住的那一方只是"挨打的对象"，不影响对方施展技能
+            （比如拥有 extend_freeze 的方块照样能延长它的冻住时间）。
             """
-            # 施术者被冻住 + 它的技能不是负面（"good"/"delay"）→ 现在施展不出来
-            if frozen_blocks_skill(caster):
-                # polarity = "delay" 的还要记一笔：等它解冻那一刻对着同一个目标补做一次
-                # （补做写在 step_physics 的解冻分支里，那里能调到这个函数）。
-                # 同一个目标只记一笔，免得解冻时连着补放好几次。
-                has_delayed_skill = any(
-                    config.SKILL_DEFS.get(skill_id, {}).get("polarity") == "delay"
-                    for skill_id in block_skill_ids(caster))
-                if (has_delayed_skill
-                        and target is not caster
-                        and not any(t is target for t in caster["pending_skills"])):
-                    caster["pending_skills"].append(target)
-                return
-            # ---- 冰冻技能：施加冰-减速 / 冰冻 ----
-            if get_skill(caster, "apply_freeze") is not None:
-                apply_ice_status(target, caster)
-
-            # ---- 烧伤技能：给目标累加烧伤 ----
-            burn_skill = get_skill(caster, "apply_burn")
-            if burn_skill is not None:
-                apply_burn(target, burn_skill["collide_burn_level"],
-                           burn_skill["collide_burn_stacks"])
-                # 作战记录：烧伤技能生效
-                battle_record_event(
-                    "{} 用烧伤技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
-                        caster["display_name"], target["display_name"],
-                        target["display_name"],
-                        _br_number(burn_skill["collide_burn_level"]),
-                        _br_number(burn_skill["collide_burn_stacks"])))
-
-            # ---- 种火技能：在碰撞中心种下火焰区 ----
-            if get_skill(caster, "plant_fire") is not None:
-                # 碰撞中心 = 两个方块外接正方形中心的连线中点，在那里种火
-                caster_cx = caster["x"] + caster["hitbox_width"] / 2.0
-                caster_cy = caster["y"] + caster["hitbox_height"] / 2.0
-                target_cx = target["x"] + target["hitbox_width"] / 2.0
-                target_cy = target["y"] + target["hitbox_height"] / 2.0
-                spawn_fire_zone(caster,
-                                (caster_cx + target_cx) / 2.0,
-                                (caster_cy + target_cy) / 2.0,
-                                False)
+            for skill_id in ("apply_freeze", "apply_burn", "plant_fire"):
+                if get_skill(caster, skill_id) is None:
+                    continue
+                if frozen_blocks_skill(caster, skill_id):
+                    # polarity = "delay" 的记一笔；同技能+同目标只记一次
+                    if skill_polarity(skill_id) == "delay" and target is not caster:
+                        entry = (skill_id, target)
+                        if not any(item[0] == skill_id and item[1] is target
+                                   for item in caster["pending_skills"]):
+                            caster["pending_skills"].append(entry)
+                    continue
+                apply_single_collision_skill(skill_id, target, caster)
 
         # ---------- 第八点五七步：准备"绳子"用的辅助函数 ----------
         def find_ball_by_display_name(display_name):
