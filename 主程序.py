@@ -50,8 +50,10 @@
     11. 技能系统：每个方块的图鉴 "技能" 字段决定它拥有哪些技能。主程序里
         所有技能效果都先用 has_skill(球, 技能id) 判定，技能参数从
         config.SKILL_DEFS[技能id] 里按技能 id 读；不再按方块 id 写死。
-        例如 apply_freeze / extend_freeze / immune_freeze / apply_burn /
-        plant_fire / immune_burn / flame_upgrade / produce_charge / ...。
+        例如 apply_freeze / extend_freeze / apply_burn /
+        plant_fire / flame_upgrade / produce_charge / ...。
+        被动免疫类效果（immune_freeze / immune_burn）放在图鉴的 "特殊效果" 字段，
+        由 has_effect(球, 效果id) 判定。
     12. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
         冰块（block_ice）撞到别的方块时只负责"给谁哪个状态、持续多久"，
         具体效果（减速多少、掉多少血）全写在 config.py 的 状态图鉴（STATUS_DEFS）里。
@@ -65,7 +67,7 @@
           "冰冻"状态（效果：贴图冰蓝、攻击力变 0、不能动、被撞会较飞，
           冰冻结束掉"解冻伤害"）；
         - 目标已经有"冰冻" → 不再重复施加（冰块再撞它时冻住时间延长 freeze_extend 秒）；
-        - 冰块自己免疫：拥有 immune_freeze 技能的方块（当前是冰冻方块和火焰方块）
+        - 冰块自己免疫：拥有特殊效果 immune_freeze 的方块（当前是冰冻方块和火焰方块）
           不会吃到冰-减速/冰冻状态。
         冰冻方块撞到被冻住的方块的具体表现：
         - 被冻住的方块被别的方块撞到：额外掉 5 点生命，并朝被撞的方向
@@ -122,7 +124,7 @@
           等级/层数按 config.SKILL_DEFS["apply_burn"] 里的参数累加，
           并在"碰撞中心"留下一团贴在地上的火焰（火焰区，由 plant_fire 技能决定）。
           烧伤会让所有方块获得（冰块、其他火焰方块也一样），
-          只有拥有 immune_burn 技能的方块免疫"伤害"；
+          只有拥有特殊效果 immune_burn 的方块免疫"伤害"；
         - 拥有 apply_burn 的方块无论撞到谁的方块（含同一个队伍的方块），撞上那一
           刻都会给自己叠加烧伤等级、层数（数值同样在
           SKILL_DEFS["apply_burn"] 里调：self_burn_level /
@@ -144,9 +146,9 @@
           用"调用贴图"的方式画出来（不是等别的方块到达坐标才触发）——
           每个物理步检查有哪个方块走进它的范围，方块一走进去就叠加烧伤
           等级 +2、层数 +0（在范围里待着不重复触发，走出去再走进来
-          才会再触发）。队友（和种火方块同队伍）不触发——拥有 immune_burn
+          才会再触发）。队友（和种火方块同队伍）不触发——拥有特殊效果 immune_burn
           的方块例外：任何队伍的火焰区都会给它叠加烧伤等级/层数；
-        - 拥有 immune_burn 的方块免疫"烧伤"的伤害：它被烧到不掉血，但烧伤的等级/层数
+        - 拥有特殊效果 immune_burn 的方块免疫"烧伤"的伤害：它被烧到不掉血，但烧伤的等级/层数
           照常累积、层数照常烧完（状态本身照常运行）；
         - 只有拥有 extend_freeze 技能的方块撞到被冻住的方块才会延长冰冻时间。
 
@@ -1068,6 +1070,55 @@ def get_skill_param(block_or_id, skill_id, key, default=None):
     return skill.get(key, default)
 
 
+def parse_effect_ids(raw):
+    """把图鉴里的 "特殊效果" 字段拆成效果 id 列表（格式和 "技能" 一样）。"""
+    return parse_skill_ids(raw)
+
+
+def block_effect_ids(block_or_id):
+    """
+    查一个方块（方块字典，或图鉴里的方块 id 字符串）拥有的特殊效果 id 列表。
+
+    方块字典优先读创建时缓存好的 effect_ids；旧数据没有这个键时，
+    再从 球["数据"]["特殊效果"] 或图鉴里现拆一份，保证永远以 "特殊效果" 字段为准。
+    """
+    if isinstance(block_or_id, dict):
+        cached = block_or_id.get("effect_ids")
+        if cached is not None:
+            return cached
+        block_data = block_or_id.get("数据")
+        if isinstance(block_data, dict):
+            return parse_effect_ids(block_data.get("特殊效果", ""))
+        block_id = block_or_id.get("id")
+    else:
+        block_id = block_or_id
+    block_data = config.小球图鉴.get(block_id, {})
+    return parse_effect_ids(block_data.get("特殊效果", ""))
+
+
+def has_effect(block_or_id, effect_id):
+    """这个方块有没有登记某个特殊效果 id。被动免疫等效果都先经过这里判定。"""
+    return effect_id in block_effect_ids(block_or_id)
+
+
+def get_effect(block_or_id, effect_id):
+    """
+    取出这个方块某个特殊效果的完整配置（config.EFFECT_DEFS[effect_id]）。
+    没有这个效果时返回 None；有但图鉴里没登记时也返回 None（启动校验会提前拦住）。
+    """
+    if not has_effect(block_or_id, effect_id):
+        return None
+    return config.EFFECT_DEFS.get(effect_id)
+
+
+def get_effect_param(block_or_id, effect_id, key, default=None):
+    """取某个特殊效果的一项参数；方块没有这个效果时返回 default。"""
+    effect = get_effect(block_or_id, effect_id)
+    if effect is None:
+        return default
+    return effect.get(key, default)
+
+
 def is_positive_pole(block_or_id):
     """是不是"正极"：以 charge_positive 技能为准，不再看方块 id。"""
     return has_skill(block_or_id, "charge_positive")
@@ -1146,6 +1197,23 @@ def battle_record_skill_text(ball_id):
     return "、".join(names) if names else "无"
 
 
+def battle_record_effect_text(ball_id):
+    """
+    给“参战方块”里的“特殊效果”一栏写中文效果名（没有就写“无”）。
+
+    效果来源只有一个：config.小球图鉴[ball_id]["特殊效果"] 里的 id 列表；
+    中文显示名从 config.EFFECT_DEFS 里查。
+    """
+    block_data = config.小球图鉴.get(ball_id)
+    if not block_data:
+        return "无"
+    names = []
+    for effect_id in parse_effect_ids(block_data.get("特殊效果", "")):
+        effect = config.EFFECT_DEFS.get(effect_id)
+        names.append(effect["display_name"] if effect else effect_id)
+    return "、".join(names) if names else "无"
+
+
 def battle_record_begin(balls):
     """
     比赛开始那一刻调用：清掉上一场的记录、抓一份"参战方块 + 初始属性"、开始计时。
@@ -1180,6 +1248,7 @@ def battle_record_begin(balls):
             "x": ball["x"],
             "y": ball["y"],
             "skill": battle_record_skill_text(ball["id"]),
+            "effect": battle_record_effect_text(ball["id"]),
         })
     battle_record_event("**比赛开始**：{} 个方块获得初速度，开始运动。".format(len(balls)))
 
@@ -1276,6 +1345,7 @@ def battle_record_start():
         lines.append("- 初始位置：({}, {})".format(
             _br_number(info["x"]), _br_number(info["y"])))
         lines.append("- 技能：{}".format(info["skill"]))
+        lines.append("- 特殊效果：{}".format(info["effect"]))
         lines.append("")
     # ---- 3. 作战过程：把比赛开始以来攒下的事件一次性补写出来（= 还原） ----
     lines.append("## 作战过程")
@@ -1729,8 +1799,8 @@ def apply_burn_tick(ball, balls):
     params = burn["params"]
     hp_before = ball["hp"]
     # 火焰方块免疫烧伤的"伤害"：不掉血，但等级/层数照常消耗
-    # 以 immune_burn 技能为准，不再看方块 id
-    if not has_skill(ball, "immune_burn"):
+    # 以特殊效果 immune_burn 为准，不再看方块 id
+    if not has_effect(ball, "immune_burn"):
         烧伤伤害 = params["level"] * burn_def["coef"]   # 这次要掉的血 = 等级 × 烧伤系数
         # 统一走"闪避 → 护盾 → 生命"的结算（闪避/护盾可能把这次伤害吃掉）
         #（层数照常 -1：闪避和护盾挡的是"伤害"，不是烧伤本身）
@@ -1819,7 +1889,6 @@ def validate_skill_settings():
                        "fire_zone_texture", "fire_zone_size_ratio",
                        "fire_zone_duration", "fire_zone_wall_radius_multiplier",
                        "fire_zone_wall_duration_multiplier"),
-        "immune_burn": ("burn_tick_extra",),
         "spawn_electrode": ("radius", "faction_suffix",
                             "positive_block", "negative_block"),
         "produce_charge": ("interval", "trigger_chance", "indirect_chance",
@@ -1880,6 +1949,74 @@ def validate_skill_settings():
                 raise ValueError(
                     "config.小球图鉴[{}] 引用了未登记的技能 id“{}”；"
                     "请先在 config.SKILL_DEFS 里登记。".format(block_id, skill_id))
+
+
+def validate_effect_settings():
+    """
+    启动时检查 config.py 里的特殊效果登记：
+        1. EFFECT_DEFS 的每个键都是合法 id，值里都有非空的 display_name / description；
+        2. 小球图鉴里每个方块都有 "特殊效果" 字段（字符串）；
+        3. "特殊效果" 的格式是 "效果1,效果2"（英文逗号分隔、不要空格、不要空项）；
+        4. 每个效果 id 都合法、不重复，并且已经在 EFFECT_DEFS 里登记。
+    任何一项不对都直接抛中文 ValueError。
+    """
+    for effect_id, effect in config.EFFECT_DEFS.items():
+        if not _is_valid_skill_id(effect_id):
+            raise ValueError(
+                "config.EFFECT_DEFS 里的特殊效果 id“{}”不合法：只能用小写英文字母、"
+                "数字和下划线，且必须以小写字母开头。".format(effect_id))
+        if not isinstance(effect, dict):
+            raise ValueError(
+                "config.EFFECT_DEFS[{}] 必须是一个字典。".format(effect_id))
+        for field in ("display_name", "description"):
+            value = effect.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    "config.EFFECT_DEFS[{}] 缺少非空的 {}。".format(effect_id, field))
+    required_params = {
+        "immune_burn": ("burn_tick_extra",),
+    }
+    for effect_id, fields in required_params.items():
+        if effect_id not in config.EFFECT_DEFS:
+            continue
+        for field in fields:
+            if field not in config.EFFECT_DEFS[effect_id]:
+                raise ValueError(
+                    "config.EFFECT_DEFS[{}] 缺少参数 {}；有这个效果就必须写全。".format(
+                        effect_id, field))
+    for block_id, block in config.小球图鉴.items():
+        if "特殊效果" not in block:
+            raise ValueError(
+                "config.小球图鉴[{}] 缺少“特殊效果”字段；没有特殊效果请写空字符串 \"\"。".format(
+                    block_id))
+        raw = block["特殊效果"]
+        if not isinstance(raw, str):
+            raise ValueError(
+                "config.小球图鉴[{}] 的“特殊效果”必须是字符串。".format(block_id))
+        if raw == "":
+            continue
+        if raw != raw.strip():
+            raise ValueError(
+                "config.小球图鉴[{}] 的“特殊效果”前后不能有空格：{!r}".format(block_id, raw))
+        parts = raw.split(",")
+        if any(part == "" or part != part.strip() for part in parts):
+            raise ValueError(
+                "config.小球图鉴[{}] 的“特殊效果”格式必须是 \"效果1,效果2\""
+                "（英文逗号分隔，不要空格、不要空项）：{!r}".format(block_id, raw))
+        seen = set()
+        for effect_id in parts:
+            if not _is_valid_skill_id(effect_id):
+                raise ValueError(
+                    "config.小球图鉴[{}] 的特殊效果 id“{}”不合法：只能用小写英文字母、"
+                    "数字和下划线，且必须以小写字母开头。".format(block_id, effect_id))
+            if effect_id in seen:
+                raise ValueError(
+                    "config.小球图鉴[{}] 的特殊效果 id“{}”重复了。".format(block_id, effect_id))
+            seen.add(effect_id)
+            if effect_id not in config.EFFECT_DEFS:
+                raise ValueError(
+                    "config.小球图鉴[{}] 引用了未登记的特殊效果 id“{}”；"
+                    "请先在 config.EFFECT_DEFS 里登记。".format(block_id, effect_id))
 
 
 def flush_pending_effects(ball, balls):
@@ -2007,7 +2144,7 @@ def apply_ice_status(hit_ball, ice_block):
         - 如果目标已经有"冰-减速"状态 → 先把它删掉，改而给目标施加 xx 秒"冰冻"；
         - 如果目标已经有"冰冻"状态 → 不再重复施加（已经被冻住的方块由碰撞代码
           里单独处理冻住时间延长）；
-        - 目标拥有 immune_freeze 技能 → 不会吃到状态。
+        - 目标拥有特殊效果 immune_freeze → 不会吃到状态。
 
     数值分工（状态机制的核心）：
         - 状态"持续多少秒"写在 apply_freeze 技能配置里（这里查），
@@ -2019,8 +2156,8 @@ def apply_ice_status(hit_ball, ice_block):
         hit_ball  —— 被碰到的方块（要施加状态的那一个）
         ice_block —— 冰冻方块本身（冰块自己不中招）
     """
-    # 目标是否免疫冰冻：以 "immune_freeze" 技能为准，不再看方块 id
-    if has_skill(hit_ball, "immune_freeze"):
+    # 目标是否免疫冰冻：以特殊效果 "immune_freeze" 为准，不再看方块 id
+    if has_effect(hit_ball, "immune_freeze"):
         return
     # 施术者必须真的拥有 apply_freeze 技能；持续时间也从技能配置里读
     skill = get_skill(ice_block, "apply_freeze")
@@ -2130,13 +2267,14 @@ def apply_burn(ball, level, stacks):
             stacks = 1
         # 走通用的施加状态函数。剩下的层数到底烧多少次由 statuses 的周期结算。
         # 第一次"烧一层"要等多久：普通方块 = tick_interval；
-        # 带 immune_burn 技能的方块（默认火焰方块）间隔更慢 = tick_interval + burn_tick_extra
-        # （默认 1.2 + 1.0 = 2.2 秒）。**第一次也要按这个慢间隔**，
+        # 带特殊效果 immune_burn 的方块（默认火焰方块）间隔更慢
+        # = tick_interval + burn_tick_extra（默认 1.2 + 1.0 = 2.2 秒）。
         # 否则第一层 1.2 秒就被烧掉、之后才 2.2 秒，与 help.md 的"实际间隔 2.2 秒"不符
         #（检查报告 M4）。
         first_tick = burn_def["tick_interval"]
-        if has_skill(ball, "immune_burn"):
-            first_tick += get_skill_param(ball, "immune_burn", "burn_tick_extra", 0.0)
+        if has_effect(ball, "immune_burn"):
+            first_tick += get_effect_param(
+                ball, "immune_burn", "burn_tick_extra", 0.0)
         set_status(ball, "burn", 1e9, {
             "level": level,                                 # 烧伤等级：每次烧掉的血 = 等级 × 系数
             "stacks": stacks,                               # 烧伤层数：每被烧一次 -1，烧到 0 结束
@@ -2275,6 +2413,8 @@ def main():
         # 图鉴里的 "技能" 字段和 config.SKILL_DEFS 也在这里检查：
         # 格式必须是 "技能1,技能2,技能3"，id 必须已登记，避免作战记录里出现查不到的名字。
         validate_skill_settings()
+        # "特殊效果"字段和 config.EFFECT_DEFS 也在这里检查（被动免疫等效果）。
+        validate_effect_settings()
 
         # ---------- 第零步：藏起黑色控制台窗口 ----------
         # 双击"启动游戏.bat"时会执行到这里，把黑窗口藏起来，只留游戏窗口。
@@ -2567,6 +2707,7 @@ def main():
             # 按 id 从 config.py 的"小球图鉴"里查出这个方块的全部属性
             数据 = config.小球图鉴[球id]
             skill_ids = parse_skill_ids(数据.get("技能", ""))
+            effect_ids = parse_effect_ids(数据.get("特殊效果", ""))
             # 出生血量：图鉴初始值 + 阵营增幅（没触发过增幅时就是图鉴初始值）
             出生生命 = 数据["hp"] + hp_bonus
             出生上限 = 数据["max_hp"] + hp_bonus
@@ -2733,6 +2874,7 @@ def main():
                 "vy": 0.0,                               # 垂直速度（像素/秒），开始为 0
                 "数据": 数据,                             # 图鉴里的全部属性
                 "skill_ids": skill_ids,                  # 这个方块拥有的技能 id 列表（来自图鉴 "技能"）
+                "effect_ids": effect_ids,                # 这个方块拥有的特殊效果 id 列表（来自图鉴 "特殊效果"）
                 "hp": 出生生命,                          # 当前生命值（出生时 = 初始生命值
                                                          #   + 阵营增幅，见上面的 hp_bonus）
                 "max_hp": 出生上限,                      # 最大生命值（图鉴初始上限 + 阵营增幅）
@@ -3951,10 +4093,10 @@ def main():
                 if burn:
                     burn_def = config.STATUS_DEFS["burn"]
                     params = burn["params"]
-                    # 这个方块烧一层的间隔（带 immune_burn 技能的方块更慢）
+                    # 这个方块烧一层的间隔（带特殊效果 immune_burn 的方块更慢）
                     burn_interval = burn_def["tick_interval"]
-                    if has_skill(球, "immune_burn"):
-                        burn_interval += get_skill_param(
+                    if has_effect(球, "immune_burn"):
+                        burn_interval += get_effect_param(
                             球, "immune_burn", "burn_tick_extra", 0.0)
                     if frozen_blocks_effect(球, "burn"):
                         # 冻住 + 不是负面效果：现在不做
@@ -4498,10 +4640,10 @@ def main():
                             <= (zone["radius"] + ball_radius) ** 2):
                         current_inside.append(ball)
                 for ball in current_inside:
-                    # 队友（同队伍）不触发火焰效果——但拥有 immune_burn 技能的方块除外：
+                    # 队友（同队伍）不触发火焰效果——但拥有特殊效果 immune_burn 的方块除外：
                     # 它只免疫烧伤的"伤害"，获得烧伤等级/层数照常，所以任何队伍留下的
                     # 火焰（哪怕自己队伍的火焰区）烧到它都会叠加烧伤。
-                    if (not has_skill(ball, "immune_burn")
+                    if (not has_effect(ball, "immune_burn")
                             and zone["team"] is not None and zone["team"] == ball["team"]):
                         continue
                     if id(ball) not in zone["inside_ids"]:
@@ -4731,7 +4873,7 @@ def main():
             （旧版按 block_ice / block_fire 分工的说明已作废：实际按技能 id 判定，
             一个方块可以同时拥有多个技能，也可以一个都没有。）
               apply_freeze → 见 apply_ice_status（冰-减速 / 冰冻）。
-                           拥有 immune_freeze 的方块互相免疫冰-减速/冰冻。
+                           拥有特殊效果 immune_freeze 的方块互相免疫冰-减速/冰冻。
               apply_burn → 让"被撞方"烧伤等级、层数
                           按 SKILL_DEFS["apply_burn"] 里
                           collide_burn_level / collide_burn_stacks 的值累加，

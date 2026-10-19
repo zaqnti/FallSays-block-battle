@@ -26,17 +26,19 @@ COORD_TEXT_FONT_SIZE = 24
 VICTORY_TEXT_SHADOW = (1.2, 1.2)
 
 # ---------- 小球图鉴 ----------
-# 【2026-10-19 技能系统】一个方块会不会某个技能，只由它这一行里的 "技能" 字段决定；
-# 技能的具体数值优先从下面的 SKILL_DEFS[技能id] 读。文件里一些旧的 CHARGE_* /
-# POSITIVE_* / NEGATIVE_* 常量现在只作为"技能没写某项参数时的兜底默认值"，
-# 改了通常不会生效——要调技能数值请直接改 SKILL_DEFS 里对应技能的参数。
+# 【2026-10-19 技能/特殊效果系统】一个方块会不会某个技能，只由它这一行里的 "技能" 字段决定；
+# 被动免疫类效果由 "特殊效果" 字段决定。具体数值优先从下面的 SKILL_DEFS / EFFECT_DEFS 读。
+# 文件里一些旧的 CHARGE_* / POSITIVE_* / NEGATIVE_* 常量现在只作为兜底默认值，
+# 改了通常不会生效——要调技能数值请直接改 SKILL_DEFS / EFFECT_DEFS 里对应条目的参数。
 # 每一类方块都在这登记一份自己的属性，类之间用空行隔开。
 # 属性必须按固定顺序写、不能换顺序、不能漏、每项结尾必须有英文逗号：
-# speed -> size -> mass -> hitbox_type -> texture -> max_hp -> hp -> attack -> 技能
+# speed -> size -> mass -> hitbox_type -> texture -> max_hp -> hp -> attack -> 技能 -> 特殊效果
 # "技能" 写这个方块拥有的技能 id 列表，格式 "技能1,技能2,技能3"（英文逗号，不要空格）；
 # 没有技能就写空字符串 ""。技能 id 只能用小写英文字母、数字和下划线（符号只能用 _），
 # 且必须先在下面的 SKILL_DEFS 里登记；**主程序所有技能效果都先查这个字段**，
 # 不是只写给人看的说明。
+# "特殊效果" 同样写 id 列表，格式 "效果1,效果2"，没有就写 ""；id 必须先在 EFFECT_DEFS
+# 里登记。特殊效果是"被动一直生效"的东西（例如免疫烧伤、免疫冰冻），和主动技能分开。
 # 想添加新方块：抄一份现有方块（换个不重复的 id），再准备一张贴图放进 textures 子文件夹，
 # 最后到主程序"参战名单"区按同样格式添加。
 小球图鉴 = {
@@ -52,6 +54,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "hp": 200,                     # 初始生命值（出生时实际拥有的生命值，建议和最大生命值一样大）
         "attack": 20,                  # 攻击力（每次碰撞时让对方失去的生命值）
         "技能": "",                     # 技能 id 列表：普通方块没有技能，留空
+        "特殊效果": "",                 # 特殊效果 id 列表：普通方块没有特殊效果，留空
     },
 
     "bazi": {  # 靶子：血极厚、攻击为 0，用来测试谁打得多
@@ -66,6 +69,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "hp": 100000000,
         "attack": 0,
         "技能": "",                     # 技能 id 列表：靶子没有技能，留空
+        "特殊效果": "",                 # 特殊效果 id 列表：靶子没有特殊效果，留空
     },
 
     "block_ice": {  # 冰冻方块：技能见图鉴的 "技能" 字段和 SKILL_DEFS
@@ -78,7 +82,8 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 150,
         "hp": 150,
         "attack": 15,
-        "技能": "apply_freeze,extend_freeze,immune_freeze",  # 冰冻撞击、冰冻延长、冰冻免疫（id 说明见 SKILL_DEFS）
+        "技能": "apply_freeze,extend_freeze",  # 冰冻撞击、冰冻延长
+        "特殊效果": "immune_freeze",           # 冰冻免疫：免疫冰-减速和冰冻
     },
 
     "block_fire": {  # 火焰方块：技能见图鉴的 "技能" 字段和 SKILL_DEFS
@@ -90,7 +95,8 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "max_hp": 200,
         "hp": 200,
         "attack": 5,
-        "技能": "apply_burn,plant_fire,immune_burn,flame_upgrade,immune_freeze",  # 火焰撞击、种火、烧伤免疫、烈焰升级、冰冻免疫
+        "技能": "apply_burn,plant_fire,flame_upgrade",  # 火焰撞击、种火、烈焰升级
+        "特殊效果": "immune_burn,immune_freeze",       # 烧伤免疫、冰冻免疫
     },
 
     "block_electrode": {  # 电极方块（过渡用）：创建后不会留在场上，会立即变成一对正/负极方块
@@ -103,6 +109,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "hp": 200,                     # 初始生命值：和基础方块一样
         "attack": 20,                  # 攻击力：和基础方块一样
         "技能": "spawn_electrode",     # 电极生成：创建后立即消失，召唤一组正极/负极方块
+        "特殊效果": "",                 # 特殊效果 id 列表：电极方块没有特殊效果
     },
 
     "block_positive": {  # 正极方块：由电极方块生成，贴图中间有加号
@@ -115,6 +122,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "hp": 130,       # 初始生命（和上面的上限保持一致 = 开局满血）
         "attack": 10,
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 产球、充能闪避、长大分裂、正极阵营增幅、正极充能
+        "特殊效果": "",                 # 特殊效果 id 列表：正极方块没有特殊效果
     },
 
     "block_negative": {  # 负极方块：由电极方块生成，贴图中间有负号
@@ -127,6 +135,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)
         "hp": 130,       # 初始生命
         "attack": 10, 
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 充能加成、电球、充能闪避、负极充能、负极阵营增幅
+        "特殊效果": "",                 # 特殊效果 id 列表：负极方块没有特殊效果
     },
 
 
@@ -151,10 +160,6 @@ SKILL_DEFS = {
         "polarity": "bad",                   # 正负面：负面技能；被冻住时也照常施展
         "freeze_extend": 0.5,                # 撞到已冰冻目标时延长多少秒
     },
-    "immune_freeze": {                       # 冰冻方块、火焰方块共用：免疫冰-减速/冰冻
-        "display_name": "冰冻免疫",           # 中文显示名
-        "description": "免疫冰-减速和冰冻。",  # 技能说明
-    },
     "apply_burn": {                          # 火焰方块：碰撞时叠加烧伤（含自伤和同队互烧）
         "display_name": "火焰撞击",           # 中文显示名
         "description": "撞到非队友时给目标累加烧伤等级和层数，并给自己增加烧伤；碰到同样拥有这个技能的友方火焰方块时，双方互相叠加烧伤。",  # 技能说明
@@ -175,11 +180,6 @@ SKILL_DEFS = {
         "fire_zone_duration": 4.8,           # 火焰区持续时间（秒）
         "fire_zone_wall_radius_multiplier": 2.5,    # 撞墙火焰区的半径倍数
         "fire_zone_wall_duration_multiplier": 1.5,  # 撞墙火焰区的持续时间倍数
-    },
-    "immune_burn": {                         # 火焰方块：免疫烧伤伤害
-        "display_name": "烧伤免疫",           # 中文显示名
-        "description": "免疫烧伤伤害，但仍会累积和消耗烧伤等级、层数。",  # 技能说明
-        "burn_tick_extra": 1.0,              # 带有这个技能的方块，烧伤掉层间隔额外增加多少秒
     },
     "flame_upgrade": {                       # 火焰方块：烈焰升级
         "display_name": "烈焰升级",           # 中文显示名
@@ -265,6 +265,21 @@ SKILL_DEFS = {
         "description": "同一阵营的存活负极数量首次达到上限时，提高该阵营所有负极的生命上限；之后新生成的负极也带这份增幅。",  # 技能说明
         "milestone_count": 3,                # 阵营内负极数量达到多少时触发
         "hp_bonus": 20,                      # 触发后全阵营负极生命上限提高多少
+    },
+}
+
+# ---------- 特殊效果图鉴（EFFECT_DEFS） ----------
+# 键 = 特殊效果 id（只能用小写英文字母、数字和下划线，符号只能用 _）；值 = 说明。
+# 图鉴里每个方块的 "特殊效果" 字段只写 id 列表；被动、一直生效的效果登记在这里。
+EFFECT_DEFS = {
+    "immune_burn": {                         # 免疫烧伤伤害
+        "display_name": "烧伤免疫",           # 中文显示名
+        "description": "免疫烧伤伤害，但仍会累积和消耗烧伤等级、层数。",  # 特殊效果说明
+        "burn_tick_extra": 1.0,              # 带有这个效果的方块，烧伤掉层间隔额外增加多少秒
+    },
+    "immune_freeze": {                       # 免疫冰-减速/冰冻
+        "display_name": "冰冻免疫",           # 中文显示名
+        "description": "免疫冰-减速和冰冻。",  # 特殊效果说明
     },
 }
 
