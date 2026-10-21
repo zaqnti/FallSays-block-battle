@@ -1,0 +1,534 @@
+# -*- coding: utf-8 -*-
+"""
+技能配置文件（技能配置.txt）的读取器。
+
+这个文件只做“把人类写的技能文本翻译成 config.SKILL_DEFS 里的字典”，
+不参与战斗逻辑。格式示例见项目根目录的 技能配置.txt。
+
+写法要点：
+    skill: "rehealth", {
+        display_name: "回血",
+        description: "每隔 4 秒回复 6 点生命",
+        condition: {
+            type: "wait",
+            { time: 4 }
+        },
+        effect: {
+            type: "heal",
+            { amount: 6, target: "self" }
+        },
+        special: {
+            type: "bind",
+            { bind: "fire_block" }
+        }
+    }
+
+花括号可以按行展开，也可以写成一行；逗号可写可不写。
+"""
+
+import os
+
+
+# ---------- 英文写法 → 内部中文类型 ----------
+CONDITION_TYPES = {
+    "wait": "等待", "等待": "等待",
+    "collision": "碰撞", "碰撞": "碰撞",
+    "wall": "撞墙", "wall_hit": "撞墙", "撞墙": "撞墙",
+    "same_team_collision": "同队碰撞", "同队碰撞": "同队碰撞",
+    "hit": "受击", "受击": "受击",
+    "create": "创建", "创建": "创建",
+    "charge_ball": "接球", "接球": "接球",
+    "charge_full": "充满", "充满": "充满",
+    "after_produce": "产球后", "产球后": "产球后",
+    "faction_count": "阵营数量", "阵营数量": "阵营数量",
+    "burn_ready": "烧伤达标", "烧伤达标": "烧伤达标",
+}
+
+EFFECT_TYPES = {
+    "freeze": "冰冻", "冰冻": "冰冻",
+    "extend_freeze": "延长冰冻", "延长冰冻": "延长冰冻",
+    "burn": "烧伤", "烧伤": "烧伤",
+    "plant_fire": "种火", "种火": "种火",
+    "flame_upgrade": "烈焰升级", "烈焰升级": "烈焰升级",
+    "spawn_electrode": "生成电极", "生成电极": "生成电极",
+    "produce_charge": "产生充能球", "产生充能球": "产生充能球",
+    "dodge": "闪避", "闪避": "闪避",
+    "grow": "长大", "长大": "长大",
+    "faction_hp_bonus": "阵营增幅", "阵营增幅": "阵营增幅",
+    "charge": "充能", "充能": "充能",
+    "charge_boost": "充能加成", "充能加成": "充能加成",
+    "electric_ball": "电球", "电球": "电球",
+    "heal": "回复", "回复": "回复",
+    "damage": "伤害", "伤害": "伤害",
+    "apply_status": "施加状态", "施加状态": "施加状态",
+}
+
+SPECIAL_TYPES = {
+    "bind": "绑定", "绑定": "绑定",
+}
+
+# 每个内部类型允许的参数：英文/中文 → 内部中文参数名
+PARAM_MAPS = {
+    "等待": {"time": "时间", "interval": "时间", "时间": "时间"},
+    "碰撞": {"target": "目标", "目标": "目标"},
+    "撞墙": {},
+    "同队碰撞": {"target": "目标", "目标": "目标"},
+    "受击": {"chance": "概率", "max_times": "最多次数", "概率": "概率", "最多次数": "最多次数"},
+    "创建": {},
+    "接球": {"condition": "条件", "条件": "条件"},
+    "充满": {},
+    "产球后": {"chance": "概率", "概率": "概率"},
+    "阵营数量": {"count": "数量", "pole": "极", "数量": "数量", "极": "极"},
+    "烧伤达标": {},
+
+    "冰冻": {"slow_seconds": "减速秒数", "freeze_seconds": "冰冻秒数",
+             "减速秒数": "减速秒数", "冰冻秒数": "冰冻秒数"},
+    "延长冰冻": {"extend_seconds": "延长秒数", "延长秒数": "延长秒数"},
+    "烧伤": {"level": "目标等级", "stacks": "目标层数",
+             "self_level": "自己等级", "self_stacks": "自己层数",
+             "目标等级": "目标等级", "目标层数": "目标层数",
+             "自己等级": "自己等级", "自己层数": "自己层数"},
+    "种火": {"enter_level": "进入等级", "enter_stacks": "进入层数",
+             "texture": "贴图", "size_ratio": "大小比例", "duration": "持续时间",
+             "wall_radius_multiplier": "撞墙半径倍数",
+             "wall_duration_multiplier": "撞墙持续时间倍数",
+             "进入等级": "进入等级", "进入层数": "进入层数", "贴图": "贴图",
+             "大小比例": "大小比例", "持续时间": "持续时间",
+             "撞墙半径倍数": "撞墙半径倍数", "撞墙持续时间倍数": "撞墙持续时间倍数"},
+    "烈焰升级": {},
+    "生成电极": {"radius": "半径", "faction_suffix": "阵营后缀",
+                 "positive_block": "正极方块", "negative_block": "负极方块",
+                 "半径": "半径", "阵营后缀": "阵营后缀",
+                 "正极方块": "正极方块", "负极方块": "负极方块"},
+    "产生充能球": {"trigger_chance": "连锁概率", "indirect_chance": "额外蓝球概率",
+                   "yellow_max_distance": "黄球最远距离",
+                   "连锁概率": "连锁概率", "额外蓝球概率": "额外蓝球概率",
+                   "黄球最远距离": "黄球最远距离"},
+    "闪避": {"chance": "概率", "max_times": "最多次数", "shield": "护盾",
+             "概率": "概率", "最多次数": "最多次数", "护盾": "护盾"},
+    "长大": {"chance": "概率", "amount": "每次尺寸", "times": "次数",
+             "child_speed_bonus": "分裂冲刺速度", "child_speed_decay": "冲刺衰减",
+             "概率": "概率", "每次尺寸": "每次尺寸", "次数": "次数",
+             "分裂冲刺速度": "分裂冲刺速度", "冲刺衰减": "冲刺衰减"},
+    "阵营增幅": {"milestone_count": "触发数量", "hp_bonus": "生命上限",
+                 "触发数量": "触发数量", "生命上限": "生命上限"},
+    "充能": {"max_charge": "次数上限", "pole_charge": "电荷",
+             "full_heal": "充满回血", "block_id": "方块id",
+             "spawn_group_limit": "集团上限", "spawn_faction_limit": "阵营上限",
+             "max_direct_negatives": "最多直接负极",
+             "negative_neg_limit": "负电荷上限",
+             "次数上限": "次数上限", "电荷": "电荷", "充满回血": "充满回血",
+             "方块id": "方块id", "集团上限": "集团上限", "阵营上限": "阵营上限",
+             "最多直接负极": "最多直接负极", "负电荷上限": "负电荷上限"},
+    "充能加成": {"duration": "持续时间", "持续时间": "持续时间"},
+    "电球": {"damage": "伤害", "speed": "速度", "homing_seconds": "追踪秒数",
+             "radius": "半径", "heat_seconds": "连发惩罚秒数",
+             "heat_fail_chance": "连发失败概率",
+             "伤害": "伤害", "速度": "速度", "追踪秒数": "追踪秒数",
+             "半径": "半径", "连发惩罚秒数": "连发惩罚秒数",
+             "连发失败概率": "连发失败概率"},
+    "回复": {"amount": "回复量", "target": "目标", "回复量": "回复量", "目标": "目标"},
+    "伤害": {"amount": "伤害", "target": "目标", "伤害": "伤害", "目标": "目标"},
+    "施加状态": {"status": "状态", "seconds": "秒数", "状态": "状态", "秒数": "秒数"},
+    "绑定": {"bind": "绑定", "block": "绑定", "绑定": "绑定"},
+}
+
+TARGET_VALUES = {
+    "self": "自己", "自己": "自己",
+    "target": "目标", "目标": "目标",
+    "enemy": "非队友", "非队友": "非队友",
+    "ally": "队友", "队友": "队友",
+    "frozen": "已冰冻", "已冰冻": "已冰冻",
+}
+POLE_VALUES = {"positive": "正极", "negative": "负极", "正极": "正极", "负极": "负极"}
+BALL_CONDITION_VALUES = {"after_boost": "加成中", "receive": "收到球后",
+                         "加成中": "加成中", "收到球后": "收到球后"}
+
+
+class ParseError(Exception):
+    def __init__(self, line, message):
+        super().__init__("第 {} 行：{}".format(line, message))
+        self.line = line
+        self.message = message
+
+
+class Token:
+    def __init__(self, kind, value, line):
+        self.kind = kind
+        self.value = value
+        self.line = line
+
+    def __repr__(self):
+        return "Token({}, {!r}, line={})".format(self.kind, self.value, self.line)
+
+
+FULLWIDTH = str.maketrans({
+    "，": ",", "：": ":", "｛": "{", "｝": "}", "［": "[", "］": "]",
+    "“": '"', "”": '"', "‘": "'", "’": "'",
+})
+
+
+def tokenize(text):
+    """把技能文本切成 token；支持 # 和 // 注释、单/双引号字符串、中英文。"""
+    text = text.translate(FULLWIDTH)
+    tokens = []
+    i = 0
+    line = 1
+    length = len(text)
+    while i < length:
+        ch = text[i]
+        if ch in " \t\r":
+            i += 1
+            continue
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if ch == "#":
+            while i < length and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < length and text[i + 1] == "/":
+            while i < length and text[i] != "\n":
+                i += 1
+            continue
+        if ch in "{}[]:,":
+            tokens.append(Token(ch, ch, line))
+            i += 1
+            continue
+        if ch in "\"'":
+            quote = ch
+            i += 1
+            chars = []
+            start_line = line
+            while i < length and text[i] != quote:
+                if text[i] == "\n":
+                    raise ParseError(start_line, "字符串没有在同一行结束")
+                if text[i] == "\\" and i + 1 < length:
+                    i += 1
+                    chars.append(text[i])
+                else:
+                    chars.append(text[i])
+                i += 1
+            if i >= length:
+                raise ParseError(start_line, "字符串缺少结束引号")
+            i += 1
+            tokens.append(Token("STRING", "".join(chars), start_line))
+            continue
+        if ch.isdigit() or (ch == "-" and i + 1 < length and text[i + 1].isdigit()):
+            start = i
+            i += 1
+            while i < length and (text[i].isdigit() or text[i] == "."):
+                i += 1
+            raw = text[start:i]
+            try:
+                value = float(raw) if "." in raw else int(raw)
+            except ValueError:
+                raise ParseError(line, "数字写错了：{}".format(raw))
+            tokens.append(Token("NUMBER", value, line))
+            continue
+        if ch.isalpha() or ch == "_" or "\u4e00" <= ch <= "\u9fff":
+            start = i
+            i += 1
+            while i < length and (text[i].isalnum() or text[i] == "_"
+                                  or "\u4e00" <= text[i] <= "\u9fff"):
+                i += 1
+            tokens.append(Token("IDENT", text[start:i], line))
+            continue
+        raise ParseError(line, "不认识的字符：{!r}".format(ch))
+    tokens.append(Token("EOF", "", line))
+    return tokens
+
+
+class Parser:
+    def __init__(self, tokens):
+        self.tokens = tokens
+        self.index = 0
+
+    def peek(self):
+        return self.tokens[self.index]
+
+    def next(self):
+        token = self.tokens[self.index]
+        if token.kind != "EOF":
+            self.index += 1
+        return token
+
+    def accept(self, kind):
+        if self.peek().kind == kind:
+            return self.next()
+        return None
+
+    def expect(self, kind, message):
+        token = self.peek()
+        if token.kind != kind:
+            raise ParseError(token.line, message)
+        return self.next()
+
+    def parse_document(self):
+        skills = {}
+        while self.peek().kind != "EOF":
+            if self.accept(","):
+                continue
+            if self.peek().kind != "IDENT" or self.peek().value != "skill":
+                raise ParseError(self.peek().line, "这里应该写 skill: \"技能名\" { ... }")
+            self.next()
+            self.expect(":", "skill 后面应该写冒号")
+            name_token = self.peek()
+            if name_token.kind not in ("STRING", "IDENT"):
+                raise ParseError(name_token.line, "skill 后面应该写技能名")
+            self.next()
+            name = str(name_token.value)
+            self.accept(",")
+            self.expect("{", "技能名后面应该写 {")
+            fields = self.parse_fields()
+            self.expect("}", "技能内容缺少结束的 }")
+            self.accept(",")
+            if name in skills:
+                raise ParseError(name_token.line, "技能“{}”重复了".format(name))
+            skills[name] = fields
+        return skills
+
+    def parse_key(self):
+        token = self.peek()
+        if token.kind not in ("IDENT", "STRING"):
+            raise ParseError(token.line, "这里应该写字段名")
+        self.next()
+        return str(token.value)
+
+    def parse_fields(self):
+        fields = {}
+        while self.peek().kind != "}":
+            if self.peek().kind == "EOF":
+                raise ParseError(self.peek().line, "技能内容缺少结束的 }")
+            if self.accept(","):
+                continue
+            key = self.parse_key()
+            self.expect(":", "字段“{}”后面应该写冒号".format(key))
+            if key in ("condition", "effect", "special", "触发条件", "效果", "特殊效果"):
+                values = self.parse_section_value()
+                canonical = {"condition": "触发条件", "effect": "效果",
+                             "special": "特殊效果",
+                             "触发条件": "触发条件", "效果": "效果",
+                             "特殊效果": "特殊效果"}[key]
+                fields.setdefault(canonical, []).extend(values)
+            else:
+                fields[key] = self.parse_value()
+            self.accept(",")
+        return fields
+
+    def parse_section_value(self):
+        if self.peek().kind == "[":
+            self.next()
+            values = []
+            while self.peek().kind != "]":
+                if self.peek().kind == "EOF":
+                    raise ParseError(self.peek().line, "列表缺少结束的 ]")
+                values.append(self.parse_section())
+                self.accept(",")
+            self.next()
+            return values
+        return [self.parse_section()]
+
+    def parse_section(self):
+        start_line = self.peek().line
+        self.expect("{", "触发条件/效果后面应该写 {")
+        section_type = None
+        params = {}
+        while self.peek().kind != "}":
+            if self.peek().kind == "EOF":
+                raise ParseError(self.peek().line, "触发条件/效果缺少结束的 }")
+            if self.accept(","):
+                continue
+            if self.peek().kind == "{":
+                params.update(self.parse_object())
+                continue
+            key = self.parse_key()
+            self.expect(":", "字段“{}”后面应该写冒号".format(key))
+            if key in ("type", "类型"):
+                section_type = self.parse_value()
+            elif key in ("params", "参数"):
+                params.update(self.parse_object())
+            else:
+                params[key] = self.parse_value()
+            self.accept(",")
+        self.next()
+        if not isinstance(section_type, str):
+            raise ParseError(start_line, "触发条件/效果缺少 type")
+        return {"type": section_type, "params": params, "line": start_line}
+
+    def parse_object(self):
+        self.expect("{", "参数后面应该写 {")
+        result = {}
+        while self.peek().kind != "}":
+            if self.peek().kind == "EOF":
+                raise ParseError(self.peek().line, "参数缺少结束的 }")
+            if self.accept(","):
+                continue
+            key = self.parse_key()
+            self.expect(":", "参数“{}”后面应该写冒号".format(key))
+            value = self.parse_value()
+            next_ok = (self.index + 2 < len(self.tokens)
+                       and self.tokens[self.index + 1].kind in ("STRING", "NUMBER", "IDENT")
+                       and self.tokens[self.index + 2].kind != ":")
+            if key in ("bind", "绑定") and self.peek().kind == "," and next_ok:
+                values = [value]
+                while (self.peek().kind == "," and self.index + 2 < len(self.tokens)
+                       and self.tokens[self.index + 1].kind in ("STRING", "NUMBER", "IDENT")
+                       and self.tokens[self.index + 2].kind != ":"):
+                    self.next()
+                    values.append(self.parse_value())
+                result[key] = values
+            else:
+                result[key] = value
+            self.accept(",")
+        self.next()
+        return result
+
+    def parse_value(self):
+        token = self.peek()
+        if token.kind in ("STRING", "NUMBER"):
+            self.next()
+            return token.value
+        if token.kind == "IDENT":
+            self.next()
+            if token.value == "true":
+                return True
+            if token.value == "false":
+                return False
+            if token.value == "null":
+                return None
+            return token.value
+        if token.kind == "{":
+            return self.parse_object()
+        if token.kind == "[":
+            self.next()
+            values = []
+            while self.peek().kind != "]":
+                if self.peek().kind == "EOF":
+                    raise ParseError(self.peek().line, "列表缺少结束的 ]")
+                values.append(self.parse_value())
+                self.accept(",")
+            self.next()
+            return values
+        raise ParseError(token.line, "这里应该写一个值")
+
+
+def map_type(value, mapping, label, line=0):
+    if not isinstance(value, str):
+        raise ParseError(line, "{}类型必须是字符串".format(label))
+    canonical = mapping.get(value)
+    if canonical is None:
+        raise ParseError(line, "{}类型“{}”不认识".format(label, value))
+    return canonical
+
+
+def map_params(canonical_type, params, label, line):
+    mapping = PARAM_MAPS.get(canonical_type, {})
+    result = {}
+    for key, value in params.items():
+        canonical_key = mapping.get(key)
+        if canonical_key is None:
+            raise ParseError(line, "{}“{}”的参数“{}”不认识".format(
+                label, canonical_type, key))
+        if canonical_key == "目标" and isinstance(value, str):
+            value = TARGET_VALUES.get(value, value)
+        elif canonical_key == "极" and isinstance(value, str):
+            value = POLE_VALUES.get(value, value)
+        elif canonical_key == "条件" and isinstance(value, str):
+            value = BALL_CONDITION_VALUES.get(value, value)
+        result[canonical_key] = value
+    return result
+
+
+def build_skill(name, fields, errors):
+    display_name = fields.get("display_name", name)
+    description = fields.get("description", "")
+    polarity = fields.get("polarity")
+    if not isinstance(display_name, str) or not display_name.strip():
+        errors.append("技能“{}”：display_name 必须是非空字符串".format(name))
+    if not isinstance(description, str) or not description.strip():
+        errors.append("技能“{}”：description 必须是非空字符串".format(name))
+    if polarity is not None and not isinstance(polarity, str):
+        errors.append("技能“{}”：polarity 必须是字符串".format(name))
+    triggers = []
+    for section in fields.get("触发条件", []):
+        try:
+            canonical = map_type(section["type"], CONDITION_TYPES, "触发条件",
+                                 section["line"])
+            triggers.append({
+                "类型": canonical,
+                "参数": map_params(canonical, section["params"], "触发条件",
+                                   section["line"]),
+            })
+        except ParseError as exc:
+            errors.append("技能“{}”：{}".format(name, exc))
+    effects = []
+    for section in fields.get("效果", []):
+        try:
+            canonical = map_type(section["type"], EFFECT_TYPES, "效果",
+                                 section["line"])
+            effects.append({
+                "类型": canonical,
+                "参数": map_params(canonical, section["params"], "效果",
+                                   section["line"]),
+            })
+        except ParseError as exc:
+            errors.append("技能“{}”：{}".format(name, exc))
+    specials = []
+    for section in fields.get("特殊效果", []):
+        try:
+            canonical = map_type(section["type"], SPECIAL_TYPES, "特殊效果",
+                                 section["line"])
+            specials.append({
+                "类型": canonical,
+                "参数": map_params(canonical, section["params"], "特殊效果",
+                                   section["line"]),
+            })
+        except ParseError as exc:
+            errors.append("技能“{}”：{}".format(name, exc))
+    if not triggers:
+        errors.append("技能“{}”：至少写一个 condition".format(name))
+    if not effects:
+        errors.append("技能“{}”：至少写一个 effect".format(name))
+    skill = {
+        "display_name": display_name,
+        "description": description,
+        "触发条件": triggers,
+        "效果": effects,
+    }
+    if polarity is not None:
+        skill["polarity"] = polarity
+    if specials:
+        skill["特殊效果"] = specials
+    return skill
+
+
+def parse_skills(text):
+    """解析技能文本，返回 (skills, errors)。有错误的技能不会放进 skills。"""
+    skills = {}
+    errors = []
+    try:
+        parser = Parser(tokenize(text))
+        raw_skills = parser.parse_document()
+    except ParseError as exc:
+        return {}, [str(exc)]
+    for name, fields in raw_skills.items():
+        skill_errors = []
+        skill = build_skill(name, fields, skill_errors)
+        if skill_errors:
+            errors.extend(skill_errors)
+        else:
+            skills[name] = skill
+    return skills, errors
+
+
+def load_skill_file(path):
+    """读取技能配置文件；文件不存在时返回空结果（只用 config.py 里的内置技能）。"""
+    if not path or not os.path.exists(path):
+        return {}, []
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            return parse_skills(handle.read())
+    except Exception as exc:
+        return {}, ["读取技能配置文件失败：{}".format(exc)]

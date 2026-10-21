@@ -1,0 +1,37 @@
+# 自定义技能配置
+# 这个文件只放“技能 = 触发条件 + 效果 + 可选特殊效果”的配置；
+# 花括号可以按行展开，也可以写在一行；逗号可写可不写。
+# 英文只是写法示例；类型/参数名必须是 skill_loader.py 里登记过的。
+#
+# 支持的类型：
+#   condition: wait / collision / wall_hit
+#   effect:    heal / damage / freeze / burn / plant_fire
+#   special:   bind
+#
+# 示例：每 4 秒回复 6 点生命，只有火焰方块能佩戴。
+# 把这个技能名写进方块的 "技能" 字段即可，例如：
+#   "技能": "apply_burn,plant_fire,flame_upgrade,rehealth",
+
+skill: "rehealth", {
+    display_name: "回血",
+    description: "每隔 4 秒回复 6 点生命",
+    condition: {
+        type: "wait",
+        {
+            time: 4
+        }
+    }
+    effect: {
+        type: "heal",
+        {
+            amount: 6,
+            target: "self"
+        }
+    },
+    special: {
+        type: "bind",
+        {
+            bind: "火焰方块"
+        }
+    }
+},

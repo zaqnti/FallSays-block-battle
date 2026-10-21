@@ -2627,7 +2627,7 @@ def collect_config_errors():
     返回：中文错误字符串列表；空列表 = 配置没问题。
     任何一项收集器自己崩了，也会变成一条错误，不会挡住后面的收集器。
     """
-    errors = []
+    errors = list(getattr(config, "SKILL_CONFIG_ERRORS", []))
     collectors = (
         collect_polarity_errors,
         collect_skill_errors,
