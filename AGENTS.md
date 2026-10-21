@@ -38,7 +38,7 @@
 ## 4 代码铁律（违反就会出事）
 
 1. 只用 `runtime\python.exe`；改完必须跑 `runtime\python.exe 主程序.py --selftest`，看到 `SELFTEST OK` 才算完成。
-2. 技能/特殊效果必须**字段驱动**：用 `has_skill` / `has_effect` 判定、参数读 `SKILL_DEFS` / `EFFECT_DEFS`；禁止按方块 id 写死分支。内置技能在 `IMPLEMENTED_SKILL_IDS` 登记；通用技能只要按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在主程序实现并登记类型表，否则启动报错。
+2. 技能/特殊效果必须**字段驱动**：用 `has_skill` / `has_effect` 判定、参数读 `SKILL_DEFS` / `EFFECT_DEFS`；禁止按方块 id 写死分支。内置技能在 `IMPLEMENTED_SKILL_IDS` 登记；通用技能写在 `技能配置.txt`，只要按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在主程序实现并登记类型表，否则启动报错。
 3. 每个状态、每个主动技能都必须写 `polarity`（`bad` / `good` / `delay`），漏写或拼错启动即报中文错。
 4. 唯一入口：掉血走 `apply_damage_to_ball`；建/删绳子走 `create_rope` / `remove_rope`；改阵营走 `set_ball_team`；发充能球走 `produce_charge_balls`；日志复用四个公共零件。不要在各处重写一份。
 5. 图鉴字段顺序与数量固定；`"技能"` / `"特殊效果"` 写英文逗号分隔的 id（没有就写空串）；参战名单写 `("显示名字", (x, y), 'id')`，创建方块统一走 `创建球()`。
