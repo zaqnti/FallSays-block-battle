@@ -1052,14 +1052,140 @@ def has_skill(block_or_id, skill_id):
     return skill_id in block_skill_ids(block_or_id)
 
 
+# 新技能配置把参数放在“触发条件 / 效果”里；旧的主程序代码仍然按老键名读参数。
+# 这张表负责把新结构里的中文参数名映射回旧键名，get_skill() 返回的是“合并后的视图”，
+# 所以旧代码（skill["ice_slow_seconds"] 等）一行都不用改。
+_SKILL_EFFECT_PARAM_ALIASES = {
+    "冰冻": {"减速秒数": "ice_slow_seconds", "冰冻秒数": "freeze_seconds"},
+    "延长冰冻": {"延长秒数": "freeze_extend"},
+    "烧伤": {
+        "目标等级": "collide_burn_level", "目标层数": "collide_burn_stacks",
+        "自己等级": "self_burn_level", "自己层数": "self_burn_stacks",
+    },
+    "种火": {
+        "进入等级": "enter_burn_level", "进入层数": "enter_burn_stacks",
+        "贴图": "fire_zone_texture", "大小比例": "fire_zone_size_ratio",
+        "持续时间": "fire_zone_duration",
+        "撞墙半径倍数": "fire_zone_wall_radius_multiplier",
+        "撞墙持续时间倍数": "fire_zone_wall_duration_multiplier",
+    },
+    "生成电极": {
+        "半径": "radius", "阵营后缀": "faction_suffix",
+        "正极方块": "positive_block", "负极方块": "negative_block",
+    },
+    "产生充能球": {
+        "连锁概率": "trigger_chance", "额外蓝球概率": "indirect_chance",
+        "黄球最远距离": "yellow_max_distance",
+    },
+    "闪避": {"概率": "chance", "最多次数": "max_times", "护盾": "shield"},
+    "长大": {
+        "概率": "chance", "每次尺寸": "amount", "次数": "times",
+        "分裂冲刺速度": "child_speed_bonus", "冲刺衰减": "child_speed_decay",
+    },
+    "阵营增幅": {"触发数量": "milestone_count", "生命上限": "hp_bonus"},
+    "充能": {
+        "次数上限": "max_charge", "电荷": "pole_charge", "充满回血": "full_heal",
+        "方块id": "block_id", "集团上限": "spawn_group_limit",
+        "阵营上限": "spawn_faction_limit",
+        "最多直接负极": "max_direct_negatives", "负电荷上限": "negative_neg_limit",
+    },
+    "充能加成": {"持续时间": "duration"},
+    "电球": {
+        "伤害": "damage", "速度": "speed", "追踪秒数": "homing_seconds",
+        "半径": "radius", "连发惩罚秒数": "heat_seconds",
+        "连发失败概率": "heat_fail_chance",
+    },
+}
+
+# 有些旧参数其实属于“触发条件”（例如受击概率、产球后长大概率、阵营数量）。
+_SKILL_TRIGGER_PARAM_ALIASES = {
+    "受击": {"概率": "chance", "最多次数": "max_times"},
+    "产球后": {"概率": "chance"},
+    "阵营数量": {"数量": "milestone_count"},
+}
+
+# 通用技能只写“类型”时的默认参数（和 config 里内置技能的默认值保持一致）。
+_SKILL_EFFECT_PARAM_DEFAULTS = {
+    "冰冻": {"减速秒数": 5.0, "冰冻秒数": 3.0},
+    "烧伤": {"目标等级": 2, "目标层数": 2, "自己等级": 0, "自己层数": 2},
+    "种火": {
+        "进入等级": 1, "进入层数": 0,
+        "贴图": "effects/fire_zone.png",
+        "大小比例": 0.8, "持续时间": 4.8,
+        "撞墙半径倍数": 2.5, "撞墙持续时间倍数": 1.5,
+    },
+}
+
+_SKILL_VIEW_CACHE = {}
+
+
+def _as_skill_entries(value):
+    """把“触发条件/效果/特殊效果”统一成列表：允许只写一个字典，也允许写列表。"""
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    return []
+
+
+def _skill_view(skill_id):
+    """
+    把 config.SKILL_DEFS[skill_id] 转成“旧代码能直接读”的扁平视图：
+
+        · 原有键（display_name / description / polarity / 触发条件 / 效果 ...）全部保留；
+        · 把「效果」里每个参数按 _SKILL_EFFECT_PARAM_ALIASES 映射成旧键名；
+        · 把「触发条件」里“等待”的时间映射成旧键名 interval。
+    这样设置文件可以只写新结构，旧战斗代码仍然照常工作。
+    """
+    source = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(source, dict):
+        return source
+    cached = _SKILL_VIEW_CACHE.get(skill_id)
+    if cached is not None and cached[0] is source:
+        return cached[1]
+    view = dict(source)
+    triggers = _as_skill_entries(source.get("触发条件"))
+    if triggers:
+        for trigger in triggers:
+            if not isinstance(trigger, dict):
+                continue
+            params = trigger.get("参数", {})
+            if not isinstance(params, dict):
+                continue
+            if trigger.get("类型") == "等待" and "时间" in params:
+                view["interval"] = params["时间"]
+            for source_key, legacy_key in _SKILL_TRIGGER_PARAM_ALIASES.get(
+                    trigger.get("类型"), {}).items():
+                if source_key in params:
+                    view[legacy_key] = params[source_key]
+    effects = _as_skill_entries(source.get("效果"))
+    if effects:
+        for effect in effects:
+            if not isinstance(effect, dict):
+                continue
+            effect_type = effect.get("类型")
+            params = effect.get("参数", {})
+            if not isinstance(params, dict):
+                continue
+            defaults = _SKILL_EFFECT_PARAM_DEFAULTS.get(effect_type, {})
+            for source_key, legacy_key in _SKILL_EFFECT_PARAM_ALIASES.get(
+                    effect_type, {}).items():
+                if source_key in params:
+                    view[legacy_key] = params[source_key]
+                elif source_key in defaults:
+                    view[legacy_key] = defaults[source_key]
+    _SKILL_VIEW_CACHE[skill_id] = (source, view)
+    return view
+
+
 def get_skill(block_or_id, skill_id):
     """
-    取出这个方块某个技能的完整配置（config.SKILL_DEFS[skill_id]）。
+    取出这个方块某个技能的完整配置（config.SKILL_DEFS[skill_id] 的扁平视图）。
     没有这个技能时返回 None；有技能但图鉴里没登记时也返回 None（启动校验会提前拦住）。
     """
     if not has_skill(block_or_id, skill_id):
         return None
-    return config.SKILL_DEFS.get(skill_id)
+    return _skill_view(skill_id)
 
 
 def get_skill_param(block_or_id, skill_id, key, default=None):
@@ -1135,9 +1261,9 @@ def is_charge_pole(block_or_id):
 
 
 def has_collision_skill(block_or_id):
-    """这个方块有没有"撞到别人时主动施展"的技能。"""
-    return any(has_skill(block_or_id, skill_id) for skill_id in (
-        "apply_freeze", "apply_burn", "plant_fire"))
+    """这个方块有没有“撞到别人时主动施展”的技能（按技能的触发条件判断）。"""
+    return skill_has_trigger(block_or_id, "碰撞") or skill_has_trigger(
+        block_or_id, "同队碰撞")
 
 
 def pole_skill_for(block_or_id):
@@ -1151,7 +1277,7 @@ def pole_skill_for(block_or_id):
 
 def pole_block_id(pole_skill):
     """充能技能对应的图鉴方块 id（例如 charge_positive → block_positive）。"""
-    return config.SKILL_DEFS.get(pole_skill, {}).get("block_id", pole_skill)
+    return _skill_view(pole_skill).get("block_id", pole_skill)
 
 
 def pole_tag(pole_skill):
@@ -1867,16 +1993,24 @@ def validate_polarity_settings():
         raise ValueError("\n".join(errors))
 
 
+def _is_cjk_char(ch):
+    """是不是一个常用汉字（允许技能名直接写中文）。"""
+    return "\u4e00" <= ch <= "\u9fff"
+
+
 def _is_valid_skill_id(skill_id):
     """
-    判断一个技能 id 是否符合命名规范：
-    只能用小写英文字母、数字和下划线（符号只能用 _），并且必须以小写字母开头。
+    判断一个技能/效果 id 是否符合命名规范：
+    可以用小写英文字母、数字、下划线和汉字；英文开头时必须以小写字母开头。
+    这样既能保留旧的 apply_freeze，也能让设置文件直接写“回血”这种中文技能名。
     """
     if not isinstance(skill_id, str) or not skill_id:
         return False
-    if skill_id[0] not in "abcdefghijklmnopqrstuvwxyz":
+    first = skill_id[0]
+    if not (first in "abcdefghijklmnopqrstuvwxyz" or _is_cjk_char(first)):
         return False
-    return all(ch in "abcdefghijklmnopqrstuvwxyz0123456789_" for ch in skill_id)
+    return all(ch in "abcdefghijklmnopqrstuvwxyz0123456789_" or _is_cjk_char(ch)
+               for ch in skill_id)
 
 
 # ---------- 技能前置 / 冲突规则（启动校验用） ----------
@@ -1901,13 +2035,12 @@ SKILL_CONFLICT_GROUPS = (
 # “创建时把方块替换掉”的技能：它和同方块的其它技能/特殊效果不能共存。
 EXCLUSIVE_SKILLS = ("spawn_electrode",)
 
-# ---------- 已实现技能 / 特殊效果登记表 ----------
-# 作用：config.SKILL_DEFS / config.EFFECT_DEFS 里的每个 id 都必须在这两张表里，
-# 否则启动校验会报“登记了但主程序没有实现”。新增技能/效果时：
-#   1. 在 config 里登记；
-#   2. 在主程序里写真正的效果；
-#   3. 把 id 和实现位置补到下面这张表。
-# 这里只是“实现登记”，不存参数；参数仍然在 SKILL_DEFS / EFFECT_DEFS。
+# ---------- 内置技能 / 特殊效果登记表 ----------
+# 作用：
+#   · IMPLEMENTED_SKILL_IDS = 主程序里有专用实现的内置技能；
+#     不在表里的技能只要写齐“触发条件 / 效果”，就由通用技能引擎执行（不需要改主程序）。
+#   · IMPLEMENTED_EFFECT_IDS = 方块 "特殊效果" 字段里的被动效果，仍然必须有专用实现。
+# 新增内置技能时才需要补 IMPLEMENTED_SKILL_IDS；新增通用技能只写 config。
 IMPLEMENTED_SKILL_IDS = {
     "apply_freeze": "apply_ice_status（碰撞时施加冰-减速/冰冻）",
     "extend_freeze": "碰撞段的延长冰冻分支",
@@ -1931,25 +2064,74 @@ IMPLEMENTED_EFFECT_IDS = {
 }
 
 
+def is_builtin_skill(skill_id):
+    """这个技能是不是主程序里有专用实现的内置技能（不是通用技能）。"""
+    return skill_id in IMPLEMENTED_SKILL_IDS
+
+
 def collect_implementation_errors():
     """
-    收集“只登记、没实现”的技能/特殊效果。
+    收集方块“特殊效果”字段里“只登记、没实现”的被动效果。
 
-    规则：SKILL_DEFS / EFFECT_DEFS 里出现的每个 id，都必须在
-    IMPLEMENTED_SKILL_IDS / IMPLEMENTED_EFFECT_IDS 里登记过；
-    否则说明 config 里加了一个主程序根本不认识的 id，启动时报错。
+    技能不在这里检查：不在 IMPLEMENTED_SKILL_IDS 里的技能，只要写齐
+    “触发条件 / 效果”，就是通用技能，由通用引擎执行；没写齐会在 schema 校验里报错。
     """
     errors = []
-    for skill_id in config.SKILL_DEFS:
-        if skill_id not in IMPLEMENTED_SKILL_IDS:
-            errors.append(
-                "config.SKILL_DEFS 登记了技能 id“{}”，但主程序没有实现。".format(skill_id))
     for effect_id in config.EFFECT_DEFS:
         if effect_id not in IMPLEMENTED_EFFECT_IDS:
             errors.append(
                 "config.EFFECT_DEFS 登记了特殊效果 id“{}”，但主程序没有实现。".format(
                     effect_id))
     return errors
+
+
+# ---------- 技能 schema（触发条件 / 效果 / 特殊效果） ----------
+SKILL_TRIGGER_TYPES = (
+    "碰撞", "同队碰撞", "撞墙", "等待", "受击", "创建",
+    "接球", "充满", "产球后", "阵营数量", "烧伤达标",
+)
+SKILL_EFFECT_TYPES = (
+    "冰冻", "延长冰冻", "烧伤", "种火", "烈焰升级", "生成电极",
+    "产生充能球", "闪避", "长大", "阵营增幅", "充能", "充能加成",
+    "电球", "回复", "伤害", "施加状态",
+)
+SKILL_SPECIAL_EFFECT_TYPES = ("绑定",)
+# 通用引擎目前真正接上的触发/效果；内置技能可以用全部类型。
+GENERIC_TRIGGER_TYPES = ("等待", "碰撞", "撞墙")
+GENERIC_EFFECT_TYPES = ("回复", "伤害", "冰冻", "烧伤", "种火")
+
+
+def skill_triggers(skill_id):
+    """取一个技能的“触发条件”列表（没有就返回空列表）。"""
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return []
+    return _as_skill_entries(skill.get("触发条件"))
+
+
+def skill_effects(skill_id):
+    """取一个技能的“效果”列表（没有就返回空列表）。"""
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return []
+    return _as_skill_entries(skill.get("效果"))
+
+
+def skill_special_effects(skill_id):
+    """取一个技能的“特殊效果”列表（例如绑定；没有就返回空列表）。"""
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return []
+    return _as_skill_entries(skill.get("特殊效果"))
+
+
+def skill_has_trigger(block_or_id, trigger_type):
+    """这个方块拥有的技能里，有没有至少一个带指定触发条件的技能。"""
+    for skill_id in block_skill_ids(block_or_id):
+        for trigger in skill_triggers(skill_id):
+            if isinstance(trigger, dict) and trigger.get("类型") == trigger_type:
+                return True
+    return False
 
 
 def _skill_choice_text(group):
@@ -2003,9 +2185,87 @@ def _skill_combination_errors(block_id, skill_ids):
     return errors
 
 
+def _skill_schema_errors(skill_id, skill):
+    """
+    检查一个技能的“触发条件 / 效果 / 特殊效果”结构是否合法。
+
+    返回：中文错误字符串列表。
+    内置技能（IMPLEMENTED_SKILL_IDS 里的）可以用全部触发/效果类型；
+    通用技能只能用通用引擎已经接上的类型，避免“写了一个没人执行的效果”。
+    """
+    errors = []
+    builtin = is_builtin_skill(skill_id)
+
+    sections = (
+        ("触发条件", SKILL_TRIGGER_TYPES, GENERIC_TRIGGER_TYPES, "触发条件"),
+        ("效果", SKILL_EFFECT_TYPES, GENERIC_EFFECT_TYPES, "效果"),
+    )
+    for key, allowed_types, generic_types, label in sections:
+        raw_entries = skill.get(key)
+        entries = _as_skill_entries(raw_entries)
+        if not entries or not isinstance(raw_entries, (list, dict)):
+            errors.append(
+                "config.SKILL_DEFS[{}] 缺少非空的“{}”。".format(skill_id, key))
+            continue
+        for index, entry in enumerate(entries, 1):
+            if not isinstance(entry, dict):
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个{}不是字典。".format(
+                        skill_id, index, label))
+                continue
+            type_name = entry.get("类型")
+            if not isinstance(type_name, str) or not type_name.strip():
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个{}缺少“类型”。".format(
+                        skill_id, index, label))
+                continue
+            if type_name not in allowed_types:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的{}类型“{}”不认识。".format(
+                        skill_id, label, type_name))
+            elif not builtin and type_name not in generic_types:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的{}类型“{}”目前只支持内置技能，"
+                    "通用技能不能使用。".format(skill_id, label, type_name))
+            params = entry.get("参数", {})
+            if params is not None and not isinstance(params, dict):
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个{}的“参数”必须是字典。".format(
+                        skill_id, index, label))
+
+    special = skill.get("特殊效果")
+    if special is not None:
+        special_entries = _as_skill_entries(special)
+        if not isinstance(special, (list, dict)):
+            errors.append(
+                "config.SKILL_DEFS[{}] 的“特殊效果”必须是字典或列表。".format(skill_id))
+        else:
+            for index, entry in enumerate(special_entries, 1):
+                if not isinstance(entry, dict):
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的第 {} 个特殊效果不是字典。".format(
+                            skill_id, index))
+                    continue
+                type_name = entry.get("类型")
+                if not isinstance(type_name, str) or not type_name.strip():
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的第 {} 个特殊效果缺少“类型”。".format(
+                            skill_id, index))
+                elif type_name not in SKILL_SPECIAL_EFFECT_TYPES:
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的特殊效果类型“{}”不认识。".format(
+                            skill_id, type_name))
+                params = entry.get("参数", {})
+                if params is not None and not isinstance(params, dict):
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的第 {} 个特殊效果的“参数”必须是字典。".format(
+                            skill_id, index))
+    return errors
+
+
 def collect_skill_errors():
     """
-    收集 config.py 里所有技能登记、格式、互斥、前置技能的错误。
+    收集 config.py 里所有技能登记、schema、格式、互斥、前置技能的错误。
 
     返回：中文错误字符串列表；没有错误返回空列表。
     """
@@ -2013,8 +2273,8 @@ def collect_skill_errors():
     for skill_id, skill in config.SKILL_DEFS.items():
         if not _is_valid_skill_id(skill_id):
             errors.append(
-                "config.SKILL_DEFS 里的技能 id“{}”不合法：只能用小写英文字母、"
-                "数字和下划线，且必须以小写字母开头。".format(skill_id))
+                "config.SKILL_DEFS 里的技能 id“{}”不合法：只能用小写英文字母、汉字、"
+                "数字和下划线；英文开头时必须以小写字母开头。".format(skill_id))
         if not isinstance(skill, dict):
             errors.append("config.SKILL_DEFS[{}] 必须是一个字典。".format(skill_id))
             continue
@@ -2023,8 +2283,9 @@ def collect_skill_errors():
             if not isinstance(value, str) or not value.strip():
                 errors.append(
                     "config.SKILL_DEFS[{}] 缺少非空的 {}。".format(skill_id, field))
+        errors.extend(_skill_schema_errors(skill_id, skill))
 
-    # 几个"有实际逻辑"的技能必须带齐参数；缺了会在战斗里悄悄用默认值
+    # 内置技能的旧代码仍按老键名读参数；用扁平视图检查这些键有没有被新结构漏掉
     required_params = {
         "apply_freeze": ("polarity", "ice_slow_seconds", "freeze_seconds"),
         "extend_freeze": ("polarity", "freeze_extend"),
@@ -2056,7 +2317,7 @@ def collect_skill_errors():
     for skill_id, fields in required_params.items():
         if skill_id not in config.SKILL_DEFS:
             continue            # 没登记这个技能就不要求参数；方块引用它时会另外报错
-        skill = config.SKILL_DEFS[skill_id]
+        skill = _skill_view(skill_id)
         if not isinstance(skill, dict):
             continue
         for field in fields:
@@ -2074,7 +2335,7 @@ def collect_skill_errors():
         "charge_negative": (("block_id", "charge_negative", "负极"),),
     }
     for skill_id, field_specs in reference_specs.items():
-        skill = config.SKILL_DEFS.get(skill_id)
+        skill = _skill_view(skill_id)
         if not isinstance(skill, dict):
             continue
         for field, required_skill, pole_name in field_specs:
@@ -2104,7 +2365,7 @@ def collect_skill_errors():
                     "config.SKILL_DEFS[{}] 的 {} 指向的 {} 不是{}（缺少 {} 技能）。".format(
                         skill_id, field, target_block, pole_name, required_skill))
 
-    spawn_skill = config.SKILL_DEFS.get("spawn_electrode")
+    spawn_skill = _skill_view("spawn_electrode")
     if isinstance(spawn_skill, dict):
         if "faction_suffix" in spawn_skill and not isinstance(
                 spawn_skill.get("faction_suffix"), str):
@@ -2141,8 +2402,8 @@ def collect_skill_errors():
         for skill_id in parts:
             if not _is_valid_skill_id(skill_id):
                 errors.append(
-                    "config.小球图鉴[{}] 的技能 id“{}”不合法：只能用小写英文字母、"
-                    "数字和下划线，且必须以小写字母开头。".format(block_id, skill_id))
+                    "config.小球图鉴[{}] 的技能 id“{}”不合法：只能用小写英文字母、汉字、"
+                    "数字和下划线；英文开头时必须以小写字母开头。".format(block_id, skill_id))
                 continue
             if skill_id in seen:
                 errors.append(
@@ -2159,7 +2420,7 @@ def collect_skill_errors():
         # spawn_electrode 不能指向方块自己，也不能指向另一个 spawn_electrode 方块
         # （都会无限递归）。
         if "spawn_electrode" in valid_skill_ids:
-            spawn_skill = config.SKILL_DEFS.get("spawn_electrode")
+            spawn_skill = _skill_view("spawn_electrode")
             if isinstance(spawn_skill, dict):
                 for field, pole_name in (("positive_block", "正极"),
                                          ("negative_block", "负极")):
@@ -2198,8 +2459,8 @@ def collect_effect_errors():
     for effect_id, effect in config.EFFECT_DEFS.items():
         if not _is_valid_skill_id(effect_id):
             errors.append(
-                "config.EFFECT_DEFS 里的特殊效果 id“{}”不合法：只能用小写英文字母、"
-                "数字和下划线，且必须以小写字母开头。".format(effect_id))
+                "config.EFFECT_DEFS 里的特殊效果 id“{}”不合法：只能用小写英文字母、汉字、"
+                "数字和下划线；英文开头时必须以小写字母开头。".format(effect_id))
         if not isinstance(effect, dict):
             errors.append("config.EFFECT_DEFS[{}] 必须是一个字典。".format(effect_id))
             continue
@@ -2248,8 +2509,8 @@ def collect_effect_errors():
         for effect_id in parts:
             if not _is_valid_skill_id(effect_id):
                 errors.append(
-                    "config.小球图鉴[{}] 的特殊效果 id“{}”不合法：只能用小写英文字母、"
-                    "数字和下划线，且必须以小写字母开头。".format(block_id, effect_id))
+                    "config.小球图鉴[{}] 的特殊效果 id“{}”不合法：只能用小写英文字母、汉字、"
+                    "数字和下划线；英文开头时必须以小写字母开头。".format(block_id, effect_id))
                 continue
             if effect_id in seen:
                 errors.append(
@@ -2268,6 +2529,66 @@ def _field_ids(raw):
     if not isinstance(raw, str):
         return []
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _resolve_binding_block(value):
+    """把绑定参数里的方块名解析成方块 id：支持中文名（BLOCK_DISPLAY_NAMES）或直接写 id。"""
+    if not isinstance(value, str):
+        return None
+    if value in config.小球图鉴:
+        return value
+    for block_id, display_name in getattr(config, "BLOCK_DISPLAY_NAMES", {}).items():
+        if display_name == value:
+            return block_id
+    return None
+
+
+def collect_skill_binding_errors():
+    """
+    收集技能“特殊效果 → 绑定”与佩戴方块不匹配的错误。
+
+    绑定参数可以写一个方块名/id，也可以写多个（列表）；支持 config.BLOCK_DISPLAY_NAMES
+    里的中文名，也支持直接写方块 id。
+    """
+    errors = []
+    for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            continue
+        for skill_id in _field_ids(block.get("技能", "")):
+            if skill_id not in config.SKILL_DEFS:
+                continue
+            for special in skill_special_effects(skill_id):
+                if not isinstance(special, dict) or special.get("类型") != "绑定":
+                    continue
+                params = special.get("参数", {})
+                allowed = params.get("绑定") if isinstance(params, dict) else None
+                if isinstance(allowed, str):
+                    allowed = [allowed]
+                elif isinstance(allowed, (list, tuple)):
+                    allowed = list(allowed)
+                else:
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的绑定参数缺失或格式不对。".format(skill_id))
+                    continue
+                valid_allowed = [x for x in allowed if isinstance(x, str)]
+                if not valid_allowed:
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的绑定参数里没有方块名。".format(skill_id))
+                    continue
+                resolved = []
+                for target_block in valid_allowed:
+                    resolved_block = _resolve_binding_block(target_block)
+                    if resolved_block is None:
+                        errors.append(
+                            "config.SKILL_DEFS[{}] 绑定到不存在的方块“{}”。".format(
+                                skill_id, target_block))
+                    else:
+                        resolved.append(resolved_block)
+                if resolved and block_id not in resolved:
+                    errors.append(
+                        "config.小球图鉴[{}] 不能佩戴技能“{}”：该技能绑定给 {}。".format(
+                            block_id, skill_id, "、".join(valid_allowed)))
+    return errors
 
 
 def collect_cross_field_errors():
@@ -2312,6 +2633,7 @@ def collect_config_errors():
         collect_skill_errors,
         collect_effect_errors,
         collect_implementation_errors,
+        collect_skill_binding_errors,
         collect_cross_field_errors,
     )
     for collector in collectors:
@@ -2574,32 +2896,33 @@ def do_freeze(ball, seconds, prev_speed):
     })
 
 
-def apply_ice_status(hit_ball, ice_block):
+def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=None):
     """
-    拥有 apply_freeze 技能的方块（现在以"状态"的方式施加效果）：
+    给目标施加“冰-减速/冰冻”效果。
+
+    两种调用方式：
+        · 内置 apply_freeze 技能：不传秒数，从 get_skill(施术者, "apply_freeze") 读；
+        · 通用技能引擎的“冰冻”效果：直接把效果参数里的秒数传进来。
+
+    规则：
         - 撞到目标 → 给目标施加 xx 秒"冰-减速"状态；
         - 如果目标已经有"冰-减速"状态 → 先把它删掉，改而给目标施加 xx 秒"冰冻"；
         - 如果目标已经有"冰冻"状态 → 不再重复施加（已经被冻住的方块由碰撞代码
           里单独处理冻住时间延长）；
         - 目标拥有特殊效果 immune_freeze → 不会吃到状态。
-
-    数值分工（状态机制的核心）：
-        - 状态"持续多少秒"写在 apply_freeze 技能配置里（这里查），
-          由技能决定（限时状态的时长和施加者有关，状态本身不固定时长）；
-        - 状态"有什么效果"（减速比例、解冻伤害等）全部写在 config.STATUS_DEFS
-          的状态图鉴里，技能只负责"给谁、给多久"。
-
-    参数：
-        hit_ball  —— 被碰到的方块（要施加状态的那一个）
-        ice_block —— 冰冻方块本身（冰块自己不中招）
     """
     # 目标是否免疫冰冻：以特殊效果 "immune_freeze" 为准，不再看方块 id
     if has_effect(hit_ball, "immune_freeze"):
         return
-    # 施术者必须真的拥有 apply_freeze 技能；持续时间也从技能配置里读
+    # 内置技能从技能配置里读秒数；通用效果由调用方直接传入秒数
     skill = get_skill(ice_block, "apply_freeze")
-    if skill is None:
-        return
+    if ice_slow_seconds is None or freeze_seconds is None:
+        if skill is None:
+            return
+        if ice_slow_seconds is None:
+            ice_slow_seconds = skill.get("ice_slow_seconds", 5.0)
+        if freeze_seconds is None:
+            freeze_seconds = skill.get("freeze_seconds", 3.0)
     # 已经被冻住了：不重复生效（等冻住时间走完再说）
     if has_status(hit_ball, "frozen"):
         return
@@ -2610,11 +2933,11 @@ def apply_ice_status(hit_ball, ice_block):
         old_slow = get_status(hit_ball, "ice_slow")
         prev_speed = old_slow["params"].get("orig_speed", 0.0)
         remove_status(hit_ball, "ice_slow")
-        do_freeze(hit_ball, skill["freeze_seconds"], prev_speed)
+        do_freeze(hit_ball, freeze_seconds, prev_speed)
         # 作战记录：冰冻技能生效（从"冰-减速"升级成"冰冻"）
         battle_record_event("{} 再次撞中 {}：改判为**冰冻** {} 秒（冰-减速结束）".format(
             ice_block["display_name"], hit_ball["display_name"],
-            _br_number(skill["freeze_seconds"])))
+            _br_number(freeze_seconds)))
         return
     # 第一次被碰到 → 施加"冰-减速"状态
     # 先记下"被减速前"的速度大小，状态结束 / 解冻时用这个速度恢复
@@ -2623,7 +2946,7 @@ def apply_ice_status(hit_ball, ice_block):
     # 速度 × (1 - 减速比例)：比例 0.3 就是速度变成原来的 70%
     hit_ball["vx"] *= (1 - slow_def["slow_ratio"])
     hit_ball["vy"] *= (1 - slow_def["slow_ratio"])
-    set_status(hit_ball, "ice_slow", skill["ice_slow_seconds"], {
+    set_status(hit_ball, "ice_slow", ice_slow_seconds, {
         "orig_speed": current_speed,   # 减速前的速度大小（状态结束恢复用）
         "attack_mult": 1 - slow_def["attack_reduce_ratio"],  # 减速期间打出去的攻击力倍率
     })
@@ -2631,7 +2954,7 @@ def apply_ice_status(hit_ball, ice_block):
     battle_record_event(
         "{} 撞中 {}：{} 获得**冰-减速** {} 秒（速度 -{}%、攻击力 -{}%）".format(
             ice_block["display_name"], hit_ball["display_name"], hit_ball["display_name"],
-            _br_number(skill["ice_slow_seconds"]),
+            _br_number(ice_slow_seconds),
             _br_number(slow_def["slow_ratio"] * 100),
             _br_number(slow_def["attack_reduce_ratio"] * 100)))
 
@@ -3132,6 +3455,164 @@ def main():
                           "该状态不会出现在 buff栏。".format(sid, e))
             return tile_side, icons
 
+        # ---------- 通用技能引擎（触发条件 → 效果） ----------
+        # 内置技能（IMPLEMENTED_SKILL_IDS 里的）仍走主程序里的专用实现；
+        # 新技能只要不在内置表里、并且写齐“触发条件 / 效果”，就由下面这套逻辑执行。
+        # 这样普通方块也能只靠 config.py 获得技能，不需要按 id 写分支。
+        def generic_skill_ids(ball):
+            """这个方块身上由通用引擎执行的技能 id 列表。"""
+            return [skill_id for skill_id in block_skill_ids(ball)
+                    if not is_builtin_skill(skill_id)]
+
+        def _generic_choice_target(ball, effect, target, default="自己"):
+            """通用效果的目标：参数“目标”=自己/目标；没写时用 default。"""
+            params = effect.get("参数", {})
+            choice = params.get("目标", default) if isinstance(params, dict) else default
+            if choice == "目标" and target is not None:
+                return target
+            return ball
+
+        def _generic_number(params, key, default):
+            """从效果参数里取数字；写错时退回默认值，避免自定义技能把游戏弄崩。"""
+            try:
+                return float(params.get(key, default))
+            except (TypeError, ValueError):
+                return float(default)
+
+        def run_generic_effect(ball, skill_id, effect, target=None, context=None):
+            """执行通用技能的一条“效果”。"""
+            if not isinstance(effect, dict):
+                return
+            effect_type = effect.get("类型")
+            params = effect.get("参数", {})
+            if not isinstance(params, dict):
+                params = {}
+
+            if effect_type == "回复":
+                target_ball = _generic_choice_target(ball, effect, target)
+                if target_ball.get("hp", 0) <= 0:
+                    return
+                amount = max(0.0, _generic_number(params, "回复量", 5))
+                if amount <= 0:
+                    return
+                hp_before = target_ball["hp"]
+                target_ball["hp"] = min(target_ball["max_hp"],
+                                        target_ball["hp"] + amount)
+                battle_record_hp(
+                    target_ball, hp_before,
+                    "技能“{}”的回复效果".format(skill_id))
+            elif effect_type == "伤害":
+                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                amount = max(0.0, _generic_number(params, "伤害", 5))
+                if amount <= 0:
+                    return
+                hp_before = target_ball["hp"]
+                apply_damage_to_ball(
+                    target_ball, amount,
+                    "技能“{}”的伤害效果".format(skill_id), 小球列表)
+                battle_record_hp(
+                    target_ball, hp_before,
+                    "技能“{}”的伤害效果".format(skill_id))
+            elif effect_type == "冰冻":
+                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                if target_ball is None:
+                    return
+                apply_ice_status(
+                    target_ball, ball,
+                    _generic_number(params, "减速秒数", 5.0),
+                    _generic_number(params, "冰冻秒数", 3.0))
+            elif effect_type == "烧伤":
+                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                if target_ball is None:
+                    return
+                apply_burn(
+                    target_ball,
+                    _generic_number(params, "目标等级", 2),
+                    _generic_number(params, "目标层数", 2))
+                battle_record_event(
+                    "{} 的技能“{}”给 {} 叠加烧伤".format(
+                        ball["display_name"], skill_id, target_ball["display_name"]))
+            elif effect_type == "种火":
+                caster_cx = ball["x"] + ball["hitbox_width"] / 2.0
+                caster_cy = ball["y"] + ball["hitbox_height"] / 2.0
+                if isinstance(context, dict) and "x" in context and "y" in context:
+                    center_x, center_y = context["x"], context["y"]
+                elif target is not None:
+                    center_x = (caster_cx + target["x"] + target["hitbox_width"] / 2.0) / 2.0
+                    center_y = (caster_cy + target["y"] + target["hitbox_height"] / 2.0) / 2.0
+                else:
+                    center_x, center_y = caster_cx, caster_cy
+                spawn_fire_zone(ball, center_x, center_y, False, skill_id)
+            elif effect_type == "施加状态":
+                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                status_id = params.get("状态")
+                if not isinstance(status_id, str) or status_id not in config.STATUS_DEFS:
+                    return
+                seconds = _generic_number(params, "秒数", 3)
+                set_status(target_ball, status_id, seconds)
+                battle_record_event(
+                    "{} 的技能“{}”给 {} 施加状态 {}".format(
+                        ball["display_name"], skill_id,
+                        target_ball["display_name"], status_id))
+
+        def _generic_trigger_matches(ball, trigger, target):
+            """通用触发条件的附加限制（目标=非队友/队友/已冰冻）。"""
+            if not isinstance(trigger, dict):
+                return False
+            params = trigger.get("参数", {})
+            if not isinstance(params, dict) or target is None:
+                return True
+            choice = params.get("目标")
+            if choice == "非队友":
+                return not (ball["team"] is not None
+                            and ball["team"] == target["team"])
+            if choice == "队友":
+                return ball["team"] is not None and ball["team"] == target["team"]
+            if choice == "已冰冻":
+                return has_status(target, "frozen")
+            return True
+
+        def run_generic_trigger(ball, trigger_type, target=None, context=None):
+            """让方块身上所有通用技能的指定触发条件执行一次对应的效果。"""
+            if ball.get("hp", 0) <= 0:
+                return
+            for skill_id in generic_skill_ids(ball):
+                for trigger in skill_triggers(skill_id):
+                    if not isinstance(trigger, dict):
+                        continue
+                    if trigger.get("类型") != trigger_type:
+                        continue
+                    if not _generic_trigger_matches(ball, trigger, target):
+                        continue
+                    # 通用碰撞/撞墙技能也遵守冰冻门槛：有 polarity 且不是 bad 时，
+                    # 冻住期间这个技能不施展（没有 polarity 的通用技能不受影响）。
+                    if (trigger_type in ("碰撞", "撞墙")
+                            and frozen_blocks_skill(ball, skill_id)):
+                        continue
+                    for effect in skill_effects(skill_id):
+                        run_generic_effect(ball, skill_id, effect, target, context)
+
+        def update_generic_wait(ball, dt):
+            """通用技能的“等待”触发：每个技能各自计时，到点执行一次效果。"""
+            if ball.get("hp", 0) <= 0:
+                return
+            for skill_id in generic_skill_ids(ball):
+                triggers = skill_triggers(skill_id)
+                for index, trigger in enumerate(triggers):
+                    if not isinstance(trigger, dict) or trigger.get("类型") != "等待":
+                        continue
+                    params = trigger.get("参数", {})
+                    interval = _generic_number(params, "时间", 3.0)
+                    if interval <= 0:
+                        continue
+                    key = (skill_id, index)
+                    timer = ball["skill_timers"].get(key, 0.0) + dt
+                    if timer >= interval:
+                        timer -= interval
+                        for effect in skill_effects(skill_id):
+                            run_generic_effect(ball, skill_id, effect, None)
+                    ball["skill_timers"][key] = timer
+
         def 创建球(显示名字, 坐标x, 坐标y, 球id, hp_bonus=0):
             """
             按图鉴属性在指定位置新建一个方块，并放进 小球列表。
@@ -3482,6 +3963,8 @@ def main():
                 "pending_effects": [],
                 "pending_heal_hp": 0.0,
                 "pending_skills": [],
+                # 通用技能“等待”触发的计时器：键 = (技能名, 触发条件在列表里的序号)
+                "skill_timers": {},
                 # 正极方块专属：被冻住期间"充满"欠下的"集团回血"次数。
                 # 冻住时充满一次就 +1，解冻那一刻由 step_physics 的解冻分支
                 # 一次性补做（和负极方块"充满回血"同一种"冻结结束后生效"处理）。
@@ -3617,7 +4100,7 @@ def main():
                 1. **电集团内**同极方块的数量 < 上限；
                 2. **场上存活的友方**同极方块的数量 < 上限。
             """
-            pole_def = config.SKILL_DEFS.get(pole_skill, {})
+            pole_def = _skill_view(pole_skill) or {}
             group_limit = pole_def.get("spawn_group_limit", 0)
             faction_limit = pole_def.get("spawn_faction_limit", 0)
             # 判定 1：电集团内（只算导线连着的这一团）同极方块的数量
@@ -3681,7 +4164,7 @@ def main():
             for pole_skill, bonus_skill in (
                     ("charge_positive", "faction_hp_bonus_positive"),
                     ("charge_negative", "faction_hp_bonus_negative")):
-                bonus_def = config.SKILL_DEFS.get(bonus_skill, {})
+                bonus_def = _skill_view(bonus_skill) or {}
                 count_needed = bonus_def.get("milestone_count", 0)
                 hp_bonus = bonus_def.get("hp_bonus", 0)
                 tag = pole_tag(pole_skill)
@@ -3781,9 +4264,8 @@ def main():
             if parent["team"] is None:
                 # 母体没有阵营：现造一个"只属于它们俩"的隐藏电极阵营。
                 # 唯一 id 用新方块的 id 当后缀（和 创建球 里生成一对极方块时同一套做法）。
-                faction_suffix = config.SKILL_DEFS.get(
-                    "spawn_electrode", {}).get(
-                        "faction_suffix", config.ELECTRODE_FACTION_SUFFIX)
+                faction_suffix = (_skill_view("spawn_electrode") or {}).get(
+                    "faction_suffix", config.ELECTRODE_FACTION_SUFFIX)
                 faction_name = base_name + faction_suffix
                 faction_key = faction_name + "#" + str(id(clone))
                 for ball in (parent, clone):
@@ -4410,6 +4892,8 @@ def main():
             # ---- 移动所有方块 ----
             # 对名单里的每一个方块做同样的事：移动、撞墙、停下
             for 球 in 小球列表:
+                # ---- 通用技能的“等待”触发：每个技能自己的计时器 ----
+                update_generic_wait(球, dt)
                 # ---- 状态机制：限时状态的计时（每步先检查，再移动） ----
                 # 每个方块可能带着"冰-减速"或"冰冻"状态（由模块开头的
                 # apply_ice_status 施加）。状态的剩余秒数存在 状态实例 的
@@ -4691,6 +5175,18 @@ def main():
                 was_touching = wall_touch_state.get(id(球), False)
                 if touching and not was_touching:
                     nudge_axis_aligned_direction(球)
+                    contact_x = 球["x"] + 球["hitbox_width"] / 2.0
+                    contact_y = 球["y"] + 球["hitbox_height"] / 2.0
+                    if hit_left:
+                        contact_x = 活动范围.left
+                    elif hit_right:
+                        contact_x = 活动范围.right
+                    if hit_top:
+                        contact_y = 活动范围.top
+                    elif hit_bottom:
+                        contact_y = 活动范围.bottom
+                    run_generic_trigger(球, "撞墙", context={
+                        "x": contact_x, "y": contact_y})
                 # 记下这一步的贴墙状态，供下一物理步判断"是不是刚撞上"
                 wall_touch_state[id(球)] = touching
 
@@ -5031,6 +5527,12 @@ def main():
                                         a["display_name"], b["display_name"]))
                             else:
                                 apply_collision_skill(a, b)  # b 施术，对 a 生效
+                        # 通用技能引擎：内置技能走上面的专用实现，通用技能在这里按
+                        # “碰撞”触发条件执行自己的效果；闪避成功的一方不挨技能。
+                        if not b_dodged:
+                            run_generic_trigger(a, "碰撞", b)
+                        if not a_dodged:
+                            run_generic_trigger(b, "碰撞", a)
                     # 记下这一步的叠着状态，供下一物理步判断用
                     碰撞状态[pair_key] = colliding_now
 
@@ -5276,7 +5778,8 @@ def main():
         # 阵营键用 球["team"]，没阵营的用字符串 "无阵营" 代替（字典键要能哈希）。
         milestone_bonus = {}
 
-        def spawn_fire_zone(creator, center_x, center_y, from_wall):
+        def spawn_fire_zone(creator, center_x, center_y, from_wall,
+                           skill_id="plant_fire"):
             """
             在指定位置种下一团地面火焰（火焰区），并给它倒计时（到时间就熄灭）。
 
@@ -5285,6 +5788,8 @@ def main():
                              同队伍的方块不会触发火焰效果）
                 center_x  —— 火焰区圆心的显示坐标 x（窗口坐标系）
                 center_y  —— 火焰区圆心的显示坐标 y
+                skill_id  —— 用哪个技能的效果参数（默认内置 plant_fire；
+                             通用技能的“种火”效果会传自己的技能名）
                 from_wall —— True = 这是火焰方块"撞到墙壁"时留下的火焰区：
                              半径 × fire_zone_wall_radius_multiplier（默认 2.5），
                              持续时间 × fire_zone_wall_duration_multiplier（默认 1.5）；
@@ -5296,7 +5801,7 @@ def main():
                 直径比火方块小，所以是一团"较小的"圆形火）
             """
             nonlocal fire_zone_texture_raw   # 允许修改 main() 里的原始贴图变量
-            skill = get_skill(creator, "plant_fire")
+            skill = get_skill(creator, skill_id)
             if skill is None:
                 return
             # 第一团火需要时再加载原始贴图（懒加载），以后直接用缓存的
