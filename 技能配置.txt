@@ -7,7 +7,29 @@
 #   condition: wait / collision / wall_hit
 #   effect:    heal / damage / freeze / burn / plant_fire
 #   special:   bind
+#   parameter: target_selector（复杂参数：选择目标）
 #
+# parameter: "别名" 用来把复杂的参数选择规则取一个短名字；
+# 技能效果里写 target: "别名" 就会按这个别名去选目标。
+# 可用字段和可选值见 parameter_types.py 和 help.md。
+
+parameter: "self_target", {
+    type: "target_selector",
+    {
+        mode: "self"
+    }
+},
+
+# 复杂一点的例子：最近的敌方方块（max_distance 也可以填数字，0 = 不限距离）。
+# parameter: "nearest_enemy", {
+#     type: "target_selector",
+#     {
+#         mode: "nearest",
+#         team: "enemy",
+#         max_distance: 0
+#     }
+# },
+
 # 示例：每 4 秒回复 6 点生命，只有火焰方块能佩戴。
 # 把这个技能名写进方块的 "技能" 字段即可，例如：
 #   "技能": "apply_burn,plant_fire,flame_upgrade,rehealth",
@@ -25,7 +47,7 @@ skill: "rehealth", {
         type: "heal",
         {
             amount: 6,
-            target: "self"
+            target: "self_target"
         }
     },
     special: {

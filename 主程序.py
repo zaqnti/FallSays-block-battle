@@ -253,6 +253,7 @@ import traceback    # traceback 模块：出错时把"哪一行出错、怎么�
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config       # config 模块：所有能调的数值都在这个文件里
+import parameter_types  # 复杂参数的“类型模板/别名”解析
 import ptext        # ptext 模块：画文字的库（自动缓存、对齐、阴影，替代手写字体渲染）
 
 # ---------- 系统字体兼容修复 ----------
@@ -3464,10 +3465,15 @@ def main():
             return [skill_id for skill_id in block_skill_ids(ball)
                     if not is_builtin_skill(skill_id)]
 
-        def _generic_choice_target(ball, effect, target, default="自己"):
-            """通用效果的目标：参数“目标”=自己/目标；没写时用 default。"""
-            params = effect.get("参数", {})
+        def _generic_choice_target(ball, effect, target, default="自己", params=None):
+            """通用效果的目标：固定值、参数别名解析出的方块，或没写时的默认值。"""
+            if params is None:
+                params = effect.get("参数", {})
             choice = params.get("目标", default) if isinstance(params, dict) else default
+            if isinstance(choice, dict):
+                return choice        # 参数别名已经解析成方块
+            if choice is None:
+                return None          # 别名解析不到目标（例如场上没有符合条件的方块）
             if choice == "目标" and target is not None:
                 return target
             return ball
@@ -3479,6 +3485,17 @@ def main():
             except (TypeError, ValueError):
                 return float(default)
 
+        def _resolve_generic_params(ball, target, params):
+            """把效果参数里的 parameter 别名解析成具体值；普通参数原样保留。"""
+            aliases = getattr(config, "PARAMETER_ALIASES", {})
+            if not aliases or not isinstance(params, dict):
+                return params
+            resolved = {}
+            for key, value in params.items():
+                resolved[key] = parameter_types.resolve_parameter_value(
+                    value, ball, target, 小球列表, aliases)
+            return resolved
+
         def run_generic_effect(ball, skill_id, effect, target=None, context=None):
             """执行通用技能的一条“效果”。"""
             if not isinstance(effect, dict):
@@ -3487,10 +3504,11 @@ def main():
             params = effect.get("参数", {})
             if not isinstance(params, dict):
                 params = {}
+            params = _resolve_generic_params(ball, target, params)
 
             if effect_type == "回复":
-                target_ball = _generic_choice_target(ball, effect, target)
-                if target_ball.get("hp", 0) <= 0:
+                target_ball = _generic_choice_target(ball, effect, target, params=params)
+                if target_ball is None or target_ball.get("hp", 0) <= 0:
                     return
                 amount = max(0.0, _generic_number(params, "回复量", 5))
                 if amount <= 0:
@@ -3502,7 +3520,9 @@ def main():
                     target_ball, hp_before,
                     "技能“{}”的回复效果".format(skill_id))
             elif effect_type == "伤害":
-                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                target_ball = _generic_choice_target(ball, effect, target, "目标", params=params)
+                if target_ball is None or target_ball.get("hp", 0) <= 0:
+                    return
                 amount = max(0.0, _generic_number(params, "伤害", 5))
                 if amount <= 0:
                     return
@@ -3514,7 +3534,7 @@ def main():
                     target_ball, hp_before,
                     "技能“{}”的伤害效果".format(skill_id))
             elif effect_type == "冰冻":
-                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                target_ball = _generic_choice_target(ball, effect, target, "目标", params=params)
                 if target_ball is None:
                     return
                 apply_ice_status(
@@ -3522,7 +3542,7 @@ def main():
                     _generic_number(params, "减速秒数", 5.0),
                     _generic_number(params, "冰冻秒数", 3.0))
             elif effect_type == "烧伤":
-                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                target_ball = _generic_choice_target(ball, effect, target, "目标", params=params)
                 if target_ball is None:
                     return
                 apply_burn(
@@ -3544,7 +3564,9 @@ def main():
                     center_x, center_y = caster_cx, caster_cy
                 spawn_fire_zone(ball, center_x, center_y, False, skill_id)
             elif effect_type == "施加状态":
-                target_ball = _generic_choice_target(ball, effect, target, "目标")
+                target_ball = _generic_choice_target(ball, effect, target, "目标", params=params)
+                if target_ball is None:
+                    return
                 status_id = params.get("状态")
                 if not isinstance(status_id, str) or status_id not in config.STATUS_DEFS:
                     return

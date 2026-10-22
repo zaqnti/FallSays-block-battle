@@ -28,6 +28,8 @@
 
 import os
 
+import parameter_types
+
 
 # ---------- 英文写法 → 内部中文类型 ----------
 CONDITION_TYPES = {
@@ -267,27 +269,36 @@ class Parser:
 
     def parse_document(self):
         skills = {}
+        parameters = {}
         while self.peek().kind != "EOF":
             if self.accept(","):
                 continue
-            if self.peek().kind != "IDENT" or self.peek().value != "skill":
-                raise ParseError(self.peek().line, "这里应该写 skill: \"技能名\" { ... }")
+            token = self.peek()
+            if token.kind != "IDENT" or token.value not in ("skill", "parameter"):
+                raise ParseError(token.line, "这里应该写 skill: 或 parameter:")
             self.next()
-            self.expect(":", "skill 后面应该写冒号")
+            self.expect(":", "{} 后面应该写冒号".format(token.value))
             name_token = self.peek()
             if name_token.kind not in ("STRING", "IDENT"):
-                raise ParseError(name_token.line, "skill 后面应该写技能名")
+                raise ParseError(name_token.line, "{} 后面应该写名字".format(token.value))
             self.next()
             name = str(name_token.value)
             self.accept(",")
-            self.expect("{", "技能名后面应该写 {")
-            fields = self.parse_fields()
-            self.expect("}", "技能内容缺少结束的 }")
-            self.accept(",")
-            if name in skills:
-                raise ParseError(name_token.line, "技能“{}”重复了".format(name))
-            skills[name] = fields
-        return skills
+            if token.value == "skill":
+                self.expect("{", "技能名后面应该写 {")
+                fields = self.parse_fields()
+                self.expect("}", "技能内容缺少结束的 }")
+                self.accept(",")
+                if name in skills:
+                    raise ParseError(name_token.line, "技能“{}”重复了".format(name))
+                skills[name] = fields
+            else:
+                section = self.parse_section()
+                self.accept(",")
+                if name in parameters:
+                    raise ParseError(name_token.line, "参数别名“{}”重复了".format(name))
+                parameters[name] = section
+        return skills, parameters
 
     def parse_key(self):
         token = self.peek()
@@ -505,14 +516,35 @@ def build_skill(name, fields, errors):
 
 
 def parse_skills(text):
-    """解析技能文本，返回 (skills, errors)。有错误的技能不会放进 skills。"""
+    """
+    解析技能文本，返回 (skills, parameters, errors)。
+
+    skills      —— 技能名 → 内部技能结构；
+    parameters  —— 参数别名 → {"type": 正式类型 id, "params": 规范化参数}；
+    errors      —— 中文错误；有错误的技能/参数不会放进结果。
+    """
     skills = {}
+    parameters = {}
     errors = []
     try:
         parser = Parser(tokenize(text))
-        raw_skills = parser.parse_document()
+        raw_skills, raw_parameters = parser.parse_document()
     except ParseError as exc:
-        return {}, [str(exc)]
+        return {}, {}, [str(exc)]
+
+    for name, section in raw_parameters.items():
+        canonical_type, canonical_params, param_errors = parameter_types.validate_parameter(
+            section.get("type"), section.get("params", {}))
+        if param_errors:
+            for message in param_errors:
+                errors.append("参数别名“{}”（第 {} 行）：{}".format(
+                    name, section.get("line", 0), message))
+        else:
+            parameters[name] = {
+                "type": canonical_type,
+                "params": canonical_params,
+            }
+
     for name, fields in raw_skills.items():
         skill_errors = []
         skill = build_skill(name, fields, skill_errors)
@@ -520,15 +552,33 @@ def parse_skills(text):
             errors.extend(skill_errors)
         else:
             skills[name] = skill
-    return skills, errors
+
+    # 效果里的“目标”可以写固定值（自己/目标/...），也可以写 parameter 别名；
+    # 写错别名时要在启动阶段拦住，不能等到战斗里才悄悄变成默认自己。
+    for name, skill in skills.items():
+        for effect in skill.get("效果", []):
+            params = effect.get("参数", {})
+            target = params.get("目标") if isinstance(params, dict) else None
+            if isinstance(target, str):
+                if target in TARGET_VALUES:
+                    continue
+                if target not in parameters:
+                    errors.append(
+                        "技能“{}”的效果目标“{}”既不是自己/目标/非队友/队友/已冰冻，"
+                        "也不是 parameter 别名。".format(name, target))
+                elif parameters[target].get("type") != parameter_types.TARGET_SELECTOR:
+                    errors.append(
+                        "技能“{}”的效果目标别名“{}”不是 target_selector 类型。".format(
+                            name, target))
+    return skills, parameters, errors
 
 
 def load_skill_file(path):
     """读取技能配置文件；文件不存在时返回空结果（只用 config.py 里的内置技能）。"""
     if not path or not os.path.exists(path):
-        return {}, []
+        return {}, {}, []
     try:
         with open(path, "r", encoding="utf-8-sig") as handle:
             return parse_skills(handle.read())
     except Exception as exc:
-        return {}, ["读取技能配置文件失败：{}".format(exc)]
+        return {}, {}, ["读取技能配置文件失败：{}".format(exc)]
