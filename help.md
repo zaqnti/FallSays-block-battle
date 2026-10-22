@@ -83,6 +83,44 @@
 >
 > 技能名写进方块的 `"技能"` 字段，例如 `"技能": "apply_burn,plant_fire,flame_upgrade,rehealth"`。`技能配置.txt` 里已经带了这个 `rehealth` 示例，可以直接抄改。通用技能不需要改主程序；内置技能仍走专用实现。
 >
+> **复杂参数：先给参数起别名，再在效果里引用**
+>
+> 有些参数不是填一个固定值，而是“按规则选目标/选范围”这类会变化的东西。先在 `技能配置.txt` 里用 `parameter:` 定义一个短名字：
+>
+> ```text
+> parameter: "nearest_ally", {
+>     type: "target_selector",
+>     {
+>         mode: "nearest",
+>         team: "ally"
+>     }
+> },
+> ```
+>
+> 然后在效果里把 `target` 写成这个别名：
+>
+> ```text
+> effect: {
+>     type: "heal",
+>     {
+>         amount: 6,
+>         target: "nearest_ally"
+>     }
+> }
+> ```
+>
+> 这样 `nearest_ally` 就代替了“选择最近的友方方块”这条复杂规则；每次触发时程序会重新按场上位置选一次目标，所以它会随着方块移动而变化。
+>
+> - 目前实现的参数类型是 `target_selector`（选择目标）：
+>   - `mode`：`self`（自己）、`target`（当前目标）、`nearest`（最近的方块）、`farthest`（最远的方块）、`lowest_hp`（血量最低）、`highest_hp`（血量最高）。
+>   - `team`：`any`（任意）、`enemy`（敌方）、`ally`（友方）。
+>   - `max_distance`：最大距离，填数字；`0` 表示不限距离（例如 `max_distance: 200`）。
+>   - 中文值也能写，例如 `mode: "自身"`、`team: "敌方"`。
+> - 类型、字段、可选值都必须在 `parameter_types.py` 里登记；没登记的会启动报错。
+> - 参数类型的字段既可以是固定选项（如上面的 `mode`），也可以定义成数字范围（如 `max_distance`）；具体看该类型的说明。
+>
+> `aacc` / `aaa` 只是示例名字；实际写法用有意义的英文名，例如 `nearest_ally` / `target_selector`。`技能配置.txt` 里已经有一个 `self_target` 参数别名，可以直接照着加。
+>
 > **注意：技能不是随便组合都行**——有的技能需要前置技能，有的不能放在同一个方块上；写错时游戏不会开始，会先弹出一个“配置错误”窗口，把所有错误逐条列出来（内容长时用滚轮 / 方向键滚动），按 ESC 或关闭窗口退出。
 
 想试试火焰方块：在名单里加一行，比如
