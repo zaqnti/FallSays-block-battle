@@ -50,24 +50,24 @@
 > **技能写法**：新技能写在项目根目录的 `技能配置.txt` 里，格式按行写：
 >
 > ```text
-> skill: "rehealth", {
+> skill: rehealth, {
 >     display_name: "回血",
 >     description: "每隔 4 秒回复 6 点生命",
 >     condition: {
->         type: "wait",
+>         type: wait,
 >         {
 >             time: 4
 >         }
 >     }
 >     effect: {
->         type: "heal",
+>         type: heal,
 >         {
 >             amount: 6,
->             target: "self"
+>             target: self
 >         }
 >     },
 >     special: {
->         type: "bind",
+>         type: bind,
 >         {
 >             bind: "火焰方块"
 >         }
@@ -77,9 +77,10 @@
 >
 > - `condition` = 触发条件，`type` 写条件类型（如 `wait`=等待、`collision`=碰撞、`wall_hit`=撞墙）；花括号里写参数。
 > - `effect` = 效果，`type` 写效果类型（如 `heal`=回复、`damage`=伤害、`freeze`=冰冻、`burn`=烧伤、`plant_fire`=种火）。
-> - `special` = 可选特殊效果，`bind` 表示只有指定方块能佩戴；绑定可以写中文名，也可以写方块 id。
+> - `special` = 可选特殊效果，`bind` 表示只有指定方块能佩戴；中文方块名要加引号，英文方块 id 裸写（例如 `bind: fire_block`）。
 > - 一个技能要多个触发条件/效果时，重复写多个 `condition:` / `effect:` 即可。
 > - 花括号可以按上面的换行写，也可以写在一行；逗号可写可不写，缩进只影响阅读。
+> - **英文键名/类型名/枚举值/方块 id 不加引号；中文文字/中文选项/中文方块名必须加引号**。`display_name`、`description` 是文字，即使写英文也要加引号。
 >
 > 技能名写进方块的 `"技能"` 字段，例如 `"技能": "apply_burn,plant_fire,flame_upgrade,rehealth"`。`技能配置.txt` 里已经带了这个 `rehealth` 示例，可以直接抄改。通用技能不需要改主程序；内置技能仍走专用实现。
 >
@@ -88,11 +89,11 @@
 > 有些参数不是填一个固定值，而是“按规则选目标/选范围”这类会变化的东西。先在 `技能配置.txt` 里用 `parameter:` 定义一个短名字：
 >
 > ```text
-> parameter: "nearest_ally", {
->     type: "target_selector",
+> parameter: nearest_ally, {
+>     type: target_selector,
 >     {
->         mode: "nearest",
->         team: "ally"
+>         mode: nearest,
+>         team: ally
 >     }
 > },
 > ```
@@ -101,10 +102,10 @@
 >
 > ```text
 > effect: {
->     type: "heal",
+>     type: heal,
 >     {
 >         amount: 6,
->         target: "nearest_ally"
+>         target: nearest_ally
 >     }
 > }
 > ```
