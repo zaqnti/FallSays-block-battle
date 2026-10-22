@@ -1,7 +1,7 @@
 # 自定义技能配置
 # 这个文件只放“技能 = 触发条件 + 效果 + 可选特殊效果”的配置；
 # 花括号可以按行展开，也可以写在一行；逗号可写可不写。
-# 英文只是写法示例；类型/参数名必须是 skill_loader.py 里登记过的。
+# 英文只是写法示例；技能类型/参数名在 skill_loader.py，复杂参数类型在 parameter_types.py 里登记。
 #
 # 支持的类型：
 #   condition: wait / collision / wall_hit
@@ -9,23 +9,25 @@
 #   special:   bind
 #   parameter: target_selector（复杂参数：选择目标）
 #
-# parameter: "别名" 用来把复杂的参数选择规则取一个短名字；
-# 技能效果里写 target: "别名" 就会按这个别名去选目标。
+# 英文键名/类型名/枚举值/方块 id 不加引号；中文文字必须加引号。
+# display_name/description 是文字，即使写英文也要加引号。
+# parameter: 别名 用来把复杂的参数选择规则取一个短名字；
+# 技能效果里写 target: 别名 就会按这个别名去选目标。
 # 可用字段和可选值见 parameter_types.py 和 help.md。
 
-parameter: "self_target", {
-    type: "target_selector",
+parameter: self_target, {
+    type: target_selector,
     {
-        mode: "self"
+        mode: self
     }
 },
 
 # 复杂一点的例子：最近的敌方方块（max_distance 也可以填数字，0 = 不限距离）。
-# parameter: "nearest_enemy", {
-#     type: "target_selector",
+# parameter: nearest_enemy, {
+#     type: target_selector,
 #     {
-#         mode: "nearest",
-#         team: "enemy",
+#         mode: nearest,
+#         team: enemy,
 #         max_distance: 0
 #     }
 # },
@@ -34,24 +36,24 @@ parameter: "self_target", {
 # 把这个技能名写进方块的 "技能" 字段即可，例如：
 #   "技能": "apply_burn,plant_fire,flame_upgrade,rehealth",
 
-skill: "rehealth", {
+skill: rehealth, {
     display_name: "回血",
     description: "每隔 4 秒回复 6 点生命",
     condition: {
-        type: "wait",
+        type: wait,
         {
             time: 4
         }
     }
     effect: {
-        type: "heal",
+        type: heal,
         {
             amount: 6,
-            target: "self_target"
+            target: self_target
         }
     },
     special: {
-        type: "bind",
+        type: bind,
         {
             bind: "火焰方块"
         }

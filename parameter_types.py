@@ -3,15 +3,15 @@
 复杂参数的“类型模板”和“参数别名”解析。
 
 技能配置里不直接写复杂逻辑，而是写一个参数别名，例如：
-    parameter: "self_target", {
-        type: "target_selector",
-        { mode: "self" }
+    parameter: self_target, {
+        type: target_selector,
+        { mode: self }
     }
 
 然后在效果里写：
-    effect: { type: "heal", { amount: 6, target: "self_target" } }
+    effect: { type: heal, { amount: 6, target: self_target } }
 
-运行时由本文件把 "self_target" 解析成具体的目标方块。
+运行时由本文件把 self_target 解析成具体的目标方块；英文变量不加引号，中文文字才加引号。
 以后要加新的复杂参数类型，就在这里登记；配置文件只能使用这里登记过的类型、字段和可选值。
 """
 

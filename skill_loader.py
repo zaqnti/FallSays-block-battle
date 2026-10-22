@@ -6,23 +6,24 @@
 不参与战斗逻辑。格式示例见项目根目录的 技能配置.txt。
 
 写法要点：
-    skill: "rehealth", {
+    skill: rehealth, {
         display_name: "回血",
         description: "每隔 4 秒回复 6 点生命",
         condition: {
-            type: "wait",
+            type: wait,
             { time: 4 }
         },
         effect: {
-            type: "heal",
-            { amount: 6, target: "self" }
+            type: heal,
+            { amount: 6, target: self }
         },
         special: {
-            type: "bind",
-            { bind: "fire_block" }
+            type: bind,
+            { bind: "火焰方块" }
         }
     }
 
+英文变量/枚举值/方块 id 裸写；中文文字/中文选项/中文方块名必须加引号。
 花括号可以按行展开，也可以写成一行；逗号可写可不写。
 """
 
@@ -164,6 +165,11 @@ class Token:
         return "Token({}, {!r}, line={})".format(self.kind, self.value, self.line)
 
 
+class QuotedString(str):
+    """带引号的字符串；用来区分“英文变量（裸写）”和“文字内容（引号）”。"""
+    pass
+
+
 FULLWIDTH = str.maketrans({
     "，": ",", "：": ":", "｛": "{", "｝": "}", "［": "[", "］": "]",
     "“": '"', "”": '"', "‘": "'", "’": "'",
@@ -235,7 +241,10 @@ def tokenize(text):
             while i < length and (text[i].isalnum() or text[i] == "_"
                                   or "\u4e00" <= text[i] <= "\u9fff"):
                 i += 1
-            tokens.append(Token("IDENT", text[start:i], line))
+            raw = text[start:i]
+            if any(ord(char) > 127 for char in raw):
+                raise ParseError(line, "中文必须加引号：{}".format(raw))
+            tokens.append(Token("IDENT", raw, line))
             continue
         raise ParseError(line, "不认识的字符：{!r}".format(ch))
     tokens.append(Token("EOF", "", line))
@@ -282,7 +291,13 @@ class Parser:
             if name_token.kind not in ("STRING", "IDENT"):
                 raise ParseError(name_token.line, "{} 后面应该写名字".format(token.value))
             self.next()
-            name = str(name_token.value)
+            if name_token.kind == "STRING":
+                if str(name_token.value).isascii():
+                    raise ParseError(name_token.line,
+                                     "英文技能名/参数别名是变量，不要加引号")
+                name = QuotedString(name_token.value)
+            else:
+                name = str(name_token.value)
             self.accept(",")
             if token.value == "skill":
                 self.expect("{", "技能名后面应该写 {")
@@ -305,6 +320,10 @@ class Parser:
         if token.kind not in ("IDENT", "STRING"):
             raise ParseError(token.line, "这里应该写字段名")
         self.next()
+        if token.kind == "STRING":
+            if str(token.value).isascii():
+                raise ParseError(token.line, "英文字段名是变量，不要加引号")
+            return QuotedString(token.value)
         return str(token.value)
 
     def parse_fields(self):
@@ -366,6 +385,8 @@ class Parser:
         self.next()
         if not isinstance(section_type, str):
             raise ParseError(start_line, "触发条件/效果缺少 type")
+        if isinstance(section_type, QuotedString) and section_type.isascii():
+            raise ParseError(start_line, "英文类型名是变量，不要加引号")
         return {"type": section_type, "params": params, "line": start_line}
 
     def parse_object(self):
@@ -398,7 +419,10 @@ class Parser:
 
     def parse_value(self):
         token = self.peek()
-        if token.kind in ("STRING", "NUMBER"):
+        if token.kind == "STRING":
+            self.next()
+            return QuotedString(token.value)
+        if token.kind == "NUMBER":
             self.next()
             return token.value
         if token.kind == "IDENT":
@@ -452,18 +476,38 @@ def map_params(canonical_type, params, label, line):
     return result
 
 
+def _check_quoted_values(value, label, line, errors):
+    """英文变量/枚举值不允许加引号；中文加引号才是字符串。"""
+    if isinstance(value, QuotedString):
+        if value.isascii():
+            errors.append("{}（第 {} 行）：英文变量/枚举值不要加引号“{}”。".format(
+                label, line, value))
+        return
+    if isinstance(value, list):
+        for item in value:
+            _check_quoted_values(item, label, line, errors)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _check_quoted_values(item, label, line, errors)
+
+
 def build_skill(name, fields, errors):
     display_name = fields.get("display_name", name)
     description = fields.get("description", "")
     polarity = fields.get("polarity")
-    if not isinstance(display_name, str) or not display_name.strip():
-        errors.append("技能“{}”：display_name 必须是非空字符串".format(name))
-    if not isinstance(description, str) or not description.strip():
-        errors.append("技能“{}”：description 必须是非空字符串".format(name))
-    if polarity is not None and not isinstance(polarity, str):
-        errors.append("技能“{}”：polarity 必须是字符串".format(name))
+    if not isinstance(display_name, QuotedString) or not display_name.strip():
+        errors.append("技能“{}”：display_name 是文字，必须加引号".format(name))
+    if not isinstance(description, QuotedString) or not description.strip():
+        errors.append("技能“{}”：description 是文字，必须加引号".format(name))
+    if polarity is not None:
+        if isinstance(polarity, QuotedString) and polarity.isascii():
+            errors.append("技能“{}”：polarity 是英文变量，不要加引号".format(name))
+        elif not isinstance(polarity, str):
+            errors.append("技能“{}”：polarity 必须是 bad/good/delay".format(name))
     triggers = []
     for section in fields.get("触发条件", []):
+        _check_quoted_values(section.get("params", {}), "技能“{}”的触发条件参数".format(name),
+                             section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], CONDITION_TYPES, "触发条件",
                                  section["line"])
@@ -476,6 +520,8 @@ def build_skill(name, fields, errors):
             errors.append("技能“{}”：{}".format(name, exc))
     effects = []
     for section in fields.get("效果", []):
+        _check_quoted_values(section.get("params", {}), "技能“{}”的效果参数".format(name),
+                             section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], EFFECT_TYPES, "效果",
                                  section["line"])
@@ -488,6 +534,8 @@ def build_skill(name, fields, errors):
             errors.append("技能“{}”：{}".format(name, exc))
     specials = []
     for section in fields.get("特殊效果", []):
+        _check_quoted_values(section.get("params", {}), "技能“{}”的特殊效果参数".format(name),
+                             section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], SPECIAL_TYPES, "特殊效果",
                                  section["line"])
@@ -533,6 +581,8 @@ def parse_skills(text):
         return {}, {}, [str(exc)]
 
     for name, section in raw_parameters.items():
+        _check_quoted_values(section.get("params", {}), "参数别名“{}”".format(name),
+                             section.get("line", 0), errors)
         canonical_type, canonical_params, param_errors = parameter_types.validate_parameter(
             section.get("type"), section.get("params", {}))
         if param_errors:

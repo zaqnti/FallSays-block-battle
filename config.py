@@ -372,7 +372,7 @@ SKILL_DEFS = {
 # ---------- 技能配置文件（技能配置.txt） ----------
 # 这个文件用更直观的“skill: 技能名 { condition/effect/special }”写法；
 # 不在内置表里的技能由通用技能引擎执行，不需要改主程序。
-# parameter: "别名" 定义复杂参数的别名，类型/字段/可选值在 parameter_types.py 里登记。
+# parameter: 别名 定义复杂参数的别名，类型/字段/可选值在 parameter_types.py 里登记。
 SKILL_CONFIG_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "技能配置.txt")
 _CUSTOM_SKILLS, PARAMETER_ALIASES, SKILL_CONFIG_ERRORS = skill_loader.load_skill_file(
