@@ -764,7 +764,9 @@ STATUS_DEFS = {
         "thaw_damage_hit_ratio_break": 1.0, # 效果：冻住超过 thaw_damage_uncap_seconds 秒、并且"按被撞次数叠出来的比例"
                                             # 达到这个值时，立刻解除冰冻并结算碎冰伤害。
                                             # 1.0 = 100% 最大生命；碎冰里"按次数叠加"的部分按这个比例封顶，
-                                            # 不含解冻的基础伤害（thaw_damage_base + thaw_damage_ratio 照常另加）
+                                            # 不含解冻的基础伤害（thaw_damage_base + thaw_damage_ratio 照常另加）。
+                                            # 程序会直接算需要被冰块撞多少次：100% ÷ 0.45% = 222.22… → 223 次；
+                                            # 改上面的 thaw_damage_hit_ratio 时，这个次数会自动跟着变
         "tint_ratio": 0.7,               # 效果：目标贴图混入冰蓝色的比例（0.7 = 明显冰蓝，"冻住"的样子）
         "icon": None,                        # buff栏图标：冰冻状态在"状态图标栏"里显示的图标。
                                          # 想显示就填"子文件夹名/文件名"；写 None = 不显示、不占格子

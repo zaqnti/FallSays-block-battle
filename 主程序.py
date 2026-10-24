@@ -3152,6 +3152,27 @@ def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
     return min(hit_ratio, frozen_def["thaw_damage_hit_ratio_cap"])
 
 
+def thaw_break_hit_count(frozen_def):
+    """
+    "碎冰伤害叠到 100% 需要被冰块撞多少次"：直接按配置算出来，
+    返回整数次数（向上取整：叠到或超过 100% 的那一次就算达到）。
+
+    例如默认配置每次 +0.45%、门槛 100%：
+        100% ÷ 0.45% = 222.22…，向上取整 = 223 次。
+    这个次数完全由 config.STATUS_DEFS["frozen"] 里的
+    thaw_damage_hit_ratio / thaw_damage_hit_ratio_break 决定，改配置会自动变。
+    返回 None = 每次叠加比例 ≤ 0，永远叠不到门槛（不会自动碎冰）。
+    """
+    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    if per_hit_ratio <= 0:
+        return None
+    break_ratio = frozen_def["thaw_damage_hit_ratio_break"]
+    if break_ratio <= 0:
+        return 0
+    # 减一个极小的数，避免 100% ÷ 0.5% = 200.0000000001 被多算一次
+    return max(1, int(math.ceil(break_ratio / per_hit_ratio - 1e-9)))
+
+
 def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=None):
     """
     给目标施加“冰-减速/冰冻”效果。
@@ -5196,22 +5217,29 @@ def main():
                     # 被冰块撞出来的碎冰比例（不含解冻的基础伤害）
                     hit_ratio = (frozen_def["thaw_damage_hit_ratio"]
                                  * params["freeze_hit_count"])
-                    # 超长冰冻 + 按次数叠加的比例达到 100% → 不等时间走完，
+                    # 直接算出"叠到 100% 需要被冰块撞多少次"，再拿实际次数比
+                    break_hit_count = thaw_break_hit_count(frozen_def)
+                    # 超长冰冻 + 被撞次数达到门槛 → 不等时间走完，
                     # 立刻解除冰冻并结算碎冰伤害
                     shatter_break = (
                         long_frozen
-                        and hit_ratio >= frozen_def["thaw_damage_hit_ratio_break"])
+                        and break_hit_count is not None
+                        and params["freeze_hit_count"] >= break_hit_count)
                     # 作战记录：第一次跨过"超长冰冻"门槛时记一行（只记一次）
                     if long_frozen and not params.get("uncap_logged"):
                         params["uncap_logged"] = True
+                        hit_threshold = ("{} 次".format(break_hit_count)
+                                         if break_hit_count is not None
+                                         else "不会自动触发")
                         battle_record_event(
                             "{} 已经被冻住 {} 秒：碎冰伤害取消 {}% 上限"
-                            "（被冰块撞 {} 次，当前叠加 {}%）".format(
+                            "（被冰块撞 {} 次，当前叠加 {}%，碎冰门槛：{}）".format(
                                 球["display_name"],
                                 _br_number(params["frozen_elapsed"]),
                                 _br_number(frozen_def["thaw_damage_hit_ratio_cap"] * 100),
                                 params["freeze_hit_count"],
-                                _br_number(hit_ratio * 100)))
+                                _br_number(hit_ratio * 100),
+                                hit_threshold))
                     if frozen["time_left"] <= 0 or shatter_break:
                         # 先把状态移除（解冻后它的一切效果都不再生效）
                         remove_status(球, "frozen")
