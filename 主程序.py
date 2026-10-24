@@ -2182,6 +2182,28 @@ def grant_charge_shield(ball, balls):
     return target
 
 
+def shield_blocks_damage(ball, damage_kind):
+    """
+    护盾能不能挡这次伤害（2026-10-24 修正）：
+
+        · 默认只挡“攻击”类伤害（普通/火焰/冰冻/雷电都算攻击类）；
+        · “失去生命”“生命减少”不经过护盾，直接扣生命；
+        · 特殊效果可以在 config.EFFECT_DEFS 里写 "shield_blocks_all": True 来破例
+          （这种方块身上的护盾连失去生命/生命减少也能挡）。目前没有特殊效果这么写。
+
+    参数：ball        —— 带着护盾的方块
+          damage_kind —— 这次伤害的区分（攻击/失去生命/生命减少）
+    返回：True = 这次伤害先扣护盾；False = 跳过护盾、直接扣生命。
+    """
+    if damage_kind == DAMAGE_KIND_ATTACK:
+        return True
+    for effect_id in block_effect_ids(ball):
+        effect = config.EFFECT_DEFS.get(effect_id)
+        if isinstance(effect, dict) and effect.get("shield_blocks_all"):
+            return True
+    return False
+
+
 def collision_damage_type(attacker):
     """
     这次“方块撞方块”的碰撞伤害算哪种伤害类型。
@@ -2256,7 +2278,8 @@ def apply_damage_to_ball(ball, damage, source, balls,
         1. **充能闪避**（只有拥有 dodge_charge 技能的方块有）：按技能配置的概率消耗
            1 层充能、这次伤害无效；闪避成功还会给"和它直接相连的一个方块"发护盾
            （见 grant_charge_shield）；
-        2. **充能护盾**：如果这个方块身上有护盾，**先扣护盾**；
+        2. **充能护盾**：只有“攻击”类伤害才先扣护盾；“失去生命 / 生命减少”直接扣生命
+           （特殊效果写明可以挡的除外，见 shield_blocks_damage）；
         3. 护盾扣完还剩的伤害，才**扣生命**（hp）；
         4. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
@@ -2294,10 +2317,10 @@ def apply_damage_to_ball(ball, damage, source, balls,
     if try_charge_dodge(ball, damage, source, balls):
         return 0, True
     hp_before = ball["hp"]
-    # 2. 充能护盾：先扣护盾
+    # 2. 充能护盾：默认只挡“攻击”类；失去生命 / 生命减少直接扣生命
     shield = ball["shield"]
     remaining = damage
-    if shield > 0:
+    if shield > 0 and shield_blocks_damage(ball, damage_kind):
         absorbed = min(shield, damage)
         ball["shield"] = shield - absorbed
         remaining = damage - absorbed
@@ -2311,6 +2334,13 @@ def apply_damage_to_ball(ball, damage, source, balls,
         # AI 日志：E 行 SHIELD = 护盾变化（负数 = 被伤害消耗）；字段：方块编号 | 变化量 | 当前护盾
         ai_log("E", "SHIELD", ball.get("log_id", 0),
                ai_log_signed_number(-absorbed), _br_number(ball["shield"]))
+    elif shield > 0:
+        # 非攻击类伤害不经过护盾：护盾保持原样，伤害直接扣生命
+        battle_record_event(
+            "{} 的护盾不抵挡“{}”伤害（护盾只挡攻击类），这次 {} 点直接扣生命"
+            "（护盾仍是 {}）".format(
+                ball["display_name"], damage_kind, _br_number(damage),
+                _br_number(shield)))
     # 3. 护盾顶不住的才扣生命
     if remaining > 0:
         ball["hp"] -= remaining

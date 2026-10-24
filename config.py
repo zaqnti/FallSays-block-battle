@@ -324,6 +324,8 @@ for _skill_name, _custom_skill in _CUSTOM_SKILLS.items():
     SKILL_DEFS[_skill_name] = _custom_skill
 
 # ---------- 特殊效果图鉴（EFFECT_DEFS） ----------
+# 特殊效果里可以写 "shield_blocks_all": True，让这个方块的护盾连“失去生命/生命减少”也挡；
+# 不写时护盾只挡“攻击”类伤害（2026-10-24 护盾修正）。目前没有特殊效果使用这个字段。
 EFFECT_DEFS = {
     "immune_burn": {  # 免疫烧伤伤害
         "display_name": "烧伤免疫",
