@@ -38,7 +38,13 @@ CONDITION_TYPES = {
     "collision": "碰撞", "碰撞": "碰撞",
     "wall": "撞墙", "wall_hit": "撞墙", "撞墙": "撞墙",
     "same_team_collision": "同队碰撞", "同队碰撞": "同队碰撞",
-    "hit": "受击", "受击": "受击",
+    "hit": "被攻击", "attacked": "被攻击",
+    "受击": "被攻击", "被攻击": "被攻击",
+    "lose_life": "失去生命", "life_loss": "失去生命",
+    "失去生命": "失去生命", "失去生命(时)": "失去生命",
+    "life_reduce": "生命减少", "reduce_life": "生命减少",
+    "life_reduced": "生命减少", "生命减少": "生命减少",
+    "生命减少(时)": "生命减少",
     "create": "创建", "创建": "创建",
     "charge_ball": "接球", "接球": "接球",
     "charge_full": "充满", "充满": "充满",
@@ -127,11 +133,20 @@ PARAM_MAPS = {
     "电球": {"damage": "伤害", "speed": "速度", "homing_seconds": "追踪秒数",
              "radius": "半径", "heat_seconds": "连发惩罚秒数",
              "heat_fail_chance": "连发失败概率",
+             "damage_type": "伤害类型", "damage_kind": "伤害区分",
+             "damage_source": "伤害来源",
              "伤害": "伤害", "速度": "速度", "追踪秒数": "追踪秒数",
              "半径": "半径", "连发惩罚秒数": "连发惩罚秒数",
-             "连发失败概率": "连发失败概率"},
+             "连发失败概率": "连发失败概率",
+             "伤害类型": "伤害类型", "伤害区分": "伤害区分",
+             "伤害来源": "伤害来源"},
     "回复": {"amount": "回复量", "target": "目标", "回复量": "回复量", "目标": "目标"},
-    "伤害": {"amount": "伤害", "target": "目标", "伤害": "伤害", "目标": "目标"},
+    "伤害": {"amount": "伤害", "target": "目标",
+             "damage_type": "伤害类型", "damage_kind": "伤害区分",
+             "damage_source": "伤害来源",
+             "伤害": "伤害", "目标": "目标",
+             "伤害类型": "伤害类型", "伤害区分": "伤害区分",
+             "伤害来源": "伤害来源"},
     "施加状态": {"status": "状态", "seconds": "秒数", "状态": "状态", "秒数": "秒数"},
     "绑定": {"bind": "绑定", "block": "绑定", "绑定": "绑定"},
 }
@@ -146,6 +161,25 @@ TARGET_VALUES = {
 POLE_VALUES = {"positive": "正极", "negative": "负极", "正极": "正极", "负极": "负极"}
 BALL_CONDITION_VALUES = {"after_boost": "加成中", "receive": "收到球后",
                          "加成中": "加成中", "收到球后": "收到球后"}
+
+# 伤害效果的可选参数：不写就用默认值（普通伤害 / 攻击 / 方块）。
+DAMAGE_TYPE_VALUES = {
+    "normal": "普通", "普通": "普通", "普通伤害": "普通",
+    "fire": "火焰", "火焰": "火焰", "火焰伤害": "火焰",
+    "ice": "冰冻", "freeze": "冰冻", "冰冻": "冰冻", "冰冻伤害": "冰冻",
+    "lightning": "雷电", "electric": "雷电", "雷电": "雷电", "雷电伤害": "雷电",
+}
+DAMAGE_KIND_VALUES = {
+    "attack": "攻击", "攻击": "攻击",
+    "lose_life": "失去生命", "life_loss": "失去生命",
+    "失去生命": "失去生命",
+    "life_reduce": "生命减少", "reduce_life": "生命减少",
+    "life_reduced": "生命减少", "生命减少": "生命减少",
+}
+DAMAGE_SOURCE_VALUES = {
+    "block": "方块", "方块": "方块",
+    "other": "其他伤害", "其他": "其他伤害", "其他伤害": "其他伤害",
+}
 
 
 class ParseError(Exception):
@@ -472,6 +506,12 @@ def map_params(canonical_type, params, label, line):
             value = POLE_VALUES.get(value, value)
         elif canonical_key == "条件" and isinstance(value, str):
             value = BALL_CONDITION_VALUES.get(value, value)
+        elif canonical_key == "伤害类型" and isinstance(value, str):
+            value = DAMAGE_TYPE_VALUES.get(value, value)
+        elif canonical_key == "伤害区分" and isinstance(value, str):
+            value = DAMAGE_KIND_VALUES.get(value, value)
+        elif canonical_key == "伤害来源" and isinstance(value, str):
+            value = DAMAGE_SOURCE_VALUES.get(value, value)
         result[canonical_key] = value
     return result
 

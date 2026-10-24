@@ -4,10 +4,19 @@
 # 英文只是写法示例；技能类型/参数名在 skill_loader.py，复杂参数类型在 parameter_types.py 里登记。
 #
 # 支持的类型：
-#   condition: wait / collision / wall_hit
+#   condition: wait / collision / wall_hit / attacked / lose_life / life_reduce
 #   effect:    heal / damage / freeze / burn / plant_fire
 #   special:   bind
 #   parameter: target_selector（复杂参数：选择目标）
+#
+# 伤害效果（damage）可以多写三个可选参数，不写就用默认值：
+#   damage_type:   normal / fire / ice / lightning（或 "普通"/"火焰"/"冰冻"/"雷电"）
+#                  —— 默认普通伤害
+#   damage_kind:   attack / lose_life / life_reduce
+#                  （或 "攻击"/"失去生命"/"生命减少"）—— 默认攻击
+#   damage_source: block / other（或 "方块"/"其他"）—— 默认方块
+# 例：effect: { type: damage, { amount: 5, target: target,
+#                              damage_type: fire, damage_kind: lose_life } }
 #
 # 英文键名/类型名/枚举值/方块 id 不加引号；中文文字必须加引号。
 # display_name/description 是文字，即使写英文也要加引号。

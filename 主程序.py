@@ -1248,6 +1248,79 @@ def battle_record_team_text(ball):
         ball.get("electrode_faction_name") or team)
 
 
+# ---------- 伤害元数据（伤害类型 / 伤害区分 / 伤害来源） ----------
+# 一次掉血除了"掉多少"，还要带三项说明，后面写技能、判断"掉血时触发"都用它们：
+#   · 伤害类型：普通 / 火焰 / 冰冻 / 雷电。不写默认"普通"。
+#       只有"攻击"类伤害才分类型；失去生命 / 生命减少固定按普通伤害算。
+#   · 伤害区分：攻击 / 失去生命 / 生命减少。不写默认"攻击"。
+#   · 伤害来源：方块 / 其他伤害。不写默认"方块"。
+#       "其他伤害"指 buff、状态、召唤物这类不是方块直接打出来的掉血。
+# 规则说明见 机制约定/战斗与状态.md 的“伤害分类”“伤害类型”两节。
+DAMAGE_TYPE_NORMAL = "普通"
+DAMAGE_TYPE_FIRE = "火焰"
+DAMAGE_TYPE_ICE = "冰冻"
+DAMAGE_TYPE_LIGHTNING = "雷电"
+DAMAGE_TYPES = (DAMAGE_TYPE_NORMAL, DAMAGE_TYPE_FIRE,
+                DAMAGE_TYPE_ICE, DAMAGE_TYPE_LIGHTNING)
+
+DAMAGE_KIND_ATTACK = "攻击"
+DAMAGE_KIND_LOSE_LIFE = "失去生命"
+DAMAGE_KIND_REDUCE_LIFE = "生命减少"
+DAMAGE_KINDS = (DAMAGE_KIND_ATTACK, DAMAGE_KIND_LOSE_LIFE,
+                DAMAGE_KIND_REDUCE_LIFE)
+
+DAMAGE_SOURCE_BLOCK = "方块"
+DAMAGE_SOURCE_OTHER = "其他伤害"
+DAMAGE_SOURCES = (DAMAGE_SOURCE_BLOCK, DAMAGE_SOURCE_OTHER)
+
+# 配置文件和效果参数里允许的写法（英文裸写、中文引号都行）→ 程序内部的正式值。
+DAMAGE_TYPE_ALIASES = {
+    "normal": DAMAGE_TYPE_NORMAL, "普通": DAMAGE_TYPE_NORMAL,
+    "普通伤害": DAMAGE_TYPE_NORMAL,
+    "fire": DAMAGE_TYPE_FIRE, "火焰": DAMAGE_TYPE_FIRE,
+    "火焰伤害": DAMAGE_TYPE_FIRE,
+    "ice": DAMAGE_TYPE_ICE, "freeze": DAMAGE_TYPE_ICE,
+    "冰冻": DAMAGE_TYPE_ICE, "冰冻伤害": DAMAGE_TYPE_ICE,
+    "lightning": DAMAGE_TYPE_LIGHTNING, "electric": DAMAGE_TYPE_LIGHTNING,
+    "雷电": DAMAGE_TYPE_LIGHTNING, "雷电伤害": DAMAGE_TYPE_LIGHTNING,
+}
+DAMAGE_KIND_ALIASES = {
+    "attack": DAMAGE_KIND_ATTACK, "攻击": DAMAGE_KIND_ATTACK,
+    "lose_life": DAMAGE_KIND_LOSE_LIFE, "life_loss": DAMAGE_KIND_LOSE_LIFE,
+    "失去生命": DAMAGE_KIND_LOSE_LIFE,
+    "life_reduce": DAMAGE_KIND_REDUCE_LIFE,
+    "reduce_life": DAMAGE_KIND_REDUCE_LIFE,
+    "life_reduced": DAMAGE_KIND_REDUCE_LIFE,
+    "生命减少": DAMAGE_KIND_REDUCE_LIFE,
+}
+DAMAGE_SOURCE_ALIASES = {
+    "block": DAMAGE_SOURCE_BLOCK, "方块": DAMAGE_SOURCE_BLOCK,
+    "other": DAMAGE_SOURCE_OTHER, "其他": DAMAGE_SOURCE_OTHER,
+    "其他伤害": DAMAGE_SOURCE_OTHER,
+}
+
+
+def normalize_damage_type(value):
+    """把伤害类型写法统一成正式值；没写或写错都退回“普通伤害”。"""
+    if value is None or value == "":
+        return DAMAGE_TYPE_NORMAL
+    return DAMAGE_TYPE_ALIASES.get(str(value), DAMAGE_TYPE_NORMAL)
+
+
+def normalize_damage_kind(value):
+    """把伤害区分写法统一成正式值；没写或写错都退回“攻击”。"""
+    if value is None or value == "":
+        return DAMAGE_KIND_ATTACK
+    return DAMAGE_KIND_ALIASES.get(str(value), DAMAGE_KIND_ATTACK)
+
+
+def normalize_damage_source(value):
+    """把伤害来源写法统一成正式值；没写或写错都退回“方块”。"""
+    if value is None or value == "":
+        return DAMAGE_SOURCE_BLOCK
+    return DAMAGE_SOURCE_ALIASES.get(str(value), DAMAGE_SOURCE_BLOCK)
+
+
 def parse_skill_ids(raw):
     """
     把图鉴里的 "技能" 字段拆成技能 id 列表。
@@ -1329,6 +1402,13 @@ _SKILL_EFFECT_PARAM_ALIASES = {
         "伤害": "damage", "速度": "speed", "追踪秒数": "homing_seconds",
         "半径": "radius", "连发惩罚秒数": "heat_seconds",
         "连发失败概率": "heat_fail_chance",
+        "伤害类型": "damage_type", "伤害区分": "damage_kind",
+        "伤害来源": "damage_source",
+    },
+    "伤害": {
+        "伤害": "damage",
+        "伤害类型": "damage_type", "伤害区分": "damage_kind",
+        "伤害来源": "damage_source",
     },
 }
 
@@ -1348,6 +1428,16 @@ _SKILL_EFFECT_PARAM_DEFAULTS = {
         "贴图": "effects/fire_zone.png",
         "大小比例": 0.8, "持续时间": 4.8,
         "撞墙半径倍数": 2.5, "撞墙持续时间倍数": 1.5,
+    },
+    "伤害": {
+        "伤害类型": DAMAGE_TYPE_NORMAL,
+        "伤害区分": DAMAGE_KIND_ATTACK,
+        "伤害来源": DAMAGE_SOURCE_BLOCK,
+    },
+    "电球": {
+        "伤害类型": DAMAGE_TYPE_NORMAL,
+        "伤害区分": DAMAGE_KIND_ATTACK,
+        "伤害来源": DAMAGE_SOURCE_BLOCK,
     },
 }
 
@@ -2092,7 +2182,74 @@ def grant_charge_shield(ball, balls):
     return target
 
 
-def apply_damage_to_ball(ball, damage, source, balls):
+def collision_damage_type(attacker):
+    """
+    这次“方块撞方块”的碰撞伤害算哪种伤害类型。
+
+    判定不按方块 id 写死，而是看撞人的方块会哪些技能：
+        · 会 apply_burn（火焰撞击） → 火焰伤害（火焰方块的碰撞伤害）；
+        · 会 apply_freeze 或 extend_freeze（冰冻类） → 冰冻伤害（冰冻方块的碰撞伤害）；
+        · 其它方块 → 普通伤害。
+    以后新增“会打火焰伤害”的方块，只要让它带上 apply_burn（或沿用这条判定），
+    碰撞伤害的类型会自动跟着变。
+    """
+    if has_skill(attacker, "apply_burn"):
+        return DAMAGE_TYPE_FIRE
+    if has_skill(attacker, "apply_freeze") or has_skill(attacker, "extend_freeze"):
+        return DAMAGE_TYPE_ICE
+    return DAMAGE_TYPE_NORMAL
+
+
+# “掉血时触发”的通用技能由主程序里的通用引擎执行；这里留一个入口，
+# 由 main() 在通用引擎定义好之后接上（见 set_damage_trigger_runner）。
+# 用“登记函数”而不是直接 import，是因为通用引擎要用 main() 里的 小球列表 等局部状态。
+_DAMAGE_TRIGGER_RUNNER = None
+_DAMAGE_TRIGGER_DEPTH = 0          # 当前嵌套层数：防止“受伤→打回去→再受伤”无限循环
+_DAMAGE_TRIGGER_MAX_DEPTH = 3      # 最多连锁 3 层，超过就只结算伤害、不再触发技能
+
+
+def set_damage_trigger_runner(runner):
+    """把“执行一个掉血触发条件”的函数交给伤害结算入口（main() 启动时调用一次）。"""
+    global _DAMAGE_TRIGGER_RUNNER
+    _DAMAGE_TRIGGER_RUNNER = runner
+
+
+def _notify_damage_triggers(ball, attacked, lose_life, life_reduced, attacker):
+    """
+    一次掉血结算完之后，通知这个方块身上带“掉血时”触发条件的通用技能。
+
+    参数：
+        ball        —— 掉血的方块（技能的主人）
+        attacked    —— 这次是不是“方块造成的攻击”（对应触发条件“被攻击”）
+        lose_life   —— 这次是不是“失去生命”且生命值真的下降了
+        life_reduced—— 这次生命值是不是真的下降了（任何方式）
+        attacker    —— 造成这次伤害的方块（知道就传；状态/buff 伤害传 None）
+    说明：三个条件按 被攻击 → 失去生命 → 生命减少 的顺序各触发一次；
+    一次掉血可能同时满足多个条件（例：方块攻击既算被攻击、也算生命减少）。
+    """
+    runner = _DAMAGE_TRIGGER_RUNNER
+    if runner is None:
+        return
+    global _DAMAGE_TRIGGER_DEPTH
+    if _DAMAGE_TRIGGER_DEPTH >= _DAMAGE_TRIGGER_MAX_DEPTH:
+        return                     # 连锁太深：这次不再触发，避免无限循环
+    _DAMAGE_TRIGGER_DEPTH += 1
+    try:
+        if attacked:
+            runner(ball, "被攻击", attacker)
+        if lose_life:
+            runner(ball, "失去生命", attacker)
+        if life_reduced:
+            runner(ball, "生命减少", attacker)
+    finally:
+        _DAMAGE_TRIGGER_DEPTH -= 1
+
+
+def apply_damage_to_ball(ball, damage, source, balls,
+                         damage_type=DAMAGE_TYPE_NORMAL,
+                         damage_kind=DAMAGE_KIND_ATTACK,
+                         damage_source=DAMAGE_SOURCE_BLOCK,
+                         attacker=None):
     """
     "一个方块受到一次伤害"的统一处理（**所有会掉血的地方都必须走这里**）：
 
@@ -2100,16 +2257,23 @@ def apply_damage_to_ball(ball, damage, source, balls):
            1 层充能、这次伤害无效；闪避成功还会给"和它直接相连的一个方块"发护盾
            （见 grant_charge_shield）；
         2. **充能护盾**：如果这个方块身上有护盾，**先扣护盾**；
-        3. 护盾扣完还剩的伤害，才**扣生命**（hp）。
+        3. 护盾扣完还剩的伤害，才**扣生命**（hp）；
+        4. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
+           （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
     为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
-    碰撞 / 冰冻额外伤害 / 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏。
+    碰撞 / 冰冻额外伤害 / 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏；
+    伤害类型、伤害区分、伤害来源也要在每一处各写一遍，同样容易漏。
 
     参数：
         ball   —— 受到伤害的方块
         damage —— 这次本来要扣掉的生命值（> 0 才处理）
         source —— 这次伤害来源的中文说明（写作战记录用）
         balls  —— 场上所有方块（主程序的 小球列表；闪避发护盾时要用）
+        damage_type   —— 伤害类型：普通/火焰/冰冻/雷电（不写默认普通）
+        damage_kind   —— 伤害区分：攻击/失去生命/生命减少（不写默认攻击）
+        damage_source —— 伤害来源：方块/其他伤害（不写默认方块）
+        attacker      —— 造成这次伤害的方块（知道就传；状态/buff 伤害传 None）
     返回：(这次真正从 hp 里扣掉多少, 这次是不是被"充能闪避"躲掉的)
           · 第一项 0 = 一点血都没掉（闪避成功 / 护盾全吃掉 / 伤害本来就是 0）；
           · 第二项 True 只表示**闪避**成功（护盾吸收、或本来就没伤害都不算）。
@@ -2120,9 +2284,16 @@ def apply_damage_to_ball(ball, damage, source, balls):
     """
     if damage <= 0:
         return 0, False
-    # 1. 充能闪避：成功的这次伤害直接无效（护盾不会被消耗）
+    # 伤害类型只对“攻击”类有意义；失去生命 / 生命减少固定按普通伤害处理。
+    damage_type = normalize_damage_type(damage_type)
+    damage_kind = normalize_damage_kind(damage_kind)
+    damage_source = normalize_damage_source(damage_source)
+    if damage_kind != DAMAGE_KIND_ATTACK:
+        damage_type = DAMAGE_TYPE_NORMAL
+    # 1. 充能闪避：成功的这次伤害直接无效（护盾不会被消耗，也不触发任何掉血技能）
     if try_charge_dodge(ball, damage, source, balls):
         return 0, True
+    hp_before = ball["hp"]
     # 2. 充能护盾：先扣护盾
     shield = ball["shield"]
     remaining = damage
@@ -2143,6 +2314,16 @@ def apply_damage_to_ball(ball, damage, source, balls):
     # 3. 护盾顶不住的才扣生命
     if remaining > 0:
         ball["hp"] -= remaining
+    # 4. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
+    #    被攻击看“来源=方块 + 区分=攻击”；被护盾全挡下也算被攻击。
+    #    失去生命 / 生命减少必须生命值真的下降（护盾全挡住就不算）。
+    hp_lost = max(0, hp_before - ball["hp"])
+    attacked = (damage_source == DAMAGE_SOURCE_BLOCK
+                and damage_kind == DAMAGE_KIND_ATTACK)
+    lose_life = damage_kind == DAMAGE_KIND_LOSE_LIFE and hp_lost > 0
+    life_reduced = hp_lost > 0
+    if attacked or lose_life or life_reduced:
+        _notify_damage_triggers(ball, attacked, lose_life, life_reduced, attacker)
     return remaining, False
 
 
@@ -2170,7 +2351,12 @@ def apply_burn_tick(ball, balls):
         烧伤伤害 = params["level"] * burn_def["coef"]   # 这次要掉的血 = 等级 × 烧伤系数
         # 统一走"闪避 → 护盾 → 生命"的结算（闪避/护盾可能把这次伤害吃掉）
         #（层数照常 -1：闪避和护盾挡的是"伤害"，不是烧伤本身）
-        apply_damage_to_ball(ball, 烧伤伤害, "烧伤发作", balls)
+        # 伤害归属：烧伤发作属于“火焰伤害 + 攻击类 + 其他伤害”（按伤害分类约定）。
+        apply_damage_to_ball(
+            ball, 烧伤伤害, "烧伤发作", balls,
+            damage_type=DAMAGE_TYPE_FIRE,
+            damage_kind=DAMAGE_KIND_ATTACK,
+            damage_source=DAMAGE_SOURCE_OTHER)
         battle_record_hp(
             ball, hp_before,
             "烧伤发作（{} 级 × 系数 {}），烧伤层数还剩 {}".format(
@@ -2324,6 +2510,7 @@ def collect_implementation_errors():
 SKILL_TRIGGER_TYPES = (
     "碰撞", "同队碰撞", "撞墙", "等待", "受击", "创建",
     "接球", "充满", "产球后", "阵营数量", "烧伤达标",
+    "被攻击", "失去生命", "生命减少",
 )
 SKILL_EFFECT_TYPES = (
     "冰冻", "延长冰冻", "烧伤", "种火", "烈焰升级", "生成电极",
@@ -2332,7 +2519,7 @@ SKILL_EFFECT_TYPES = (
 )
 SKILL_SPECIAL_EFFECT_TYPES = ("绑定",)
 # 通用引擎目前真正接上的触发/效果；内置技能可以用全部类型。
-GENERIC_TRIGGER_TYPES = ("等待", "碰撞", "撞墙")
+GENERIC_TRIGGER_TYPES = ("等待", "碰撞", "撞墙", "被攻击", "失去生命", "生命减少")
 GENERIC_EFFECT_TYPES = ("回复", "伤害", "冰冻", "烧伤", "种火")
 
 
@@ -2677,6 +2864,61 @@ def collect_skill_errors():
     return errors
 
 
+def collect_damage_errors():
+    """
+    检查所有“会造成伤害”的效果参数：伤害类型 / 伤害区分 / 伤害来源。
+
+    只检查效果类型为“伤害”和“电球”的效果（其它效果不产生掉血，写了也没用）。
+    参数不写时按默认值检查：普通伤害 / 攻击 / 方块。
+    “伤害类型”只对攻击类有意义：如果写了失去生命 / 生命减少，类型必须是普通，
+    否则启动时直接报中文错误，避免写了一个永远不会生效的特殊伤害类型。
+    """
+    errors = []
+    for skill_id, skill in config.SKILL_DEFS.items():
+        if not isinstance(skill, dict):
+            continue
+        for effect in _as_skill_entries(skill.get("效果")):
+            if not isinstance(effect, dict):
+                continue
+            params = effect.get("参数", {})
+            if not isinstance(params, dict):
+                continue
+            has_damage_params = any(
+                key in params for key in ("伤害类型", "伤害区分", "伤害来源"))
+            if effect.get("类型") not in ("伤害", "电球"):
+                if has_damage_params:
+                    errors.append(
+                        "config.SKILL_DEFS[{}] 的“{}”效果不能写伤害类型/区分/来源；"
+                        "这三项只给“伤害”和“电球”效果用。".format(
+                            skill_id, effect.get("类型")))
+                continue
+            raw_type = params.get("伤害类型", DAMAGE_TYPE_NORMAL)
+            raw_kind = params.get("伤害区分", DAMAGE_KIND_ATTACK)
+            raw_source = params.get("伤害来源", DAMAGE_SOURCE_BLOCK)
+            damage_type = DAMAGE_TYPE_ALIASES.get(str(raw_type))
+            damage_kind = DAMAGE_KIND_ALIASES.get(str(raw_kind))
+            damage_source = DAMAGE_SOURCE_ALIASES.get(str(raw_source))
+            if damage_type is None:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的伤害参数“伤害类型”不认识：“{}”；"
+                    "只能写 {}。".format(skill_id, raw_type, "/".join(DAMAGE_TYPES)))
+            if damage_kind is None:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的伤害参数“伤害区分”不认识：“{}”；"
+                    "只能写 {}。".format(skill_id, raw_kind, "/".join(DAMAGE_KINDS)))
+            if damage_source is None:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的伤害参数“伤害来源”不认识：“{}”；"
+                    "只能写 {}。".format(skill_id, raw_source, "/".join(DAMAGE_SOURCES)))
+            if (damage_type is not None and damage_kind is not None
+                    and damage_kind != DAMAGE_KIND_ATTACK
+                    and damage_type != DAMAGE_TYPE_NORMAL):
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的伤害参数：只有“攻击”类才能写特殊伤害类型；"
+                    "“{}”必须用“普通”伤害。".format(skill_id, damage_kind))
+    return errors
+
+
 def validate_skill_settings():
     """启动校验（兼容旧调用）：把收集到的技能错误合并成一个 ValueError。"""
     errors = collect_skill_errors()
@@ -2866,6 +3108,7 @@ def collect_config_errors():
     collectors = (
         collect_polarity_errors,
         collect_skill_errors,
+        collect_damage_errors,
         collect_effect_errors,
         collect_implementation_errors,
         collect_skill_binding_errors,
@@ -3057,7 +3300,7 @@ def flush_pending_effects(ball, balls):
     # ---- 4. 欠下的"烈焰升级"：把冻住期间够条件但没做的升级补上 ----
     #（这里 ball 已经不带着 frozen 状态了，所以一定做得成）
     if "flame_upgrade" in effects:
-        try_flame_upgrade(ball)
+        try_flame_upgrade(ball, balls)
     return pending_charge_heal
 
 
@@ -3283,7 +3526,7 @@ def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=
             _br_number(slow_def["attack_reduce_ratio"] * 100)))
 
 
-def apply_burn(ball, level, stacks):
+def apply_burn(ball, level, stacks, balls=None):
     """
     给某个方块施加"烧伤"状态（id = burn）。
 
@@ -3317,6 +3560,7 @@ def apply_burn(ball, level, stacks):
                   为 0 表示"只加层数、不加等级"（会自动补级，见上）
         stacks —— 要累加的烧伤层数（上限在 config 的 max_stacks，默认 999）；
                   为 0 表示"只加等级、不改层数"
+        balls  —— 场上所有方块（可省略；传给"烈焰升级"扣血时走统一伤害入口用）
 
     烧伤不像"冰冻/冰-减速"那样有时间上限：它不会因为时间到期而解除，
     只靠层数烧完结束（施术者给多少层就烧多久，不是"持续几秒"）。
@@ -3366,10 +3610,10 @@ def apply_burn(ball, level, stacks):
         })
     # 每次往方块身上叠加烧伤之后，顺手检查"烈焰升级"能不能触发：
     # 只有火焰方块（block_fire）会触发；条件够了自动消耗全部等级/层数升级（见 try_flame_upgrade）。
-    try_flame_upgrade(ball)
+    try_flame_upgrade(ball, balls)
 
 
-def try_flame_upgrade(ball):
+def try_flame_upgrade(ball, balls=None):
     """
     烈焰升级：拥有 flame_upgrade 技能的方块（当前是火焰方块）能触发的自动强化机制。
 
@@ -3397,6 +3641,10 @@ def try_flame_upgrade(ball):
     升级是**好事**（给自己加强），所以方块被冻住时不能升级——
     条件够了也先记在账上（写进 pending_effects），等解冻那一刻
     由 flush_pending_effects 自动补做一次，不会白叠烧伤。
+
+    参数：ball  —— 要检查/升级的方块
+          balls —— 场上所有方块（可省略；第 1 次升级的"失去生命"代价
+                   要走 apply_damage_to_ball，闪避发护盾时要用这份名单）
     """
     if not has_skill(ball, "flame_upgrade"):
         return                           # 烈焰升级只给拥有这个技能的方块
@@ -3432,7 +3680,14 @@ def try_flame_upgrade(ball):
         # 第 1 次：航行速度（speed）提升 +speed_bonus，立即失去 hp_cost 点生命
         ball["speed"] += upgrade["speed_bonus"]
         upgrade_hp_before = ball["hp"]
-        ball["hp"] -= upgrade["hp_cost"]
+        # “立即失去生命”也是掉血：走统一伤害入口（伤害区分 = 失去生命）。
+        # 这样“失去生命(时) / 生命减少(时)”技能能正确触发，闪避/护盾规则也一致。
+        apply_damage_to_ball(
+            ball, upgrade["hp_cost"], "烈焰升级第 1 次的代价",
+            balls if balls is not None else [ball],
+            damage_kind=DAMAGE_KIND_LOSE_LIFE,
+            damage_source=DAMAGE_SOURCE_BLOCK,
+            attacker=None)
         # 作战记录：第 1 次升级的"掉血代价"
         battle_record_hp(ball, upgrade_hp_before,
                          "烈焰升级第 1 次的代价（升级会掉 {} 点生命）".format(
@@ -3849,10 +4104,16 @@ def main():
                 amount = max(0.0, _generic_number(params, "伤害", 5))
                 if amount <= 0:
                     return
+                # 伤害类型 / 区分 / 来源都写在效果参数里；没写就用默认值
+                #（普通伤害 / 攻击 / 方块，见 apply_damage_to_ball 的说明）。
                 hp_before = target_ball["hp"]
                 apply_damage_to_ball(
                     target_ball, amount,
-                    "技能“{}”的伤害效果".format(skill_id), 小球列表)
+                    "技能“{}”的伤害效果".format(skill_id), 小球列表,
+                    damage_type=params.get("伤害类型", DAMAGE_TYPE_NORMAL),
+                    damage_kind=params.get("伤害区分", DAMAGE_KIND_ATTACK),
+                    damage_source=params.get("伤害来源", DAMAGE_SOURCE_BLOCK),
+                    attacker=ball)
                 battle_record_hp(
                     target_ball, hp_before,
                     "技能“{}”的伤害效果".format(skill_id))
@@ -3871,7 +4132,8 @@ def main():
                 apply_burn(
                     target_ball,
                     _generic_number(params, "目标等级", 2),
-                    _generic_number(params, "目标层数", 2))
+                    _generic_number(params, "目标层数", 2),
+                    小球列表)
                 battle_record_event(
                     "{} 的技能“{}”给 {} 叠加烧伤".format(
                         ball["display_name"], skill_id, target_ball["display_name"]))
@@ -3931,11 +4193,16 @@ def main():
                         continue
                     # 通用碰撞/撞墙技能也遵守冰冻门槛：有 polarity 且不是 bad 时，
                     # 冻住期间这个技能不施展（没有 polarity 的通用技能不受影响）。
-                    if (trigger_type in ("碰撞", "撞墙")
+                    # “被攻击 / 失去生命 / 生命减少”同样是“被动施展技能”，一并遵守。
+                    if (trigger_type in ("碰撞", "撞墙", "被攻击", "失去生命", "生命减少")
                             and frozen_blocks_skill(ball, skill_id)):
                         continue
                     for effect in skill_effects(skill_id):
                         run_generic_effect(ball, skill_id, effect, target, context)
+
+        # 把“掉血时触发”的执行入口接到 apply_damage_to_ball：
+        # 通用引擎是 main() 里的嵌套函数（要用 小球列表），只能通过登记的方式交给外面。
+        set_damage_trigger_runner(run_generic_trigger)
 
         def update_generic_wait(ball, dt):
             """通用技能的“等待”触发：每个技能各自计时，到点执行一次效果。"""
@@ -5331,9 +5598,15 @@ def main():
                         extra_loss = extra_ratio * 球["max_hp"]
                         thaw_hp_before = 球["hp"]
                         thaw_damage_total = params["thaw_damage"] + extra_loss
-                        damage_source = "碎冰" if shatter_break else "解冻代价"
+                        thaw_source = "碎冰" if shatter_break else "解冻代价"
                         # 统一走"闪避 → 护盾 → 生命"的结算
-                        apply_damage_to_ball(球, thaw_damage_total, damage_source, 小球列表)
+                        # 伤害归属：解冻代价/碎冰不在文档列出的“冰冻伤害”里，
+                        # 按默认普通伤害处理；它是冰冻状态造成的，来源算“其他伤害”。
+                        apply_damage_to_ball(
+                            球, thaw_damage_total, thaw_source, 小球列表,
+                            damage_type=DAMAGE_TYPE_NORMAL,
+                            damage_kind=DAMAGE_KIND_ATTACK,
+                            damage_source=DAMAGE_SOURCE_OTHER)
                         # 作战记录：解冻代价 / 碎冰（基础损失 + 被冰块撞的次数带来的额外损失）
                         if shatter_break:
                             thaw_reason = (
@@ -5751,7 +6024,7 @@ def main():
                         burn_a = get_skill(a, "apply_burn")
                         if burn_a is not None and not frozen_blocks_skill(a, "apply_burn"):
                             apply_burn(a, burn_a["self_burn_level"],
-                                       burn_a["self_burn_stacks"])
+                                       burn_a["self_burn_stacks"], 小球列表)
                             # 作战记录：火焰方块撞到东西时自己也会被点着（技能附带效果）
                             battle_record_event(
                                 "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
@@ -5761,7 +6034,7 @@ def main():
                         burn_b = get_skill(b, "apply_burn")
                         if burn_b is not None and not frozen_blocks_skill(b, "apply_burn"):
                             apply_burn(b, burn_b["self_burn_level"],
-                                       burn_b["self_burn_stacks"])
+                                       burn_b["self_burn_stacks"], 小球列表)
                             battle_record_event(
                                 "{} 撞到东西，自己也烧起来了：烧伤 +{} 级 +{} 层".format(
                                     b["display_name"],
@@ -5810,10 +6083,10 @@ def main():
                         # 这条技能的主人，所以冰冻判断要看技能主人那一个。
                         if not frozen_blocks_skill(a, "apply_burn"):
                             apply_burn(b, burn_a["collide_burn_level"],
-                                       burn_a["collide_burn_stacks"])
+                                       burn_a["collide_burn_stacks"], 小球列表)
                         if not frozen_blocks_skill(b, "apply_burn"):
                             apply_burn(a, burn_b["collide_burn_level"],
-                                       burn_b["collide_burn_stacks"])
+                                       burn_b["collide_burn_stacks"], 小球列表)
                         # 作战记录：同队两个火焰方块相撞，互相叠烧伤（但不掉血、不种火）
                         battle_record_event(
                             "{} 和同队的 {} 相撞：互相叠加烧伤 +{} 级 +{} 层".format(
@@ -5835,13 +6108,15 @@ def main():
                         # （后面决定"a 要不要挨 b 的碰撞技能"）
                         _, a_dodged = apply_damage_to_ball(
                             a, a_collide_damage,
-                            "被{}撞中".format(b["display_name"]), 小球列表)
+                            "被{}撞中".format(b["display_name"]), 小球列表,
+                            damage_type=collision_damage_type(b), attacker=b)
                         b_hp_before = b["hp"]
                         # a 打 b：若 b 在 a 的背面，a 的伤害减半
                         b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
                         _, b_dodged = apply_damage_to_ball(
                             b, b_collide_damage,
-                            "被{}撞中".format(a["display_name"]), 小球列表)
+                            "被{}撞中".format(a["display_name"]), 小球列表,
+                            damage_type=collision_damage_type(a), attacker=a)
                         # 作战记录：碰撞伤害（写明是被谁撞的）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
                             b["display_name"]))
@@ -5853,20 +6128,31 @@ def main():
                             b_hp_before = b["hp"]
                             freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
                             # 同上：闪避 / 护盾都照常生效
+                            # 伤害归属：冰冻额外伤害属于“冰冻伤害 + 攻击类 + 其他伤害”。
                             apply_damage_to_ball(
                                 b, freeze_extra_damage,
                                 "被冻住时又被{}撞中".format(a["display_name"]),
-                                小球列表)
+                                小球列表,
+                                damage_type=DAMAGE_TYPE_ICE,
+                                damage_kind=DAMAGE_KIND_ATTACK,
+                                damage_source=DAMAGE_SOURCE_OTHER,
+                                attacker=a)
                             battle_record_hp(b, b_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  a["display_name"]))
                         elif has_status(a, "frozen") and not has_status(b, "frozen"):
                             a_hp_before = a["hp"]
                             freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            # 同上：闪避 / 护盾都照常生效
+                            # 伤害归属：冰冻额外伤害属于“冰冻伤害 + 攻击类 + 其他伤害”。
                             apply_damage_to_ball(
                                 a, freeze_extra_damage,
                                 "被冻住时又被{}撞中".format(b["display_name"]),
-                                小球列表)
+                                小球列表,
+                                damage_type=DAMAGE_TYPE_ICE,
+                                damage_kind=DAMAGE_KIND_ATTACK,
+                                damage_source=DAMAGE_SOURCE_OTHER,
+                                attacker=b)
                             battle_record_hp(a, a_hp_before,
                                              "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
                                                  b["display_name"]))
@@ -6043,7 +6329,7 @@ def main():
                     if id(ball) not in zone["inside_ids"]:
                         # 刚走进来这一刻：叠加一次"走进火焰"的烧伤
                         apply_burn(ball, zone["enter_burn_level"],
-                                   zone["enter_burn_stacks"])
+                                   zone["enter_burn_stacks"], 小球列表)
                         # 作战记录：走进火焰区被烧
                         battle_record_event(
                             "{} 走进 {} 留下的火焰：烧伤 +{} 级 +{} 层".format(
@@ -6276,7 +6562,7 @@ def main():
                 if burn_skill is None:
                     return
                 apply_burn(target, burn_skill["collide_burn_level"],
-                           burn_skill["collide_burn_stacks"])
+                           burn_skill["collide_burn_stacks"], 小球列表)
                 # 作战记录：烧伤技能生效
                 battle_record_event(
                     "{} 用烧伤技能撞中 {}：{} 烧伤 +{} 级 +{} 层".format(
@@ -6813,6 +7099,11 @@ def main():
                     "homing_seconds", config.ELECTRIC_BALL_HOMING_SECONDS),
                 "speed": skill.get("speed", config.ELECTRIC_BALL_SPEED),
                 "damage": skill.get("damage", config.ELECTRIC_BALL_DAMAGE),
+                # 伤害类型 / 区分 / 来源写在“电球”效果的参数里；不写默认普通/攻击/方块。
+                # config.py 里默认配的是“雷电 / 攻击 / 方块”。
+                "damage_type": skill.get("damage_type", DAMAGE_TYPE_NORMAL),
+                "damage_kind": skill.get("damage_kind", DAMAGE_KIND_ATTACK),
+                "damage_source": skill.get("damage_source", DAMAGE_SOURCE_BLOCK),
                 "radius": skill.get("radius", config.ELECTRIC_BALL_RADIUS),
                 # 作战记录用：发射者名字（电球消失时要写"谁的电球没了"）
                 "owner_name": shooter["display_name"],
@@ -6909,8 +7200,12 @@ def main():
                     # 统一走"闪避 → 护盾 → 生命"的结算
                     #（被闪避 / 被护盾吃掉也算"命中"，电球照样消失，见下面的说明）
                     electric_hp_before = hit_ball["hp"]
-                    apply_damage_to_ball(hit_ball, electric_damage,
-                                         electric_source, 小球列表)
+                    apply_damage_to_ball(
+                        hit_ball, electric_damage, electric_source, 小球列表,
+                        damage_type=eb.get("damage_type", DAMAGE_TYPE_NORMAL),
+                        damage_kind=eb.get("damage_kind", DAMAGE_KIND_ATTACK),
+                        damage_source=eb.get("damage_source", DAMAGE_SOURCE_BLOCK),
+                        attacker=eb.get("shooter"))
                     # 作战记录：电球命中（伤害 + 原因 + 电球消失）
                     battle_record_hp(
                         hit_ball, electric_hp_before,
