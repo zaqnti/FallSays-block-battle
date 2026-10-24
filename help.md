@@ -80,8 +80,10 @@
 > },
 > ```
 >
-> - `condition` = 触发条件，`type` 写条件类型（如 `wait`=等待、`collision`=碰撞、`wall_hit`=撞墙）；花括号里写参数。
+> - `condition` = 触发条件，`type` 写条件类型（如 `wait`=等待、`collision`=碰撞、`wall_hit`=撞墙、`attacked`=被攻击、`lose_life`=失去生命、`life_reduce`=生命减少）；花括号里写参数。
 > - `effect` = 效果，`type` 写效果类型（如 `heal`=回复、`damage`=伤害、`freeze`=冰冻、`burn`=烧伤、`plant_fire`=种火）。
+>   - 伤害效果可以多写三个可选参数，不写就用默认值：`damage_type`（`normal`/`fire`/`ice`/`lightning`，或 `"普通"`/`"火焰"`/`"冰冻"`/`"雷电"`，默认普通伤害）、`damage_kind`（`attack`/`lose_life`/`life_reduce`，或 `"攻击"`/`"失去生命"`/`"生命减少"`，默认攻击）、`damage_source`（`block`/`other`，或 `"方块"`/`"其他"`，默认方块）。
+>   - 三个掉血触发条件的区别：`attacked` 只在“方块造成的攻击”时触发（被护盾完全挡下也算，被闪避不算）；`lose_life` 只在这次掉血属于“失去生命”且生命真的下降时触发；`life_reduce` 只要生命真的下降就触发（包含前两种）。
 > - `special` = 可选特殊效果，`bind` 表示只有指定方块能佩戴；中文方块名要加引号，英文方块 id 裸写（例如 `bind: fire_block`）。
 > - 一个技能要多个触发条件/效果时，重复写多个 `condition:` / `effect:` 即可。
 > - 花括号可以按上面的换行写，也可以写在一行；逗号可写可不写，缩进只影响阅读。
