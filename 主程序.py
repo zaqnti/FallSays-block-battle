@@ -76,10 +76,15 @@
         - 冰块撞被冻住的方块时，冻住时间 +0.5 秒，并在"本次冻住期间
           被冰块撞到的次数"上 +1（方块右上角会显示这个次数；
           左上角会显示剩余冰冻时间，精确到 0.01 秒）；
-        - 冻住结束时间结束：自动解除，撞飞的速度清零；解冻那一刻还在动的话，
+        - 冻住时间结束：自动解除，撞飞的速度清零；解冻那一刻还在动的话，
           就按之前的运动方向恢复"被减速前"的速度，否则朝随机方向继续运动；
           解冻损失 = 20 + 0.8% 最大生命 + （每被冰块撞一次多损失 0.45%
           最大生命，最多叠到 20%）。
+        - 超长冰冻（碎冰）：本次冻住超过 90 秒后，上面那个"最多 20%"
+          的上限取消，按被撞次数一直叠；当"按被撞次数叠出来的部分"
+          达到 100% 最大生命时（不含解冻的基础伤害），立刻解除冰冻
+          并结算碎冰伤害。实际扣多少以后还会再受"减伤"影响。
+          90 秒、100% 都在 config.STATUS_DEFS["frozen"] 里调。
 
     12. 结局：场上只剩 1 个方块时，自动进入"结局倒计时"（默认 3 秒，
         在 config.py 的 VICTORY_DELAY 里调），倒计时结束就在窗口正中间
@@ -3121,7 +3126,30 @@ def do_freeze(ball, seconds, prev_speed):
         "thaw_damage": thaw_damage,          # 解冻那一刻损失的生命值
         "knock_decay_rate": knock_decay_rate,  # 被撞飞的撞飞速度每秒衰减量
         "freeze_hit_count": 0,               # 本次冻住期间被冰块撞到的次数（清零重计）
+        "frozen_elapsed": 0.0,               # 本次冻住已经持续了多少秒（每步累加，
+                                             # 用来判断"超长冰冻"是否已经超过阈值）
+        "uncap_logged": False,               # 是否已经记过"超过阈值、20% 上限取消"这条作战记录
     })
+
+
+def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
+    """
+    算"解冻 / 碎冰"时，被冰块撞到的次数带来的额外损失比例（相对最大生命）。
+
+    规则（数值都在 config.STATUS_DEFS["frozen"] 里）：
+        · 正常冰冻：每次被撞 +thaw_damage_hit_ratio，但最多叠到
+          thaw_damage_hit_ratio_cap（默认 20%）；
+        · 超长冰冻：本次冻住超过 thaw_damage_uncap_seconds 秒后，不再受
+          20% 上限限制，按被撞次数一直叠上去；碎冰伤害最多按
+          thaw_damage_hit_ratio_break（默认 100%）结算（达到它时由
+          step_physics 立刻解除冰冻）。
+    注意：这里只算"按碰撞次数叠加"的那部分，不含解冻的基础伤害
+    （thaw_damage_base + thaw_damage_ratio）；基础伤害在解冻分支里另加。
+    """
+    hit_ratio = frozen_def["thaw_damage_hit_ratio"] * freeze_hit_count
+    if frozen_elapsed >= frozen_def["thaw_damage_uncap_seconds"]:
+        return min(hit_ratio, frozen_def["thaw_damage_hit_ratio_break"])
+    return min(hit_ratio, frozen_def["thaw_damage_hit_ratio_cap"])
 
 
 def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=None):
@@ -5156,10 +5184,35 @@ def main():
                     # 保证方块一定会解冻）。如果有人把它改成 "good"/"delay"，
                     # 那冻住期间连这个倒计时也暂停 —— 就等于"永久冻住"，
                     # config.py 里对这一条有警告，是真的会生效的（检查报告 M2）。
+                    params = frozen["params"]
+                    frozen_def = config.STATUS_DEFS["frozen"]
                     if not frozen_blocks_effect(球, "frozen"):
                         frozen["time_left"] -= dt
-                    if frozen["time_left"] <= 0:
-                        params = frozen["params"]
+                        # 本次冻住已经持续了多少秒（只累计真正在冻着的时间）
+                        params["frozen_elapsed"] = params.get("frozen_elapsed", 0.0) + dt
+                    # 本次冻住的时间是否已经超过"取消 20% 上限"的门槛
+                    long_frozen = (params.get("frozen_elapsed", 0.0)
+                                   >= frozen_def["thaw_damage_uncap_seconds"])
+                    # 被冰块撞出来的碎冰比例（不含解冻的基础伤害）
+                    hit_ratio = (frozen_def["thaw_damage_hit_ratio"]
+                                 * params["freeze_hit_count"])
+                    # 超长冰冻 + 按次数叠加的比例达到 100% → 不等时间走完，
+                    # 立刻解除冰冻并结算碎冰伤害
+                    shatter_break = (
+                        long_frozen
+                        and hit_ratio >= frozen_def["thaw_damage_hit_ratio_break"])
+                    # 作战记录：第一次跨过"超长冰冻"门槛时记一行（只记一次）
+                    if long_frozen and not params.get("uncap_logged"):
+                        params["uncap_logged"] = True
+                        battle_record_event(
+                            "{} 已经被冻住 {} 秒：碎冰伤害取消 {}% 上限"
+                            "（被冰块撞 {} 次，当前叠加 {}%）".format(
+                                球["display_name"],
+                                _br_number(params["frozen_elapsed"]),
+                                _br_number(frozen_def["thaw_damage_hit_ratio_cap"] * 100),
+                                params["freeze_hit_count"],
+                                _br_number(hit_ratio * 100)))
+                    if frozen["time_left"] <= 0 or shatter_break:
                         # 先把状态移除（解冻后它的一切效果都不再生效）
                         remove_status(球, "frozen")
                         # 解冻时的速度处理（新规则）：
@@ -5183,32 +5236,52 @@ def main():
                             球["vy"] = orig_speed * math.sin(random_angle)
                         # （特殊情况：orig_speed = 0 但解冻前正被撞飞，
                         #  就保持当前速度继续飞，不额外处理）
-                        # 解冻还要损失一点生命（"解冻代价"）：
-                        # 数量在被冻住那一刻就算好存在状态的参数里
-                        # （= config.STATUS_DEFS["frozen"] 的 thaw_damage_base
-                        #  + 最大生命 × thaw_damage_ratio），这里直接扣掉；
-                        # 扣到 ≤ 0 的方块会在本步结尾被自动清除。
-                        # 另外，本次冻住期间每被"冰冻方块"撞到一次，
-                        # 就再额外多损失 最大生命 × thaw_damage_hit_ratio
-                        # （默认每次 +0.45%，封顶 thaw_damage_hit_ratio_cap = 20%）。
-                        # 结算完就清零计数，下次冻住重新算。
-                        frozen_def = config.STATUS_DEFS["frozen"]
-                        额外比例 = min(
-                            frozen_def["thaw_damage_hit_ratio"]
-                            * params["freeze_hit_count"],
-                            frozen_def["thaw_damage_hit_ratio_cap"])
-                        额外损失 = 额外比例 * 球["max_hp"]
+                        # 解冻还要损失一点生命（"解冻代价" / 碎冰）：
+                        # 基础部分在被冻住那一刻就算好存在状态的参数里
+                        # （= thaw_damage_base + 最大生命 × thaw_damage_ratio），这里直接扣；
+                        # 另外，本次冻住期间每被"冰冻方块"撞到一次，再按
+                        # thaw_damage_hit_ratio 叠一份（正常最多叠到 20%；
+                        # 冻住超过 thaw_damage_uncap_seconds 秒后取消这个上限，
+                        # 叠到 thaw_damage_hit_ratio_break = 100% 时由上面的
+                        # shatter_break 提前解除冰冻）。
+                        # 注意：100% 只算"按被撞次数叠出来的这一部分"，不含基础伤害；
+                        # 以后加"减伤"时，实际扣多少再交给减伤机制决定。
+                        extra_ratio = thaw_hit_damage_ratio(
+                            frozen_def,
+                            params.get("frozen_elapsed", 0.0),
+                            params["freeze_hit_count"])
+                        extra_loss = extra_ratio * 球["max_hp"]
                         thaw_hp_before = 球["hp"]
-                        thaw_damage_total = params["thaw_damage"] + 额外损失
+                        thaw_damage_total = params["thaw_damage"] + extra_loss
+                        damage_source = "碎冰" if shatter_break else "解冻代价"
                         # 统一走"闪避 → 护盾 → 生命"的结算
-                        apply_damage_to_ball(球, thaw_damage_total, "解冻代价", 小球列表)
-                        # 作战记录：解冻代价（基础损失 + 被冰块撞的次数带来的额外损失）
-                        battle_record_hp(
-                            球, thaw_hp_before,
-                            "解冻代价（冻住时算好的 {} 点 + 冻住期间被冰块撞 {} 次的额外 {} 点）".format(
-                                _br_number(params["thaw_damage"]),
-                                params["freeze_hit_count"],
-                                _br_number(额外损失)))
+                        apply_damage_to_ball(球, thaw_damage_total, damage_source, 小球列表)
+                        # 作战记录：解冻代价 / 碎冰（基础损失 + 被冰块撞的次数带来的额外损失）
+                        if shatter_break:
+                            thaw_reason = (
+                                "碎冰：本次冻住 {} 秒、被冰块撞 {} 次，按次数叠加到 {}% 最大生命，"
+                                "冰冻提前解除（基础 {} 点 + 叠加 {} 点）".format(
+                                    _br_number(params.get("frozen_elapsed", 0.0)),
+                                    params["freeze_hit_count"],
+                                    _br_number(extra_ratio * 100),
+                                    _br_number(params["thaw_damage"]),
+                                    _br_number(extra_loss)))
+                        elif long_frozen:
+                            thaw_reason = (
+                                "解冻代价（本次冻住超过 {} 秒，{}% 上限已取消；"
+                                "基础 {} 点 + 被冰块撞 {} 次的额外 {} 点）".format(
+                                    _br_number(frozen_def["thaw_damage_uncap_seconds"]),
+                                    _br_number(frozen_def["thaw_damage_hit_ratio_cap"] * 100),
+                                    _br_number(params["thaw_damage"]),
+                                    params["freeze_hit_count"],
+                                    _br_number(extra_loss)))
+                        else:
+                            thaw_reason = (
+                                "解冻代价（冻住时算好的 {} 点 + 冻住期间被冰块撞 {} 次的额外 {} 点）".format(
+                                    _br_number(params["thaw_damage"]),
+                                    params["freeze_hit_count"],
+                                    _br_number(extra_loss)))
+                        battle_record_hp(球, thaw_hp_before, thaw_reason)
                         # ---- 解冻了：把冻住期间欠下的"延迟生效"效果补做掉 ----
                         # （比如冻住时充满的充能球该回的血、够条件却没做的烈焰升级）。
                         # 必须等"frozen 状态已经移除"之后再做，否则这些效果
