@@ -763,7 +763,7 @@ STATUS_DEFS = {
         "thaw_damage_hit_ratio_over_cap_multiplier": 0.5,  # 效果：叠加伤害超过上面那个 20% 以后，
                                                            # 之后每次被冰块撞只按"每次比例 × 这个倍率"继续叠。
                                                            # 0.5 = 减半（默认）；1.0 = 不减速；0 = 超过 20% 后不再增加
-        "thaw_damage_uncap_seconds": 90.0,  # 效果：本次冻住超过这么多秒后，上面那个 20% 上限不再生效
+        "thaw_damage_uncap_seconds": 45.0,  # 效果：本次冻住超过这么多秒后，上面那个 20% 上限不再生效
                                             #（额外损失按被撞次数一直叠上去；这个时间是"秒"，从冻住那一刻开始算）
         "thaw_damage_hit_ratio_break": 1.0, # 效果：冻住超过 thaw_damage_uncap_seconds 秒、并且"按被撞次数叠出来的比例"
                                             # 达到这个值时，立刻解除冰冻并结算碎冰伤害。
