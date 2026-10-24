@@ -657,7 +657,7 @@ start_run_log()
 sys.excepthook = _log_uncaught_exception
 
 
-# ---------- AI 运行日志（便捷语言 v1，给"查看项目的 AI"读） ----------
+# ---------- AI 运行日志（便捷语言 v2，给"查看项目的 AI"读） ----------
 # 用途：记录一次运行里"程序到底做了什么"。内容只写给 AI 看：
 #   · 没有中文说明句、没有重复的方块名、没有任何注释 —— 每一行都是"标签 + 数据"；
 #   · 格式约定（每个标签、每个字段是什么意思）统一写在项目根目录的 日志规范.md 里，
@@ -809,6 +809,232 @@ def ai_log_ball_changes(snapshot, balls):
             ai_log("K", ball.get("log_id", 0))
 
 
+def ai_log_state_statuses(ball):
+    """
+    把方块当前带的状态压成一个字段（Y 行 B 子行用）：
+    状态id:剩余秒，多个状态用英文逗号隔开，没有状态写 "-"。
+
+    不限时的状态（比如烧伤，time_left 是个极大的数）写 "inf"。
+    状态自己的参数（烧伤等级、冰冻被撞次数等）单独写在"状态参数"字段里。
+    """
+    parts = []
+    for status_id, info in ball.get("statuses", {}).items():
+        time_left = info.get("time_left")
+        if time_left is None:
+            item = str(status_id)
+        elif time_left >= 999999:
+            item = str(status_id) + ":inf"
+        else:
+            item = "{}:{:.2f}".format(status_id, time_left)
+        parts.append(item)
+    return ",".join(parts) if parts else "-"
+
+
+def ai_log_state_status_params(ball):
+    """
+    把每个状态自己的参数压成一个字段（Y 行 B 子行用）：
+    状态id:参数名=值;参数名=值，多个状态用英文逗号隔开，没有参数写 "-"。
+
+    例：烧伤是 `burn:level=5;stacks=4;tick_timer=0.8`，
+    冰冻是 `frozen:orig_speed=120;thaw_damage=23.4;freeze_hit_count=1`。
+    只写数字/文字这类简单值；参数里的逗号/分号/冒号换成斜杠，免得把字段拆错。
+    """
+    parts = []
+    for status_id, info in ball.get("statuses", {}).items():
+        params = info.get("params") or {}
+        sub_parts = []
+        for key in sorted(params):
+            value = params[key]
+            if isinstance(value, bool):
+                text = "1" if value else "0"
+            elif isinstance(value, (int, float)):
+                text = ai_log_number(value)
+            elif isinstance(value, str):
+                text = value.replace(",", "/").replace(";", "/").replace(":", "/")
+            else:
+                continue                # 复杂结构（字典/列表/方块对象）不写进快照
+            sub_parts.append("{}={}".format(key, text))
+        if sub_parts:
+            parts.append("{}:{}".format(status_id, ";".join(sub_parts)))
+    return ",".join(parts) if parts else "-"
+
+
+def ai_log_state_skill_timers(ball):
+    """
+    把"等待触发"技能的计时器压成一个字段：技能名#条件序号:剩余秒，多个用逗号隔开。
+    键是 (技能名, 触发条件序号) 元组（见 球["skill_timers"]），没有计时器写 "-"。
+    """
+    parts = []
+    for key, seconds in ball.get("skill_timers", {}).items():
+        if isinstance(key, tuple):
+            name = key[0] if len(key) > 0 else "?"
+            index = key[1] if len(key) > 1 else 0
+            label = "{}#{}".format(name, index)
+        else:
+            label = str(key)
+        parts.append("{}:{:.2f}".format(label, seconds))
+    return ",".join(parts) if parts else "-"
+
+
+def ai_log_state_pending(ball):
+    """
+    把"冻住期间欠下的账"压成一个字段：
+    effects=效果1+效果2,heal=欠下的回血,full=欠下的充满次数,skills=技能>目标编号+…
+    平时全是空的/0（写 "-" 占位），只在方块被冻住期间才会有内容。
+    """
+    effect_text = "+".join(str(name) for name in ball.get("pending_effects", [])) or "-"
+    skill_parts = []
+    for entry in ball.get("pending_skills", []):
+        try:
+            skill_id, target = entry
+        except (TypeError, ValueError):
+            continue
+        skill_parts.append("{}>{}".format(
+            skill_id, target.get("log_id", 0) if hasattr(target, "get") else 0))
+    return "effects={},heal={},full={},skills={}".format(
+        effect_text,
+        ai_log_number(ball.get("pending_heal_hp", 0.0)),
+        ball.get("pending_full_count", 0),
+        "+".join(skill_parts) if skill_parts else "-")
+
+
+def ai_log_state_timers(ball):
+    """
+    把各种冷却/概率进度压成一个字段（Y 行 B 子行用）：
+    recv=收到充能球的冷却, target=被充能球锁定的冷却, yellow=黄球充能成功概率,
+    idle=距离上次成功充能的秒数, sprint=长大分裂的冲刺速度,
+    heat=电球连发惩罚（可能有多条，用 + 连接）。
+    """
+    heat_text = "+".join("{:.2f}".format(t) for t in ball.get("electric_heat", [])) or "-"
+    return ("recv={:.2f},target={:.2f},yellow={:.2f},idle={:.2f},"
+            "sprint={:.2f},heat={}").format(
+        ball.get("charge_recv_cooldown", 0.0),
+        ball.get("charge_target_cooldown", 0.0),
+        ball.get("yellow_charge_chance", 1.0),
+        ball.get("yellow_charge_idle", 0.0),
+        ball.get("speed_bonus_left", 0.0),
+        heat_text)
+
+
+def ai_log_state_connections(ball, log_id_by_object):
+    """
+    把"连接距离"压成一个字段：对方方块编号:距离，多个用逗号隔开，没有连接写 "-"。
+    距离 = 中间至少要经过几根绳子（1 = 直接相连），见 球["connection_distances"]。
+    log_id_by_object = {id(方块): 日志编号}，由调用方先建好，避免每个方块重算一遍。
+    """
+    parts = []
+    for other_key, distance in ball.get("connection_distances", {}).items():
+        other_id = log_id_by_object.get(other_key)
+        if other_id is None:
+            continue
+        parts.append("{}:{}".format(other_id, distance))
+    parts.sort()
+    return ",".join(parts) if parts else "-"
+
+
+def ai_log_runtime_state(phase, paused, frame_total, physics_total,
+                         battle_timer, victory_countdown, accum_time, fixed_dt,
+                         balls, ropes, fire_zones, charge_balls, electric_balls):
+    """
+    写一组 Y 行：这一刻的**完整运行状态**（不是"发生了什么"，而是"此刻是什么样"）。
+
+    和 D/S/K 那些"事件行"互补：事件行告诉你"哪一刻掉了血"，
+    Y 行告诉你"那一刻前后，每个方块在哪、多快、剩多少血、身上有什么状态"。
+    一行只写一个对象，子类型在第三列：G=整局、B=方块、R=绳子、F=火焰区、
+    C=充能球、E=电球（每个字段的完整约定见 日志规范.md 的 2.4 节）。
+
+    什么时候写由调用方决定（开局/重置/暂停/结束各写一次，运行中每
+    config.AI_LOG_STATE_SECONDS 秒写一次）；这里只负责"把此刻的样子写出来"。
+    没开 AI 日志（_AI_LOG_FILE 为 None）时是空动作。
+    """
+    if _AI_LOG_FILE is None:
+        return
+    # 先建"方块对象 id → 日志编号"的对照表：连接距离、火焰区里的方块名单都要用它。
+    log_id_by_object = {id(ball): ball.get("log_id", 0) for ball in balls}
+    # 势力数算法和结局判定一致：每个还有成员的队伍算 1 个，每个没队伍的方块算 1 个。
+    alive_teams = {ball.get("team") for ball in balls if ball.get("team") is not None}
+    lone_ball_count = sum(1 for ball in balls if ball.get("team") is None)
+    side_count = len(alive_teams) + lone_ball_count
+
+    # G 子行：整局状态
+    ai_log("Y", "G", phase, 1 if paused else 0, frame_total, physics_total,
+           "{:.2f}".format(battle_timer),
+           "-" if victory_countdown is None or victory_countdown < 0
+           else "{:.2f}".format(victory_countdown),
+           side_count, len(balls), len(ropes), len(fire_zones),
+           len(charge_balls), len(electric_balls),
+           "{:.4f}".format(accum_time), "{:.4f}".format(fixed_dt))
+
+    # B 子行：每个方块一行
+    for ball in balls:
+        ball_id = ball.get("log_id", 0)
+        ai_log("Y", "B", ball_id, ball.get("id", "-"),
+               ai_log_team_code(ball.get("team")),
+               ai_log_number(ball["hp"]) + "/" + ai_log_number(ball["max_hp"]),
+               ai_log_number(ball["attack"]),
+               ai_log_number(ball["speed"]),
+               "{:.1f},{:.1f}".format(ball["vx"], ball["vy"]),
+               "{:.0f},{:.0f}".format(ball["x"], ball["y"]),
+               "{:.0f}".format(ball["hitbox_size"]),
+               ai_log_state_statuses(ball),
+               ai_log_state_status_params(ball),
+               "{}/{}".format(ball["charge_count"], ball["charge_max"]),
+               ai_log_number(ball["shield"]),
+               ball["flame_upgrade"], ball["grow_count"],
+               ball["charge_dodge_times"],
+               ai_log_state_timers(ball),
+               ai_log_state_skill_timers(ball),
+               ai_log_state_pending(ball),
+               ai_log_state_connections(ball, log_id_by_object))
+
+    # R 子行：每条绳子一行
+    for rope in ropes:
+        ai_log("Y", "R", rope.get("id", "-"),
+               rope["ball_a"].get("log_id", 0),
+               rope["ball_b"].get("log_id", 0),
+               "{:.2f}".format(rope["length"]),
+               "{:.2f}".format(rope.get("default_length", 0.0)),
+               "{:.2f}".format(rope.get("max_length", 0.0)),
+               rope.get("will_break", 0))
+
+    # F 子行：每个火焰区一行
+    for zone in fire_zones:
+        inside_ids = []
+        for inside_key in zone.get("inside_ids", set()):
+            inside_id = log_id_by_object.get(inside_key)
+            if inside_id is not None:
+                inside_ids.append(str(inside_id))
+        inside_ids.sort()
+        ai_log("Y", "F", ai_log_team_code(zone.get("team")),
+               "{:.0f},{:.0f}".format(zone["x"], zone["y"]),
+               "{:.1f}".format(zone["radius"]),
+               "{:.2f}".format(zone["time_left"]),
+               ",".join(inside_ids) if inside_ids else "-")
+
+    # C 子行：每颗正在飞的充能球一行
+    for charge_ball in charge_balls:
+        path = charge_ball.get("path", [])
+        from_id = path[0].get("log_id", 0) if path else 0
+        to_id = path[-1].get("log_id", 0) if path else 0
+        ai_log("Y", "C", from_id, to_id,
+               len(path) - 1 if path else 0,
+               charge_ball.get("hop", 0),
+               "{:.2f}".format(charge_ball.get("progress", 0.0)),
+               1 if charge_ball.get("pass_charge_used") else 0)
+
+    # E 子行：每颗正在飞的电球一行
+    for electric_ball in electric_balls:
+        shooter = electric_ball.get("shooter")
+        target = electric_ball.get("target")
+        ai_log("Y", "E", ai_log_team_code(electric_ball.get("team")),
+               shooter.get("log_id", 0) if shooter is not None else 0,
+               "{:.0f},{:.0f}".format(electric_ball["x"], electric_ball["y"]),
+               target.get("log_id", 0) if target is not None else 0,
+               ai_log_number(electric_ball.get("damage", 0)),
+               ai_log_number(electric_ball.get("speed", 0)),
+               "{:.2f}".format(electric_ball.get("homing_left", 0.0)))
+
+
 def ai_log_exception(exc_type, exc_value, exc_traceback, where):
     """
     把报错压成 AI 日志行：! 行 = 位置+类型+消息+出错的文件行，后面跟若干 + 行 = traceback 原文。
@@ -862,7 +1088,8 @@ def start_ai_log():
         return ""
     _AI_LOG_LINE_COUNT = 0
     # H 行（表头，唯一一行不写"经过秒数"的）：格式版本|启动时间|Python|pygame|运行模式
-    header = "H|1|{}|{}|{}|{}".format(
+    # 版本 2：在 v1 的事件行之外新增 Y 行（完整运行状态快照），事件行的读法完全不变。
+    header = "H|2|{}|{}|{}|{}".format(
         _AI_LOG_START_DATETIME.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3],
         sys.version.split()[0], pygame.version.ver,
         "selftest" if IS_SELF_TEST else "run")
@@ -8150,6 +8377,8 @@ def main():
                     len(小球列表)), "操作")
             # AI 日志：E 行 RESET = 整局重置（重建后的方块数；老方块是清场消失，不算战死）
             ai_log("E", "RESET", len(小球列表))
+            # AI 日志：重置后的完整状态快照（新的方块/队伍/绳子都是哪一份）
+            write_ai_state_snapshot()
 
         def start_battle():
             """
@@ -8201,6 +8430,8 @@ def main():
             # 开局也查一次"阵营增幅"：万一一开局友方就已经凑够 6 个正极 / 3 个负极，
             # 那"第一次达到"这一刻就是现在（否则因为生成上限已经卡住、永远也触发不了）。
             update_pole_milestones()
+            # AI 日志：开局那一刻的完整状态快照（随机初速度、队伍、绳子都已就位）
+            write_ai_state_snapshot()
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
@@ -8280,8 +8511,40 @@ def main():
         # AI 日志自己的两个小计数器（画面帧数直接共用上面的 log_frame_total，不再重复数一遍）
         ai_heartbeat_timer = 0.0     # 距离上次写 X 行（状态汇报）过了多少秒
         ai_heartbeat_frames = 0      # 这一段里画了多少帧（用来算这一段的实际帧率）
+        physics_step_total = 0       # 从进主循环到现在一共走了多少个物理步（Y 行 G 子行用）
+        ai_state_timer = 0.0         # 距离上次写 Y 行（完整状态快照）过了多少秒
+
+        def write_ai_state_snapshot():
+            """
+            把"此刻的完整运行状态"写成一组 Y 行（G/B/R/F/C/E，格式见 日志规范.md 2.4 节）。
+
+            调用时机：开局前（还停在等待界面）、点开始、点重置、暂停/继续、打出结局、
+            程序退出前，以及运行中每 config.AI_LOG_STATE_SECONDS 秒一次。
+            没开 AI 日志时 ai_log_runtime_state 自己会立刻返回，这里不用再判断。
+            """
+            # 阶段（phase）：编辑器 > 绳子界面 > 已结束 > 战斗中 > 等待开始
+            # （编辑器/绳子界面只在开局前出现，所以先判断它们）
+            if editor_mode:
+                phase = "editor"
+            elif rope_editor_active:
+                phase = "rope_editor"
+            elif game_ended:
+                phase = "ended"
+            elif 已开始:
+                phase = "battle"
+            else:
+                phase = "idle"
+            ai_log_runtime_state(
+                phase, paused, log_frame_total, physics_step_total,
+                battle_timer, victory_countdown, accum_time, fixed_dt,
+                小球列表, rope_list, fire_zone_list,
+                charge_ball_list, electric_ball_list)
+
         log("进入主循环：目标 {} FPS，物理步长 {:.4f} 秒，等待玩家点\"开始游戏\"".format(
             FPS, fixed_dt), "启动")
+        # AI 日志：进主循环前先记一份"等待开始"的完整状态，
+        # 这样哪怕一局很短（比如自测 1 秒就退出），日志里也能看到当时的全部数值。
+        write_ai_state_snapshot()
         while running:
             # 记录这一帧实际花了多少毫秒（clock.tick 顺便把画面锁在 FPS 帧率）。
             # 注意：物理不再直接用它，而是拿它去"攒时间"，攒够一步才走一步。
@@ -8379,6 +8642,8 @@ def main():
                             if paused else "比赛继续"), "操作")
                         # AI 日志：E 行 PAUSE / RESUME = 暂停 / 继续
                         ai_log("E", "PAUSE" if paused else "RESUME")
+                        # AI 日志：暂停/继续那一刻的完整状态快照（paused 列会跟着变）
+                        write_ai_state_snapshot()
                     # ---- 处理"作战记录"按钮（面板正中间，战斗开始后才出现）----
                     # 还没开始记录 → 建一份 .md 作战记录（把比赛开始以来的过程先补写出来）；
                     # 已经开始记录 → 在当前时刻插一条"第 x 次标记"，旁边弹出提示（按钮不消失）。
@@ -8608,6 +8873,7 @@ def main():
                     log_snapshot = (log_snapshot_balls(小球列表)
                                     if need_log_snapshot else None)
                     step_physics(fixed_dt)   # 走一小步：移动 + 撞墙 + 互碰 + 扣血
+                    physics_step_total += 1  # 真正走了一步物理（Y 行 G 子行用它表示"代码跑到哪了"）
                     # 日志：把这一步物理里发生的战斗事件写出去（没开日志时这里是空动作）
                     if log_snapshot is not None:
                         if _LOG_FILE is not None and config.LOG_BATTLE_EVENTS:
@@ -8708,6 +8974,8 @@ def main():
                     else:
                         battle_record_event("**结局：平局**（比赛用时 {}）".format(
                             format_battle_time(battle_timer)))
+                    # AI 日志：结局那一刻的完整状态快照（谁还活着、剩多少血、什么状态）
+                    write_ai_state_snapshot()
 
             # --- 运行日志：每隔几秒写一条"运行状态" ---
             # 每隔 config.LOG_HEARTBEAT_SECONDS 秒写一条（写 0 = 不要这种状态行）。
@@ -8744,6 +9012,17 @@ def main():
                        victory_text_image[0] if victory_text_image else "-")
                 ai_heartbeat_timer = 0.0
                 ai_heartbeat_frames = 0
+
+            # --- AI 日志：每隔几秒写一组 Y 行（完整运行状态快照）---
+            # X 行只证明"程序还在跑"；Y 行才是"此刻场上到底是什么样"：
+            # 每个方块的位置/速度/生命/状态/充能/护盾/冷却，外加绳子、火焰区、
+            # 充能球、电球各一行。间隔在 config.AI_LOG_STATE_SECONDS 里调；
+            # 写 0 = 不做这种定期快照（开局/重置/暂停/结束时那几份仍然会写）。
+            ai_state_timer += frame_dt
+            if (_AI_LOG_FILE is not None and config.AI_LOG_STATE_SECONDS > 0
+                    and ai_state_timer >= config.AI_LOG_STATE_SECONDS):
+                write_ai_state_snapshot()
+                ai_state_timer = 0.0
 
             # --- 画画面（先画在"超采样画布"上，再缩小到窗口显示） ---
             # 方块慢速移动时一帧只走零点几个像素，直接画在窗口上会被
@@ -9699,6 +9978,9 @@ def main():
                 log("自动测试模式：已经跑满 1 秒，自动关闭窗口", "操作")
                 ai_log("E", "TEST")
 
+        # AI 日志：退出前最后记一份完整状态（程序停下那一刻场上是什么样）
+        write_ai_state_snapshot()
+
         # 运行日志：先把"这次一共跑了多久、一共画了多少帧"算出来
         #（运行秒数要趁 pygame 还开着的时候查，退出之后再查就不准了）
         run_seconds = pygame.time.get_ticks() / 1000.0
@@ -9736,6 +10018,11 @@ def main():
         log("运行出错：" + str(e), "错误")
         log_exception("主程序运行过程中")
         finish_run_log("运行出错退出（错误原因：{}）".format(e))
+        # AI 日志：出错前先尽量记一份完整状态（出错太早、状态还没建好时直接跳过）
+        try:
+            write_ai_state_snapshot()
+        except Exception:
+            pass
         # AI 日志：把报错原文压成 ! 行 + + 行，然后写 Q 行收尾（拿不到帧率就写 "-"）
         ai_log_exception(type(e), e, e.__traceback__, "main")
         finish_ai_log("error")
