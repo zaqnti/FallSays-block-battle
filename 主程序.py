@@ -79,12 +79,14 @@
         - 冻住时间结束：自动解除，撞飞的速度清零；解冻那一刻还在动的话，
           就按之前的运动方向恢复"被减速前"的速度，否则朝随机方向继续运动；
           解冻损失 = 20 + 0.8% 最大生命 + （每被冰块撞一次多损失 0.45%
-          最大生命，最多叠到 20%）。
+          最大生命；叠到 20% 以前按全额，超过 20% 后每次只按 0.5 倍
+          继续叠，正常最多只到 20%）。
         - 超长冰冻（碎冰）：本次冻住超过 90 秒后，上面那个"最多 20%"
-          的上限取消，按被撞次数一直叠；当"按被撞次数叠出来的部分"
-          达到 100% 最大生命时（不含解冻的基础伤害），立刻解除冰冻
-          并结算碎冰伤害。实际扣多少以后还会再受"减伤"影响。
-          90 秒、100% 都在 config.STATUS_DEFS["frozen"] 里调。
+          的上限取消，按被撞次数继续叠（超过 20% 的部分按 0.5 倍）；
+          当"按被撞次数叠出来的部分"达到 100% 最大生命时（默认第 400 次
+          被冰块撞到；不含解冻的基础伤害），立刻解除冰冻并结算碎冰伤害。
+          实际扣多少以后还会再受"减伤"影响。90 秒、20%、0.5 倍、100%
+          都在 config.STATUS_DEFS["frozen"] 里调。
 
     12. 结局：场上只剩 1 个方块时，自动进入"结局倒计时"（默认 3 秒，
         在 config.py 的 VICTORY_DELAY 里调），倒计时结束就在窗口正中间
@@ -3132,21 +3134,50 @@ def do_freeze(ball, seconds, prev_speed):
     })
 
 
+def thaw_full_hit_count(frozen_def):
+    """
+    "叠加伤害到 20% 上限之前，有多少次被冰块撞是按全额叠加的"。
+
+    规则：撞之前叠加伤害还没超过 thaw_damage_hit_ratio_cap 时，这一撞按全额算；
+    把总量推过 20% 的那一撞也算全额（所以是"下限 + 1"）。
+    默认每次 +0.45%、20% 上限：20% ÷ 0.45% = 44.44… → 前 45 次全额
+    （第 45 次把总量推到 20.25%，从第 46 次起才减半）。
+    返回 0 = 每次比例或上限 ≤ 0（没有全额段）。
+    """
+    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    cap_ratio = frozen_def["thaw_damage_hit_ratio_cap"]
+    if per_hit_ratio <= 0 or cap_ratio <= 0:
+        return 0
+    # 加一个极小值，避免 20% ÷ 0.5% = 40 这种整数被浮点误差算成 39
+    return max(1, int(math.floor(cap_ratio / per_hit_ratio + 1e-9)) + 1)
+
+
 def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
     """
     算"解冻 / 碎冰"时，被冰块撞到的次数带来的额外损失比例（相对最大生命）。
 
     规则（数值都在 config.STATUS_DEFS["frozen"] 里）：
-        · 正常冰冻：每次被撞 +thaw_damage_hit_ratio，但最多叠到
-          thaw_damage_hit_ratio_cap（默认 20%）；
-        · 超长冰冻：本次冻住超过 thaw_damage_uncap_seconds 秒后，不再受
-          20% 上限限制，按被撞次数一直叠上去；碎冰伤害最多按
-          thaw_damage_hit_ratio_break（默认 100%）结算（达到它时由
-          step_physics 立刻解除冰冻）。
+        · 叠到 thaw_damage_hit_ratio_cap（默认 20%）以前：每次 +thaw_damage_hit_ratio；
+        · 超过 20% 以后：之后每次只加 thaw_damage_hit_ratio ×
+          thaw_damage_hit_ratio_over_cap_multiplier（默认 0.45% × 0.5 = 0.225%）；
+        · 正常冰冻：总量最多只结算到 20%；
+        · 超长冰冻：本次冻住超过 thaw_damage_uncap_seconds 秒后，20% 上限取消，
+          按上面的"减速叠加"一直涨，最多结算到
+          thaw_damage_hit_ratio_break（默认 100%；达到它时由 step_physics
+          立刻解除冰冻）。
     注意：这里只算"按碰撞次数叠加"的那部分，不含解冻的基础伤害
     （thaw_damage_base + thaw_damage_ratio）；基础伤害在解冻分支里另加。
     """
-    hit_ratio = frozen_def["thaw_damage_hit_ratio"] * freeze_hit_count
+    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    full_hit_count = thaw_full_hit_count(frozen_def)
+    over_cap_multiplier = max(
+        0.0, frozen_def["thaw_damage_hit_ratio_over_cap_multiplier"])
+    if freeze_hit_count <= full_hit_count:
+        hit_ratio = per_hit_ratio * freeze_hit_count
+    else:
+        hit_ratio = (per_hit_ratio * full_hit_count
+                     + per_hit_ratio * over_cap_multiplier
+                     * (freeze_hit_count - full_hit_count))
     if frozen_elapsed >= frozen_def["thaw_damage_uncap_seconds"]:
         return min(hit_ratio, frozen_def["thaw_damage_hit_ratio_break"])
     return min(hit_ratio, frozen_def["thaw_damage_hit_ratio_cap"])
@@ -3155,13 +3186,15 @@ def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
 def thaw_break_hit_count(frozen_def):
     """
     "碎冰伤害叠到 100% 需要被冰块撞多少次"：直接按配置算出来，
-    返回整数次数（向上取整：叠到或超过 100% 的那一次就算达到）。
+    返回整数次数（叠到或超过 100% 的那一次就算达到）。
 
-    例如默认配置每次 +0.45%、门槛 100%：
-        100% ÷ 0.45% = 222.22…，向上取整 = 223 次。
-    这个次数完全由 config.STATUS_DEFS["frozen"] 里的
-    thaw_damage_hit_ratio / thaw_damage_hit_ratio_break 决定，改配置会自动变。
-    返回 None = 每次叠加比例 ≤ 0，永远叠不到门槛（不会自动碎冰）。
+    例如默认配置每次 +0.45%、20% 以内全额、超过 20% 后按 0.5 倍、门槛 100%：
+        前 45 次全额 = 20.25%；之后每次 +0.225%；
+        (100% − 20.25%) ÷ 0.225% = 354.44… → 再 355 次，共 400 次。
+    这个次数完全由 config.STATUS_DEFS["frozen"] 里的 thaw_damage_hit_ratio /
+    thaw_damage_hit_ratio_cap / thaw_damage_hit_ratio_over_cap_multiplier /
+    thaw_damage_hit_ratio_break 决定，改配置会自动变。
+    返回 None = 超过 20% 后的倍率 ≤ 0（或每次比例 ≤ 0），永远叠不到门槛。
     """
     per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
     if per_hit_ratio <= 0:
@@ -3169,8 +3202,22 @@ def thaw_break_hit_count(frozen_def):
     break_ratio = frozen_def["thaw_damage_hit_ratio_break"]
     if break_ratio <= 0:
         return 0
-    # 减一个极小的数，避免 100% ÷ 0.5% = 200.0000000001 被多算一次
-    return max(1, int(math.ceil(break_ratio / per_hit_ratio - 1e-9)))
+    cap_ratio = frozen_def["thaw_damage_hit_ratio_cap"]
+    # 门槛还没到 20%：全部落在"全额叠加"段里
+    if break_ratio <= cap_ratio:
+        return max(1, int(math.ceil(break_ratio / per_hit_ratio - 1e-9)))
+    full_hit_count = thaw_full_hit_count(frozen_def)
+    full_ratio = per_hit_ratio * full_hit_count
+    if full_ratio >= break_ratio:
+        return full_hit_count
+    over_cap_multiplier = max(
+        0.0, frozen_def["thaw_damage_hit_ratio_over_cap_multiplier"])
+    reduced_per_hit = per_hit_ratio * over_cap_multiplier
+    if reduced_per_hit <= 0:
+        return None
+    extra_hits = int(math.ceil(
+        (break_ratio - full_ratio) / reduced_per_hit - 1e-9))
+    return full_hit_count + max(0, extra_hits)
 
 
 def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=None):
@@ -5214,9 +5261,12 @@ def main():
                     # 本次冻住的时间是否已经超过"取消 20% 上限"的门槛
                     long_frozen = (params.get("frozen_elapsed", 0.0)
                                    >= frozen_def["thaw_damage_uncap_seconds"])
-                    # 被冰块撞出来的碎冰比例（不含解冻的基础伤害）
-                    hit_ratio = (frozen_def["thaw_damage_hit_ratio"]
-                                 * params["freeze_hit_count"])
+                    # 被冰块撞出来的碎冰比例（不含解冻的基础伤害；
+                    # 超过 20% 的部分已经按倍率减速，这里给作战记录显示用）
+                    hit_ratio = thaw_hit_damage_ratio(
+                        frozen_def,
+                        params.get("frozen_elapsed", 0.0),
+                        params["freeze_hit_count"])
                     # 直接算出"叠到 100% 需要被冰块撞多少次"，再拿实际次数比
                     break_hit_count = thaw_break_hit_count(frozen_def)
                     # 超长冰冻 + 被撞次数达到门槛 → 不等时间走完，
