@@ -126,7 +126,7 @@
 >     - `max_distance`：最大距离，填数字；`0` 表示不限距离（例如 `max_distance: 200`）。
 >   - `distance_to`（到目标的距离）：解析成一个数字。`target` 填一个目标参数别名（`target_selector` 类型的别名），算出自己到那个方块**中心**的直线距离（像素）；也可以直接填 `self`（自己）/ `target`（当前目标）。选不到目标时按 0 算。
 >   - `number_source`（数值来源）：解析成一个数字。
->     - `value` 写 `initial_max_hp`（初始最大生命值）、`current_max_hp`（当前最大生命值）、`attack`（攻击力，= 初始攻击力）、`current_attack`（当前攻击力）。
+>     - `value` 写 `initial_max_hp`（初始最大生命值）、`current_max_hp`（当前最大生命值）、`attack`（攻击力，= 初始攻击力）、`current_attack`（当前攻击力：方块**此刻**的攻击力，算法是“（初始攻击力 + 所有固定加成）× 百分比加成”，被冰冻时为 0）。
 >     - `target` 不写就是自己；也可以填目标参数别名，取对方的数值。
 >   - 中文值也能写，例如 `mode: "自身"`、`team: "敌方"`、`value: "当前最大生命值"`。
 > - `技能配置.txt` 已经准备好了常用的参数别名，直接拿来用：
