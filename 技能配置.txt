@@ -7,7 +7,7 @@
 #   condition: wait / collision / wall_hit / attacked / lose_life / life_reduce
 #   effect:    heal / damage / freeze / burn / plant_fire
 #   special:   bind
-#   parameter: target_selector（复杂参数：选择目标）
+#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）
 #
 # 伤害效果（damage）可以多写三个可选参数，不写就用默认值：
 #   damage_type:   normal / fire / ice / lightning（或 "普通"/"火焰"/"冰冻"/"雷电"）
@@ -22,6 +22,7 @@
 # display_name/description 是文字，即使写英文也要加引号。
 # parameter: 别名 用来把复杂的参数选择规则取一个短名字；
 # 技能效果里写 target: 别名 就会按这个别名去选目标。
+# 可以用在数字参数（回复量/伤害/秒数……）上的别名，会直接变成数字。
 # 可用字段和可选值见 parameter_types.py 和 help.md。
 
 parameter: self_target, {
@@ -31,15 +32,106 @@ parameter: self_target, {
     }
 },
 
-# 复杂一点的例子：最近的敌方方块（max_distance 也可以填数字，0 = 不限距离）。
-# parameter: nearest_enemy, {
-#     type: target_selector,
+# ==================== 常用参数别名 ====================
+# 下面这些别名是给以后的技能直接拿来用的，每次技能触发时都会重新计算，
+# 所以“最近”“当前生命”会跟着场面变化。
+
+# 1. 最近的方块（不分敌我，选离自己中心最近的那一个）
+parameter: nearest_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: any
+    }
+},
+
+# 2. 最近的友方方块（和自己同队；自己没编队时选不到）
+parameter: nearest_ally_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: ally
+    }
+},
+
+# 3. 最近的敌方方块（和自己不同队；自己没编队时 = 最近的别的方块）
+parameter: nearest_enemy_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: enemy
+    }
+},
+
+# 4. 到“xxx”的距离（数字，按两个方块中心算，单位像素）
+#    花括号里的 target 就是“xxx”，填上面那种目标参数别名；
+#    也可以填 self（自己）/ target（当前目标）。选不到目标时按 0 算。
+parameter: distance_to_nearest_target, {
+    type: distance_to,
+    {
+        target: nearest_target
+    }
+},
+parameter: distance_to_nearest_ally, {
+    type: distance_to,
+    {
+        target: nearest_ally_target
+    }
+},
+parameter: distance_to_nearest_enemy, {
+    type: distance_to,
+    {
+        target: nearest_enemy_target
+    }
+},
+
+# 5. 初始最大生命值（数字）= 图鉴里写的 max_hp，不含升级和阵营增幅
+parameter: initial_max_hp, {
+    type: number_source,
+    {
+        value: initial_max_hp
+    }
+},
+
+# 6. 当前最大生命值（数字）= 这一局现在的生命上限，含升级和阵营增幅
+parameter: current_max_hp, {
+    type: number_source,
+    {
+        value: current_max_hp
+    }
+},
+
+# 7. 攻击力（数字）= 初始攻击力，图鉴里写的 attack
+parameter: attack_power, {
+    type: number_source,
+    {
+        value: attack
+    }
+},
+
+# 8. 当前攻击力（数字）= 这一局的基础攻击力，含烈焰升级等永久加成，
+#    不含冰冻/减速/充能加成这类临时状态
+parameter: current_attack_power, {
+    type: number_source,
+    {
+        value: current_attack
+    }
+},
+
+# 想取“对方的数值”时，在 number_source 里加 target: 别名 即可，例如：
+# parameter: enemy_current_max_hp, {
+#     type: number_source,
 #     {
-#         mode: nearest,
-#         team: enemy,
-#         max_distance: 0
+#         value: current_max_hp,
+#         target: nearest_enemy_target
 #     }
 # },
+
+# 用法示例（写在效果的参数里）：
+#   effect: { type: damage, { amount: current_attack_power, target: nearest_enemy_target } }
+#   effect: { type: heal,   { amount: initial_max_hp, target: self_target } }
+
+# ==================== 技能 ====================
 
 # 示例：每 4 秒回复 6 点生命，只有火焰方块能佩戴。
 # 把这个技能名写进方块的 "技能" 字段即可，例如：

@@ -13,14 +13,48 @@
 
 运行时由本文件把 self_target 解析成具体的目标方块；英文变量不加引号，中文文字才加引号。
 以后要加新的复杂参数类型，就在这里登记；配置文件只能使用这里登记过的类型、字段和可选值。
+
+目前登记了三种参数类型：
+    target_selector  （选择目标）    —— 解析成一个方块；
+    distance_to      （到目标的距离）—— 解析成一个数字（像素）；
+    number_source    （数值来源）    —— 解析成一个数字（生命上限 / 攻击力）。
+
+“参数的参数”：distance_to / number_source 的 target 字段可以填**另一个参数别名**
+（必须是 target_selector 类型），也就是参数里面再套参数，例如：
+    parameter: nearest_enemy_target, { type: target_selector, { mode: nearest, team: enemy } },
+    parameter: distance_to_enemy, {
+        type: distance_to,
+        { target: nearest_enemy_target }
+    }
 """
 
 TARGET_SELECTOR = "target_selector"
+DISTANCE_TO = "distance_to"
+NUMBER_SOURCE = "number_source"
 
 # 参数类型别名：配置文件里写中文类型名也可以。
 PARAMETER_TYPE_ALIASES = {
     "target_selector": TARGET_SELECTOR,
     "选择目标": TARGET_SELECTOR,
+    "distance_to": DISTANCE_TO,
+    "target_distance": DISTANCE_TO,
+    "到目标的距离": DISTANCE_TO,
+    "距离": DISTANCE_TO,
+    "number_source": NUMBER_SOURCE,
+    "value_source": NUMBER_SOURCE,
+    "数值来源": NUMBER_SOURCE,
+    "数值": NUMBER_SOURCE,
+}
+
+# distance_to / number_source 的 target 字段除了填别的参数别名，还可以直接填这两个固定值：
+#   self   = 自己（施放技能的这个方块）
+#   target = 当前目标（触发条件带过来的那个方块）
+TARGET_REF_SELF = "self"
+TARGET_REF_TARGET = "target"
+TARGET_REF_VALUES = {
+    "self": TARGET_REF_SELF, "自己": TARGET_REF_SELF, "自身": TARGET_REF_SELF,
+    "target": TARGET_REF_TARGET, "目标": TARGET_REF_TARGET,
+    "当前目标": TARGET_REF_TARGET,
 }
 
 
@@ -52,7 +86,23 @@ def _team_matches(caster, ball, team):
     return True
 
 
-def resolve_target_selector(params, caster, current_target, balls):
+def _resolve_target_reference(value, caster, current_target, balls, aliases, stack):
+    """
+    把 distance_to / number_source 的 target 字段解析成一个具体方块。
+
+    value 已经由 validate_parameter 规范化成 "self" / "target" / 参数别名名字。
+    参数别名必须是 target_selector 类型（启动时已校验）；解析不到时返回 None。
+    """
+    if value == TARGET_REF_SELF:
+        return caster
+    if value == TARGET_REF_TARGET:
+        return current_target
+    if isinstance(value, str) and aliases and value in aliases:
+        return resolve_alias(value, caster, current_target, balls, aliases, stack)
+    return None
+
+
+def resolve_target_selector(params, caster, current_target, balls, aliases=None, stack=()):
     """把“选择目标”参数解析成一个具体的方块；选不到时返回 None。"""
     mode = params.get("mode", "self")
     team = params.get("team", "any")
@@ -79,9 +129,62 @@ def resolve_target_selector(params, caster, current_target, balls):
     return None
 
 
+def _ball_number(ball, value):
+    """按“数值来源”的 value 取方块身上的一个数字；取不到时返回 0.0。"""
+    data = ball.get("数据") or {}
+    try:
+        if value == "initial_max_hp":
+            return float(data.get("max_hp", ball.get("max_hp", 0)))
+        if value == "current_max_hp":
+            return float(ball.get("max_hp", 0))
+        if value == "attack":
+            return float(data.get("attack", ball.get("attack", 0)))
+        if value == "current_attack":
+            return float(ball.get("attack", 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0
+
+
+def resolve_distance_to(params, caster, current_target, balls, aliases=None, stack=()):
+    """
+    把“到目标的距离”解析成一个数字：自己中心 → 目标中心 的直线距离（像素）。
+
+    target 填别的参数别名（如最近的敌方方块）时，每次触发都重新选一次目标，
+    所以距离会跟着场面变化。选不到目标（例如没有敌人）时按 0.0 算。
+    """
+    target = _resolve_target_reference(
+        params.get("target", TARGET_REF_TARGET),
+        caster, current_target, balls, aliases, stack)
+    if target is None:
+        return 0.0
+    return float(_distance(caster, target))
+
+
+def resolve_number_source(params, caster, current_target, balls, aliases=None, stack=()):
+    """
+    把“数值来源”解析成一个数字。
+
+    value 可选：
+        initial_max_hp  —— 初始最大生命值（图鉴里写的 max_hp，不含升级/阵营增幅）
+        current_max_hp  —— 当前最大生命值（这一局现在的上限，含升级/阵营增幅）
+        attack          —— 攻击力（= 初始攻击力，图鉴里写的 attack）
+        current_attack  —— 当前攻击力（这一局的基础攻击力，含烈焰升级等永久加成；
+                           不含冰冻/减速/充能加成这类临时状态）
+    target 不写 = 自己；也可以填目标参数别名，取对方的数值。
+    """
+    target = _resolve_target_reference(
+        params.get("target", TARGET_REF_SELF),
+        caster, current_target, balls, aliases, stack)
+    if target is None:
+        return 0.0
+    return _ball_number(target, params.get("value", "current_max_hp"))
+
+
 # 参数类型登记表：类型 id → 显示名、说明、字段模板、解析函数。
 # 字段里的 aliases 是配置文件允许写的字段名。
-# 字段默认是“固定可选值”（choices）；也可以写 kind="number"、min、max 来收数字。
+# 字段默认是“固定可选值”（choices）；也可以用 kind="number"（收数字）、
+# kind="target_ref"（填另一个目标参数别名或 self/target）。
 PARAMETER_TYPES = {
     TARGET_SELECTOR: {
         "display_name": "选择目标",
@@ -116,6 +219,44 @@ PARAMETER_TYPES = {
             },
         },
         "resolve": resolve_target_selector,
+    },
+    DISTANCE_TO: {
+        "display_name": "到目标的距离",
+        "description": "算出自己到某个目标方块的距离（像素，按两个方块中心算）；target 填目标参数别名。",
+        "fields": {
+            "target": {
+                "aliases": ("target", "目标", "对象"),
+                "kind": "target_ref",
+                "default": TARGET_REF_TARGET,
+            },
+        },
+        "resolve": resolve_distance_to,
+    },
+    NUMBER_SOURCE: {
+        "display_name": "数值来源",
+        "description": "取某个方块身上的一个数字：初始/当前最大生命值、攻击力/当前攻击力。",
+        "fields": {
+            "value": {
+                "aliases": ("value", "值", "数值", "取值", "属性"),
+                "choices": {
+                    "initial_max_hp": "initial_max_hp",
+                    "初始最大生命值": "initial_max_hp",
+                    "current_max_hp": "current_max_hp",
+                    "当前最大生命值": "current_max_hp",
+                    "attack": "attack", "攻击力": "attack",
+                    "初始攻击力": "attack", "攻击": "attack",
+                    "current_attack": "current_attack",
+                    "当前攻击力": "current_attack",
+                },
+                "default": "current_max_hp",
+            },
+            "target": {
+                "aliases": ("target", "目标", "对象"),
+                "kind": "target_ref",
+                "default": TARGET_REF_SELF,
+            },
+        },
+        "resolve": resolve_number_source,
     },
 }
 
@@ -177,6 +318,16 @@ def validate_parameter(type_id, params):
                 continue
             canonical[field_name] = number
             continue
+        if kind == "target_ref":
+            # 目标引用：可以写 self / target（自己 / 当前目标），也可以写另一个参数别名。
+            # 别名是否存在、是不是 target_selector 类型，要等整份文件都读完再查，
+            # 所以这里先原样存下来，由 skill_loader 做第二遍校验。
+            if not isinstance(raw_value, str) or not raw_value.strip():
+                errors.append("参数类型“{}”的字段“{}”必须填目标参数别名或 self/target。".format(
+                    spec["display_name"], field_name))
+                continue
+            canonical[field_name] = TARGET_REF_VALUES.get(raw_value, raw_value)
+            continue
         value = raw_value
         if not isinstance(value, str):
             errors.append("参数类型“{}”的字段“{}”必须是可选文字。".format(
@@ -195,20 +346,37 @@ def validate_parameter(type_id, params):
     return canonical_type, canonical, errors
 
 
-def resolve_alias(alias, caster, current_target, balls, aliases):
-    """把参数别名解析成具体值；别名不存在时返回 None。"""
+def target_reference_fields(type_id):
+    """列出某个参数类型里“填别的目标参数别名”的那些字段名（给启动校验用）。"""
+    spec = PARAMETER_TYPES.get(type_id)
+    if spec is None:
+        return []
+    return [name for name, field in spec["fields"].items()
+            if field.get("kind") == "target_ref"]
+
+
+def resolve_alias(alias, caster, current_target, balls, aliases, stack=()):
+    """
+    把参数别名解析成具体值；别名不存在时返回 None。
+
+    stack 记录“正在解析哪几个别名”，用来防止参数别名互相引用绕成死循环
+    （正常配置不会出现；真的写了也不会卡死游戏，只是解析不出来）。
+    """
     spec = aliases.get(alias)
     if not isinstance(spec, dict):
+        return None
+    if alias in stack:
         return None
     type_id = spec.get("type")
     type_spec = PARAMETER_TYPES.get(type_id)
     if type_spec is None:
         return None
-    return type_spec["resolve"](spec.get("params", {}), caster, current_target, balls)
+    return type_spec["resolve"](spec.get("params", {}), caster, current_target,
+                                balls, aliases, stack + (alias,))
 
 
-def resolve_parameter_value(value, caster, current_target, balls, aliases):
+def resolve_parameter_value(value, caster, current_target, balls, aliases, stack=()):
     """如果 value 是参数别名就解析成具体值，否则原样返回。"""
     if isinstance(value, str) and value in aliases:
-        return resolve_alias(value, caster, current_target, balls, aliases)
+        return resolve_alias(value, caster, current_target, balls, aliases, stack)
     return value

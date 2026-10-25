@@ -181,6 +181,17 @@ DAMAGE_SOURCE_VALUES = {
     "other": "其他伤害", "其他": "其他伤害", "其他伤害": "其他伤害",
 }
 
+# 效果里这些参数必须写数字（或“数字类”的参数别名）：
+# 写了文字/目标类别名却当数字用，会在启动时报错，不会到战斗里悄悄退回默认值。
+NUMERIC_EFFECT_PARAM_KEYS = {
+    "回复量", "伤害", "减速秒数", "冰冻秒数", "目标等级", "目标层数", "秒数",
+}
+# 能直接当数字用的参数类型（distance_to / number_source）。
+NUMERIC_PARAMETER_TYPES = (
+    parameter_types.DISTANCE_TO,
+    parameter_types.NUMBER_SOURCE,
+)
+
 
 class ParseError(Exception):
     def __init__(self, line, message):
@@ -643,15 +654,34 @@ def parse_skills(text):
         else:
             skills[name] = skill
 
+    # 参数别名里的 target（到目标的距离 / 数值来源）可以再引用别的参数别名；
+    # 等所有参数都读完再统一检查：别名必须存在，且必须是 target_selector 类型。
+    for name, spec in parameters.items():
+        for field_name in parameter_types.target_reference_fields(spec.get("type")):
+            value = spec.get("params", {}).get(field_name)
+            if value in (parameter_types.TARGET_REF_SELF,
+                         parameter_types.TARGET_REF_TARGET):
+                continue
+            if not isinstance(value, str) or value not in parameters:
+                errors.append(
+                    "参数别名“{}”的字段“{}”引用了不存在的参数别名“{}”。".format(
+                        name, field_name, value))
+                continue
+            if parameters[value].get("type") != parameter_types.TARGET_SELECTOR:
+                errors.append(
+                    "参数别名“{}”的字段“{}”必须是 target_selector（选择目标）"
+                    "类型的参数别名，不能是“{}”。".format(name, field_name, value))
+
     # 效果里的“目标”可以写固定值（自己/目标/...），也可以写 parameter 别名；
     # 写错别名时要在启动阶段拦住，不能等到战斗里才悄悄变成默认自己。
+    # 数字参数（回复量/伤害/秒数……）也一样：别名必须是数字类型，否则启动报错。
     for name, skill in skills.items():
         for effect in skill.get("效果", []):
             params = effect.get("参数", {})
-            target = params.get("目标") if isinstance(params, dict) else None
-            if isinstance(target, str):
-                if target in TARGET_VALUES:
-                    continue
+            if not isinstance(params, dict):
+                continue
+            target = params.get("目标")
+            if isinstance(target, str) and target not in TARGET_VALUES:
                 if target not in parameters:
                     errors.append(
                         "技能“{}”的效果目标“{}”既不是自己/目标/非队友/队友/已冰冻，"
@@ -660,6 +690,18 @@ def parse_skills(text):
                     errors.append(
                         "技能“{}”的效果目标别名“{}”不是 target_selector 类型。".format(
                             name, target))
+            for key, value in params.items():
+                if key not in NUMERIC_EFFECT_PARAM_KEYS:
+                    continue
+                if isinstance(value, str) and value in parameters:
+                    if parameters[value].get("type") not in NUMERIC_PARAMETER_TYPES:
+                        errors.append(
+                            "技能“{}”：效果参数“{}”写的参数别名“{}”不是数字类型"
+                            "（到目标的距离 / 数值来源）。".format(name, key, value))
+                elif isinstance(value, str):
+                    errors.append(
+                        "技能“{}”：效果参数“{}”必须写数字或数字参数别名，不能写“{}”。".format(
+                            name, key, value))
     return skills, parameters, errors
 
 
