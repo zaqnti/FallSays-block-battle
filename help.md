@@ -119,15 +119,26 @@
 >
 > 这样 `nearest_ally` 就代替了“选择最近的友方方块”这条复杂规则；每次触发时程序会重新按场上位置选一次目标，所以它会随着方块移动而变化。
 >
-> - 目前实现的参数类型是 `target_selector`（选择目标）：
->   - `mode`：`self`（自己）、`target`（当前目标）、`nearest`（最近的方块）、`farthest`（最远的方块）、`lowest_hp`（血量最低）、`highest_hp`（血量最高）。
->   - `team`：`any`（任意）、`enemy`（敌方）、`ally`（友方）。
->   - `max_distance`：最大距离，填数字；`0` 表示不限距离（例如 `max_distance: 200`）。
->   - 中文值也能写，例如 `mode: "自身"`、`team: "敌方"`。
+> - 目前实现的参数类型有三种：
+>   - `target_selector`（选择目标）：解析成一个方块。
+>     - `mode`：`self`（自己）、`target`（当前目标）、`nearest`（最近的方块）、`farthest`（最远的方块）、`lowest_hp`（血量最低）、`highest_hp`（血量最高）。
+>     - `team`：`any`（任意）、`enemy`（敌方）、`ally`（友方）。
+>     - `max_distance`：最大距离，填数字；`0` 表示不限距离（例如 `max_distance: 200`）。
+>   - `distance_to`（到目标的距离）：解析成一个数字。`target` 填一个目标参数别名（`target_selector` 类型的别名），算出自己到那个方块**中心**的直线距离（像素）；也可以直接填 `self`（自己）/ `target`（当前目标）。选不到目标时按 0 算。
+>   - `number_source`（数值来源）：解析成一个数字。
+>     - `value` 写 `initial_max_hp`（初始最大生命值）、`current_max_hp`（当前最大生命值）、`attack`（攻击力，= 初始攻击力）、`current_attack`（当前攻击力）。
+>     - `target` 不写就是自己；也可以填目标参数别名，取对方的数值。
+>   - 中文值也能写，例如 `mode: "自身"`、`team: "敌方"`、`value: "当前最大生命值"`。
+> - `技能配置.txt` 已经准备好了常用的参数别名，直接拿来用：
+>   - 目标：`nearest_target`（最近的方块）、`nearest_ally_target`（最近的友方方块）、`nearest_enemy_target`（最近的敌方方块）、`self_target`（自己）。
+>   - 数字：`distance_to_nearest_target` / `distance_to_nearest_ally` / `distance_to_nearest_enemy`（到它们的距离）、`initial_max_hp`、`current_max_hp`、`attack_power`、`current_attack_power`。
+>   - 例子：`effect: { type: damage, { amount: current_attack_power, target: nearest_enemy_target } }`。
+> - 参数别名可以套参数别名：`distance_to` / `number_source` 的 `target` 填另一个目标别名，就是“参数的参数”；别名不存在或类型不对，启动时会报中文错误。
+> - 数字参数（回复量、伤害、减速秒数、冰冻秒数、目标等级、目标层数、秒数）只能写数字或数字类参数别名；写成目标别名或文字会启动报错，不会悄悄用默认值。
 > - 类型、字段、可选值都必须在 `parameter_types.py` 里登记；没登记的会启动报错。
-> - 参数类型的字段既可以是固定选项（如上面的 `mode`），也可以定义成数字范围（如 `max_distance`）；具体看该类型的说明。
+> - 参数类型的字段既可以是固定选项（如 `mode`），也可以是数字（如 `max_distance`）、目标引用（如 `distance_to` 的 `target`）；具体看该类型的说明。
 >
-> `aacc` / `aaa` 只是示例名字；实际写法用有意义的英文名，例如 `nearest_ally` / `target_selector`。`技能配置.txt` 里已经有一个 `self_target` 参数别名，可以直接照着加。
+> `nearest_ally` / `nearest_enemy` 只是示例名字；实际写法用有意义的英文名，`技能配置.txt` 里已经准备好一批常用别名，可以直接照着加。
 >
 > **注意：技能不是随便组合都行**——有的技能需要前置技能，有的不能放在同一个方块上；写错时游戏不会开始，会先弹出一个“配置错误”窗口，把所有错误逐条列出来（内容长时用滚轮 / 方向键滚动），按 ESC 或关闭窗口退出。
 
