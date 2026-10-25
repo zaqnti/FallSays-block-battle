@@ -57,6 +57,20 @@ TARGET_REF_VALUES = {
     "当前目标": TARGET_REF_TARGET,
 }
 
+# “当前攻击力”要算上状态、永久升级等所有加成，这套算法放在主程序里
+# （需要读状态和 config），启动时由主程序注册进来。没注册时退回方块的基础攻击力。
+_ATTACK_VALUE_PROVIDER = None
+
+
+def set_attack_value_provider(provider):
+    """
+    注册“当前攻击力”的算法（主程序启动时调用一次）。
+
+    参数：provider —— 一个函数，接收方块字典，返回这个方块此刻的攻击力数字。
+    """
+    global _ATTACK_VALUE_PROVIDER
+    _ATTACK_VALUE_PROVIDER = provider
+
 
 def _alive(balls):
     return [ball for ball in balls if ball.get("hp", 0) > 0]
@@ -140,6 +154,10 @@ def _ball_number(ball, value):
         if value == "attack":
             return float(data.get("attack", ball.get("attack", 0)))
         if value == "current_attack":
+            # 当前攻击力 = 方块此刻的攻击力（含固定加成、百分比加成、冰冻等状态）。
+            # 算法注册在主程序里，这里只负责调用，保证和碰撞伤害用同一套。
+            if _ATTACK_VALUE_PROVIDER is not None:
+                return float(_ATTACK_VALUE_PROVIDER(ball))
             return float(ball.get("attack", 0))
     except (TypeError, ValueError):
         return 0.0
@@ -169,8 +187,8 @@ def resolve_number_source(params, caster, current_target, balls, aliases=None, s
         initial_max_hp  —— 初始最大生命值（图鉴里写的 max_hp，不含升级/阵营增幅）
         current_max_hp  —— 当前最大生命值（这一局现在的上限，含升级/阵营增幅）
         attack          —— 攻击力（= 初始攻击力，图鉴里写的 attack）
-        current_attack  —— 当前攻击力（这一局的基础攻击力，含烈焰升级等永久加成；
-                           不含冰冻/减速/充能加成这类临时状态）
+        current_attack  —— 当前攻击力（方块此刻的攻击力：以初始攻击力为基础，
+                           先加所有固定加成，再乘百分比加成；被冰冻时为 0）
     target 不写 = 自己；也可以填目标参数别名，取对方的数值。
     """
     target = _resolve_target_reference(

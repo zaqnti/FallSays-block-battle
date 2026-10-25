@@ -209,7 +209,7 @@
         - 充能加成：拥有 charge_boost 技能的负极方块每收到一颗充能球，就获得（或重新数满）
           技能里 duration 秒的"充能加成"状态
           （速度 +10、攻击力 +2，数值在 STATUS_DEFS["charge_boost"] 里调，
-          在 effective_attack 和"速度回归"里临时加上去，不改方块本身属性）；
+          在 current_attack_value 和"速度回归"里临时加上去，不改方块本身属性）；
         - 电球：收到球时如果身上已经带着这个加成（= 1.2 秒内第二次收到球），
           就朝"最近的敌方方块"发射一颗蓝色电球（见 fire_electric_ball /
           update_electric_balls）。电球以 config.ELECTRIC_BALL_SPEED 飞行，
@@ -2202,6 +2202,48 @@ def shield_blocks_damage(ball, damage_kind):
         if isinstance(effect, dict) and effect.get("shield_blocks_all"):
             return True
     return False
+
+
+def current_attack_value(ball):
+    """
+    算出某个方块"此刻的攻击力"（当前攻击力）。
+
+    算法（先算固定加成，最后再乘百分比加成）：
+        当前攻击力 = (初始攻击力 + 所有固定加成) × 所有百分比加成
+
+        · 初始攻击力 = 图鉴里的 attack（球["数据"]["attack"]），这是基准值；
+        · 固定加成 = 本局永久加成（烈焰升级第 2 次 +5，已经加进球["attack"]）
+                     + 临时固定加成（充能加成 +2）；
+        · 百分比加成 = 冰-减速的倍率（在施加状态时按
+                       STATUS_DEFS["ice_slow"] 的 attack_reduce_ratio 算好，
+                       存在状态的 params["attack_mult"] 里，默认 ×0.8）；
+        · 带着"冰冻"状态：攻击力直接为 0（完全打不出伤害）。
+
+    只做临时计算，不改图鉴和方块本身的任何数字。
+    碰撞伤害和技能里的"当前攻击力"参数都读这个函数，避免两处算法走样。
+    """
+    data = ball.get("数据") or {}
+    initial_attack = data.get("attack")
+    if initial_attack is None:
+        initial_attack = ball.get("attack", 0.0)
+    # 球["attack"] = 初始攻击力 + 本局永久固定加成，所以差值是永久加成；
+    # 再把临时固定加成（充能加成）加进来。
+    permanent_bonus = ball.get("attack", initial_attack) - initial_attack
+    value = initial_attack + permanent_bonus
+    if has_status(ball, "charge_boost"):
+        value += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
+    if has_status(ball, "frozen"):
+        return 0.0
+    # 百分比加成：固定加成全部算完后，再乘倍率（括号就是这一步）。
+    slow = get_status(ball, "ice_slow")
+    if slow:
+        value = value * (slow["params"].get("attack_mult", 1.0))
+    return value
+
+
+# 把“当前攻击力”的算法注册给参数系统，让技能里的 current_attack_power 别名
+# 和碰撞伤害读同一份结果（parameter_types 在 config 加载时就已导入）。
+parameter_types.set_attack_value_provider(current_attack_value)
 
 
 def collision_damage_type(attacker):
@@ -5262,32 +5304,6 @@ def main():
             """
             return ball["数据"]["mass"]
 
-        def effective_attack(ball):
-            """
-            算出某个方块现在"真正打出去"的攻击力（受状态加成影响）：
-                - 基础值 = 本局基础攻击力（球["attack"]，烈焰升级第 2 次会把它加上去），
-                  再叠加"充能加成"（负极方块收到充能球后的 1.2 秒内攻击力 +2，
-                  加成数值在 config.STATUS_DEFS["charge_boost"] 里调）；
-                - 带着"冰冻"状态：攻击力直接变 0（完全打不出伤害）
-                - 带着"冰-减速"状态：攻击力 = （基础值）× 状态自带的倍率
-                  （倍率在施加状态时算好放进状态的 params["attack_mult"]，
-                  由 config.STATUS_DEFS["ice_slow"] 的 attack_reduce_ratio 决定）
-                - 正常状态：就是基础值
-            只是"临时计算"出来用，不会改动图鉴和自身的任何数字。
-            """
-            # 1. 基础值 = 本局基础攻击力 + 充能加成（加成数值在状态图鉴里调）
-            base_attack = ball["attack"]
-            if has_status(ball, "charge_boost"):
-                base_attack += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
-            # 2. 冰冻：完全打不出伤害（冻住时加成也救不了）
-            if has_status(ball, "frozen"):
-                return 0.0
-            # 3. 冰-减速：在基础值上按倍率打折
-            slow = get_status(ball, "ice_slow")
-            if slow:
-                return base_attack * slow["params"].get("attack_mult", 1.0)
-            return base_attack
-
         def collide_damage(ball, hit_ball, vx0, vy0):
             """
             算出某个方块"这次碰撞打出去的实际伤害"（受背面撞击减伤影响）。
@@ -5305,9 +5321,9 @@ def main():
                              记录下来的，用来判断"碰撞发生时它正朝哪走"）
             返回：这次碰撞 ball 实际对 hit_ball 造成的伤害值。
             """
-            # 1. 先算出普通伤害：攻击力 − 对方的"碰撞伤害减免"（烈焰升级减伤），
+            # 1. 先算出普通伤害：当前攻击力 − 对方的"碰撞伤害减免"（烈焰升级减伤），
             #    至少是 0（不会变成"被撞反而回血"）
-            damage = max(0.0, effective_attack(ball)
+            damage = max(0.0, current_attack_value(ball)
                          - hit_ball["collision_damage_reduce"])
             # 2. 判断是否"背面撞击"（碰撞方向在 ball 朝向的相反侧）：
             #    - ball 的朝向 = 它碰撞前速度里较大的那个分量所在的轴
@@ -5740,7 +5756,7 @@ def main():
                 # ---- 状态机制：充能加成（charge_boost）的计时 ----
                 # 负极方块每收到一颗充能球就会获得（或重新数满）这个限时加成，
                 # 持续秒数在 config 的"电球设置"（NEGATIVE_BOOST_SECONDS）里调。
-                # 这里只负责"到点消失"：加成效果由 effective_attack（攻击力 +2）
+                # 这里只负责"到点消失"：加成效果由 current_attack_value（攻击力 +2）
                 # 和下面的"速度回归"（巡航速度 +10）在使用时临时加上去，
                 # 所以这个状态本身不用改任何数值。
                 # 冰冻规则：充能加成是"正面 buff"（config 里 polarity = "good"），

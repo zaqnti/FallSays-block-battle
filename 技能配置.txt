@@ -109,8 +109,8 @@ parameter: attack_power, {
     }
 },
 
-# 8. 当前攻击力（数字）= 这一局的基础攻击力，含烈焰升级等永久加成，
-#    不含冰冻/减速/充能加成这类临时状态
+# 8. 当前攻击力（数字）= 方块此刻的攻击力：
+#    (初始攻击力 + 所有固定加成) × 百分比加成；被冰冻时为 0
 parameter: current_attack_power, {
     type: number_source,
     {
