@@ -425,7 +425,7 @@ STATUS_DEFS = {
         "polarity": "bad",  # bad = 冰冻倒计时照常走（务必保持 bad，否则会永久冻住）
         "thaw_damage_base": 20,  # 解冻时损失的基础生命
         "thaw_damage_ratio": 0.008,  # 解冻时额外损失最大生命的比例
-        "freeze_hit_damage": 5,  # 被撞时额外扣的生命
+        "freeze_hit_damage": 5,  # 被冻住时被撞：攻击方这次碰撞伤害增加多少
         "freeze_knock_ratio": 0.6,  # 被撞飞速度 = 撞击者速度 × 该比例
         "freeze_knock_decay": 5,  # 被撞飞速度每半秒衰减量
         "thaw_damage_hit_ratio": 0.0045,  # 每被冰块撞一次，解冻伤害增加最大生命的比例

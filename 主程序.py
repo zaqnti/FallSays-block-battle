@@ -222,7 +222,7 @@
           如果身上还带着充能层数，就有技能里的 chance（当前 60%）
           的概率**消耗 1 层充能**、让这一次伤害完全无效；每个方块每场游戏最多
           闪避技能里的 max_times（默认 5）次。
-          碰撞 / 冰冻额外伤害 / 电球 / 烧伤发作 / 解冻代价都走这道判定。
+          碰撞（含冰冻加成）/ 电球 / 烧伤发作 / 解冻代价都走这道判定。
           **闪避了碰撞 = 也不触发对方的碰撞技能**（火焰的烧伤/种火、冰冻的减速/冻住
           都不生效）；场地效果和不造成伤害的效果闪避不了（用户明确说明）。
         - 充能护盾（2026-10-18 新机制，**闪避成功后发的"护盾"**）：拥有 dodge_charge 的方块闪避成功时，
@@ -2327,7 +2327,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
     为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
-    碰撞 / 冰冻额外伤害 / 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏；
+    碰撞（含冰冻加成）/ 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏；
     伤害类型、伤害区分、伤害来源也要在每一处各写一遍，同样容易漏。
 
     参数：
@@ -6149,6 +6149,13 @@ def main():
                         a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
                         # b 打 a：若 a 在 b 的背面，b 的伤害减半
                         a_collide_damage = collide_damage(b, a, b_vx0, b_vy0)
+                        # 冰冻加成：a 被冻住时，b 这一撞打出的伤害增加 freeze_hit_damage。
+                        # 这笔加成算 b 打出的伤害（类型跟着 b 的碰撞伤害类型、来源=方块），
+                        # 和原本的碰撞伤害合成一次结算，不再单独扣一次血。
+                        a_freeze_bonus = 0
+                        if has_status(a, "frozen") and not has_status(b, "frozen"):
+                            a_freeze_bonus = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            a_collide_damage += a_freeze_bonus
                         # 统一走"闪避 → 护盾 → 生命"的结算；
                         # 第二个返回值 a_dodged = 这次是不是被"充能闪避"躲掉的
                         # （后面决定"a 要不要挨 b 的碰撞技能"）
@@ -6159,49 +6166,25 @@ def main():
                         b_hp_before = b["hp"]
                         # a 打 b：若 b 在 a 的背面，a 的伤害减半
                         b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
+                        # 冰冻加成：b 被冻住时，a 这一撞的伤害同样增加（算 a 打出的伤害）。
+                        b_freeze_bonus = 0
+                        if has_status(b, "frozen") and not has_status(a, "frozen"):
+                            b_freeze_bonus = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
+                            b_collide_damage += b_freeze_bonus
                         _, b_dodged = apply_damage_to_ball(
                             b, b_collide_damage,
                             "被{}撞中".format(a["display_name"]), 小球列表,
                             damage_type=collision_damage_type(a), attacker=a)
-                        # 作战记录：碰撞伤害（写明是被谁撞的）
-                        battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害）".format(
-                            b["display_name"]))
-                        battle_record_hp(b, b_hp_before, "被{}撞中（碰撞伤害）".format(
-                            a["display_name"]))
-                        # 被冻住的方块被别的方块撞到，额外扣 freeze_hit_damage
-                        #（这个数值属于"冰冻"的状态效果，在 config.STATUS_DEFS 里调）
-                        if has_status(b, "frozen") and not has_status(a, "frozen"):
-                            b_hp_before = b["hp"]
-                            freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            # 同上：闪避 / 护盾都照常生效
-                            # 伤害归属：冰冻额外伤害属于“冰冻伤害 + 攻击类 + 其他伤害”。
-                            apply_damage_to_ball(
-                                b, freeze_extra_damage,
-                                "被冻住时又被{}撞中".format(a["display_name"]),
-                                小球列表,
-                                damage_type=DAMAGE_TYPE_ICE,
-                                damage_kind=DAMAGE_KIND_ATTACK,
-                                damage_source=DAMAGE_SOURCE_OTHER,
-                                attacker=a)
-                            battle_record_hp(b, b_hp_before,
-                                             "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
-                                                 a["display_name"]))
-                        elif has_status(a, "frozen") and not has_status(b, "frozen"):
-                            a_hp_before = a["hp"]
-                            freeze_extra_damage = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            # 同上：闪避 / 护盾都照常生效
-                            # 伤害归属：冰冻额外伤害属于“冰冻伤害 + 攻击类 + 其他伤害”。
-                            apply_damage_to_ball(
-                                a, freeze_extra_damage,
-                                "被冻住时又被{}撞中".format(b["display_name"]),
-                                小球列表,
-                                damage_type=DAMAGE_TYPE_ICE,
-                                damage_kind=DAMAGE_KIND_ATTACK,
-                                damage_source=DAMAGE_SOURCE_OTHER,
-                                attacker=b)
-                            battle_record_hp(a, a_hp_before,
-                                             "被冻住的时候又被 {} 撞了一下（冰冻额外伤害）".format(
-                                                 b["display_name"]))
+                        # 作战记录：碰撞伤害（写明是被谁撞的；有冰冻加成时注明，仍只记这一次）
+                        battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害{}）".format(
+                            b["display_name"],
+                            "，含冰冻加成 +{}".format(_br_number(a_freeze_bonus))
+                            if a_freeze_bonus else ""))
+                        battle_record_hp(b, b_hp_before, "被{}撞中（碰撞伤害{}）".format(
+                            a["display_name"],
+                            "，含冰冻加成 +{}".format(_br_number(b_freeze_bonus))
+                            if b_freeze_bonus else ""))
+
                         # 冰块（有特殊技能的方块）撞到"已经被冻住"的方块：冻住时间延长
                         # freeze_extend 秒（config.py 里调，默认 0.5 秒），
                         # 同时把"被冻住的方块本次被冰块撞到的次数" +1
