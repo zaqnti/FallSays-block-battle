@@ -18,6 +18,8 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
 # 图鉴字段顺序固定：speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果
 # speed 像素/秒；size 像素；mass 质量；max_hp/hp/attack 点数；技能/特殊效果 填英文逗号分隔的 id
 # hitbox_type 写 square/circle；texture 写 textures 目录下的相对路径
+# 观赏性调整后的数值基准：所有方块的初始生命（max_hp / hp）已按 3 倍、初始攻击力（attack）按 1.5 倍设置；
+# 游戏内“加生命 / 加攻击”的数值（烈焰升级、阵营增幅、充满回血等）也按同样倍数放大。
 小球图鉴 = {
     "block_1": {  # 普通方块
         "speed": 200.0,  # 速度（像素/秒）
@@ -25,9 +27,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 100,  # 质量：越大越难被撞开；撞墙不损失速度
         "hitbox_type": "square",
         "texture": "units/block_1.png",
-        "max_hp": 200,  # 最大生命值
-        "hp": 200,  # 初始生命值（建议与最大生命值相同）
-        "attack": 20,  # 攻击力：每次碰撞让对方失去的生命值
+        "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
+        "hp": 600,  # 初始生命值（建议与最大生命值相同）
+        "attack": 30,  # 攻击力：每次碰撞让对方失去的生命值（已按攻击倍率 ×1.5 调整）
         "技能": "",  # 技能 id 列表（英文逗号分隔；没有写空串）
         "特殊效果": "",  # 特殊效果 id 列表（英文逗号分隔；没有写空串）
     },
@@ -38,8 +40,8 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 900,  # 质量 900：普通方块的 9 倍（3×3），撞起来很重
         "hitbox_type": "square",
         "texture": "units/block_1.png",
-        "max_hp": 100000000,  # 最大生命 1 亿（几乎打不死）
-        "hp": 100000000,  # 初始生命 1 亿
+        "max_hp": 300000000,  # 最大生命 3 亿（几乎打不死）
+        "hp": 300000000,  # 初始生命 3 亿
         "attack": 0,  # 攻击力 0
         "技能": "",  # 技能 id 列表（靶子没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（靶子没有特殊效果）
@@ -51,9 +53,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 100,  # 质量：越大越推不动；越小越容易被撞飞
         "hitbox_type": "square",
         "texture": "units/block_ice.png",
-        "max_hp": 150,  # 最大生命值
-        "hp": 150,  # 初始生命值
-        "attack": 15,  # 攻击力
+        "max_hp": 450,  # 最大生命值（已按生命倍率 ×3 调整）
+        "hp": 450,  # 初始生命值
+        "attack": 22.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "apply_freeze,extend_freeze",  # 技能：冰冻撞击、冰冻延长
         "特殊效果": "immune_freeze",  # 特殊效果：冰冻免疫
     },
@@ -64,9 +66,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 100,  # 质量
         "hitbox_type": "square",
         "texture": "units/block_fire.png",
-        "max_hp": 200,  # 最大生命值
-        "hp": 200,  # 初始生命值
-        "attack": 5,  # 攻击力
+        "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
+        "hp": 600,  # 初始生命值
+        "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
         "特殊效果": "immune_burn,immune_freeze",  # 特殊效果：烧伤免疫、冰冻免疫
     },
@@ -77,9 +79,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 100,  # 质量
         "hitbox_type": "square",
         "texture": "units/block_electrode.png",  # 贴图路径
-        "max_hp": 200,  # 最大生命值
-        "hp": 200,  # 初始生命值
-        "attack": 20,  # 攻击力
+        "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
+        "hp": 600,  # 初始生命值
+        "attack": 30,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "spawn_electrode",  # 技能：电极生成
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
     },
@@ -90,9 +92,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 80,  # 质量
         "hitbox_type": "square",
         "texture": "units/block_positive.png",  # 贴图路径
-        "max_hp": 130,  # 生命上限 130
-        "hp": 130,  # 初始生命 130（与上限相同 = 开局满血）
-        "attack": 10,  # 攻击力
+        "max_hp": 390,  # 生命上限 390（已按生命倍率 ×3 调整）
+        "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
+        "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
     },
@@ -103,9 +105,9 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "mass": 50,  # 质量 50：比正极轻，更容易被撞飞
         "hitbox_type": "square",
         "texture": "units/block_negative.png",  # 贴图路径
-        "max_hp": 130,  # 生命上限 130
-        "hp": 130,  # 初始生命 130（与上限相同 = 开局满血）
-        "attack": 10,  # 攻击力
+        "max_hp": 390,  # 生命上限 390（已按生命倍率 ×3 调整）
+        "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
+        "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
     },
@@ -245,7 +247,7 @@ SKILL_DEFS = {
             {"类型": "阵营数量", "参数": {"极": "正极", "数量": 6}},
         ],
         "效果": [
-            {"类型": "阵营增幅", "参数": {"生命上限": 25}},
+            {"类型": "阵营增幅", "参数": {"生命上限": 75}},
         ],
     },
     "charge_positive": {  # 正极方块：自身充能次数和充满效果
@@ -256,7 +258,7 @@ SKILL_DEFS = {
         ],
         "效果": [
             {"类型": "充能", "参数": {
-                "次数上限": 5, "电荷": 2, "充满回血": 10,
+                "次数上限": 5, "电荷": 2, "充满回血": 30,
                 "方块id": "block_positive",
                 "集团上限": 6, "阵营上限": 6, "最多直接负极": 2,
             }},
@@ -295,7 +297,7 @@ SKILL_DEFS = {
         ],
         "效果": [
             {"类型": "充能", "参数": {
-                "次数上限": 5, "电荷": -1, "充满回血": 20,
+                "次数上限": 5, "电荷": -1, "充满回血": 60,
                 "方块id": "block_negative",
                 "集团上限": 3, "阵营上限": 3, "负电荷上限": 2,
             }},
@@ -308,7 +310,7 @@ SKILL_DEFS = {
             {"类型": "阵营数量", "参数": {"极": "负极", "数量": 3}},
         ],
         "效果": [
-            {"类型": "阵营增幅", "参数": {"生命上限": 20}},
+            {"类型": "阵营增幅", "参数": {"生命上限": 60}},
         ],
     },
 
@@ -353,8 +355,8 @@ CHARGE_BALL_POSITIVE_COLOR = (255, 225, 60)  # 黄球颜色（发给正极方块
 CHARGE_BALL_POSITIVE_GLOW_COLOR = (255, 248, 190)  # 黄球光晕颜色
 CHARGE_BALL_POSITIVE_CORE_COLOR = (255, 255, 255)  # 黄球中心高光颜色
 POSITIVE_TRIGGER_CHANCE = 0.5  # 收到球后再产出一轮的概率（0 = 关闭）
-POSITIVE_FULL_HEAL = 10  # 正极充满时，同电集团所有正极各回复的生命值
-CHARGE_HEAL = 20  # 负极充满时回复的生命值
+POSITIVE_FULL_HEAL = 30  # 正极充满时，同电集团所有正极各回复的生命值
+CHARGE_HEAL = 60  # 负极充满时回复的生命值
 POSITIVE_YELLOW_CHARGE_CHANCE_START = 1.0  # 正极接收黄球的初始成功概率（1.0 = 必定成功）
 POSITIVE_YELLOW_CHARGE_CHANCE_STEP = 0.05  # 每次成功充能后概率减少量
 POSITIVE_YELLOW_CHARGE_FAIL_BONUS = 0.025  # 每次失败后概率增加量（上限 1.0）
@@ -428,7 +430,8 @@ STATUS_DEFS = {
         "freeze_hit_damage": 5,  # 被冻住时被撞：攻击方这次碰撞的额外伤害 +5
         "freeze_knock_ratio": 0.6,  # 被撞飞速度 = 撞击者速度 × 该比例
         "freeze_knock_decay": 5,  # 被撞飞速度每半秒衰减量
-        "thaw_damage_hit_ratio": 0.0045,  # 每被冰块撞一次，解冻伤害增加最大生命的比例
+        "thaw_damage_hit_ratio": 0.0045,  # 每被冰块撞一次，理论上增加的最大生命比例（还要再乘下面的冰冻倍率）
+        "thaw_damage_hit_ratio_multiplier": 0.9,  # 冰冻倍率：真实叠加比例 = 上面的比例 × 该值（0.9 = 只叠 90%；1.0 = 不衰减；0 = 叠不上去）
         "thaw_damage_hit_ratio_cap": 0.20,  # 叠加碎冰的常规上限比例
         "thaw_damage_hit_ratio_over_cap_multiplier": 0.5,  # 超过上限后每次叠加的倍率
         "thaw_damage_uncap_seconds": 45.0,  # 冻住超过该秒数后取消上限
@@ -450,7 +453,7 @@ STATUS_DEFS = {
         "display_name": "充能加成",  # 显示名
         "polarity": "good",  # good = 冻住时暂停
         "speed_bonus": 10.0,  # 移速加成（像素/秒）
-        "attack_bonus": 2.0,  # 攻击力固定加成（算进当前攻击力的初始参数）
+        "attack_bonus": 3.0,  # 攻击力固定加成（算进当前攻击力的初始参数；已按攻击倍率 ×1.5 调整）
         "icon": "status/charge_boost.png",  # buff 图标路径；None = 不显示
     },
 }
@@ -514,16 +517,16 @@ FLAME_UPGRADE = [
         "needs_level": 15,  # 所需烧伤等级
         "needs_stacks": 5,  # 所需烧伤层数
         "speed_bonus": 50,  # 航行速度提升量
-        "hp_cost": 10,  # 升级时立即失去的生命
+        "hp_cost": 30,  # 升级时立即失去的生命（已按生命倍率 ×3 调整）
         "glow_radius": 0.4,  # 高亮半径（1.0 = 覆盖整个方块）
         "glow_strength": 0.45,  # 高亮强度（0~1）
     },
     {  # 第 2 次升级
         "needs_level": 20,  # 所需烧伤等级
         "needs_stacks": 10,  # 所需烧伤层数
-        "max_hp_bonus": 20,  # 最大生命增加量
-        "hp_bonus": 20,  # 当前生命增加量
-        "attack_bonus": 5,  # 攻击力固定增加量（算进当前攻击力的初始参数）
+        "max_hp_bonus": 60,  # 最大生命增加量（已按生命倍率 ×3 调整）
+        "hp_bonus": 60,  # 当前生命增加量（已按生命倍率 ×3 调整）
+        "attack_bonus": 7.5,  # 攻击力固定增加量（已按攻击倍率 ×1.5 调整）
         "glow_radius": 0.75,  # 高亮半径
         "glow_strength": 0.6,  # 高亮强度
     },
@@ -531,7 +534,7 @@ FLAME_UPGRADE = [
         "needs_level": 60,  # 所需烧伤等级
         "needs_stacks": 20,  # 所需烧伤层数
         "collision_damage_reduce": 5,  # 受到的碰撞伤害减少量（额外伤害里直接减，不参与乘区）
-        "burn_heal_hp": 5,  # 烧伤层数每次 -1 时回复的生命
+        "burn_heal_hp": 15,  # 烧伤层数每次 -1 时回复的生命（已按生命倍率 ×3 调整）
         "glow_radius": 1.35,  # 高亮半径（1.35 = 连角落也覆盖）
         "glow_strength": 0.8,  # 高亮强度
     },

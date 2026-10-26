@@ -165,9 +165,9 @@
           第 2 次 等级≥20 且 层数≥10、第 3 次 等级≥60 且 层数≥20），
           自动消耗掉它全部烧伤等级与层数（烧伤状态结束），完成 1 次升级；
         - 升级必须按顺序 1 → 2 → 3，总共最多 3 次，升满后不再触发；
-        - 第 1 次：航行速度 speed +50，立即失去 10 点生命；
-          第 2 次：最大生命 +20、当前生命 +20、基础攻击力 +5；
-          第 3 次：受到的碰撞伤害（基础伤害）减 5，烧伤层数每次 -1 时恢复 5 生命；
+        - 第 1 次：航行速度 speed +50，立即失去 30 点生命；
+          第 2 次：最大生命 +60、当前生命 +60、基础攻击力 +7.5；
+          第 3 次：受到的碰撞伤害（基础伤害）减 5，烧伤层数每次 -1 时恢复 15 生命；
         - 只有拥有 flame_upgrade 技能的方块能升级，其他方块永远不会触发。
           效果的触发、数值全部在 config.FLAME_UPGRADE 里调（主程序只负责执行）。
         - 视觉反馈（"更换贴图"）：每次升级后，火焰方块画的贴图换成
@@ -2337,8 +2337,8 @@ def current_attack_value(ball):
                     × 最终伤害乘区 + 额外伤害
 
         · 初始参数 = 图鉴里的 attack（基准值）
-                     + 本局永久固定加成（烈焰升级第 2 次 +5，已经加进球["attack"]）
-                     + 临时固定加成（充能加成 +2）；
+                     + 本局永久固定加成（烈焰升级第 2 次 +7.5，已经加进球["attack"]）
+                     + 临时固定加成（充能加成 +3）；
         · 倍率 = 1；
         · 标准乘区 = 1 + 攻击力百分比加成之和
                      （冰-减速 -20% 记 -0.2，所以乘区 = 0.8）；
@@ -3648,17 +3648,34 @@ def do_freeze(ball, seconds, prev_speed):
     })
 
 
+def thaw_per_hit_ratio(frozen_def):
+    """
+    “每被冰块撞一次，真正叠上去的比例”（相对最大生命）。
+
+    配置里的 thaw_damage_hit_ratio 只是理论比例，还要再乘一层“冰冻倍率”
+    thaw_damage_hit_ratio_multiplier（默认 0.9）才真正叠加：
+        真实每次 = thaw_damage_hit_ratio × 冰冻倍率
+    默认 0.45% × 0.9 = 0.405%；冰冻倍率写 1.0 = 不衰减，写 0 = 永远叠不上去。
+    超过 20% 上限后的那档（thaw_damage_hit_ratio_over_cap_multiplier）
+    也是乘在这个“真实每次”上，所以同样带着冰冻倍率。
+    """
+    ratio = max(0.0, frozen_def["thaw_damage_hit_ratio"])
+    multiplier = max(0.0, frozen_def["thaw_damage_hit_ratio_multiplier"])
+    return ratio * multiplier
+
+
 def thaw_full_hit_count(frozen_def):
     """
     "叠加伤害到 20% 上限之前，有多少次被冰块撞是按全额叠加的"。
 
     规则：撞之前叠加伤害还没超过 thaw_damage_hit_ratio_cap 时，这一撞按全额算；
     把总量推过 20% 的那一撞也算全额（所以是"下限 + 1"）。
-    默认每次 +0.45%、20% 上限：20% ÷ 0.45% = 44.44… → 前 45 次全额
-    （第 45 次把总量推到 20.25%，从第 46 次起才减半）。
+    每次的真实比例 = thaw_damage_hit_ratio × 冰冻倍率，默认 0.45% × 0.9 = 0.405%、
+    20% 上限：20% ÷ 0.405% = 49.38… → 前 50 次全额
+    （第 50 次把总量推到 20.25%，从第 51 次起才减半）。
     返回 0 = 每次比例或上限 ≤ 0（没有全额段）。
     """
-    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    per_hit_ratio = thaw_per_hit_ratio(frozen_def)
     cap_ratio = frozen_def["thaw_damage_hit_ratio_cap"]
     if per_hit_ratio <= 0 or cap_ratio <= 0:
         return 0
@@ -3671,9 +3688,11 @@ def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
     算"解冻 / 碎冰"时，被冰块撞到的次数带来的额外损失比例（相对最大生命）。
 
     规则（数值都在 config.STATUS_DEFS["frozen"] 里）：
-        · 叠到 thaw_damage_hit_ratio_cap（默认 20%）以前：每次 +thaw_damage_hit_ratio；
-        · 超过 20% 以后：之后每次只加 thaw_damage_hit_ratio ×
-          thaw_damage_hit_ratio_over_cap_multiplier（默认 0.45% × 0.5 = 0.225%）；
+        · 叠到 thaw_damage_hit_ratio_cap（默认 20%）以前：每次加“真实比例”
+          = thaw_damage_hit_ratio × thaw_damage_hit_ratio_multiplier
+          （默认 0.45% × 0.9 = 0.405%）；
+        · 超过 20% 以后：之后每次只加“真实比例” ×
+          thaw_damage_hit_ratio_over_cap_multiplier（默认 0.405% × 0.5 = 0.2025%）；
         · 正常冰冻：总量最多只结算到 20%；
         · 超长冰冻：本次冻住超过 thaw_damage_uncap_seconds 秒后，20% 上限取消，
           按上面的"减速叠加"一直涨，最多结算到
@@ -3682,7 +3701,7 @@ def thaw_hit_damage_ratio(frozen_def, frozen_elapsed, freeze_hit_count):
     注意：这里只算"按碰撞次数叠加"的那部分，不含解冻的基础伤害
     （thaw_damage_base + thaw_damage_ratio）；基础伤害在解冻分支里另加。
     """
-    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    per_hit_ratio = thaw_per_hit_ratio(frozen_def)
     full_hit_count = thaw_full_hit_count(frozen_def)
     over_cap_multiplier = max(
         0.0, frozen_def["thaw_damage_hit_ratio_over_cap_multiplier"])
@@ -3702,15 +3721,17 @@ def thaw_break_hit_count(frozen_def):
     "碎冰伤害叠到 100% 需要被冰块撞多少次"：直接按配置算出来，
     返回整数次数（叠到或超过 100% 的那一次就算达到）。
 
-    例如默认配置每次 +0.45%、20% 以内全额、超过 20% 后按 0.5 倍、门槛 100%：
-        前 45 次全额 = 20.25%；之后每次 +0.225%；
-        (100% − 20.25%) ÷ 0.225% = 354.44… → 再 355 次，共 400 次。
+    例如默认配置每次真实 0.45% × 0.9 = 0.405%、20% 以内全额、
+    超过 20% 后按 0.5 倍、门槛 100%：
+        前 50 次全额 = 20.25%；之后每次 +0.2025%；
+        (100% − 20.25%) ÷ 0.2025% = 393.83… → 再 394 次，共 444 次。
     这个次数完全由 config.STATUS_DEFS["frozen"] 里的 thaw_damage_hit_ratio /
-    thaw_damage_hit_ratio_cap / thaw_damage_hit_ratio_over_cap_multiplier /
-    thaw_damage_hit_ratio_break 决定，改配置会自动变。
+    thaw_damage_hit_ratio_multiplier / thaw_damage_hit_ratio_cap /
+    thaw_damage_hit_ratio_over_cap_multiplier / thaw_damage_hit_ratio_break
+    决定，改配置会自动变。
     返回 None = 超过 20% 后的倍率 ≤ 0（或每次比例 ≤ 0），永远叠不到门槛。
     """
-    per_hit_ratio = frozen_def["thaw_damage_hit_ratio"]
+    per_hit_ratio = thaw_per_hit_ratio(frozen_def)
     if per_hit_ratio <= 0:
         return None
     break_ratio = frozen_def["thaw_damage_hit_ratio_break"]
@@ -4788,7 +4809,7 @@ def main():
                 "collision_damage_reduce": 0.0,  # 受到的碰撞伤害（基础伤害）减免：
                                                  # 烈焰升级第 3 次 +5（最多减到 0）
                 "burn_heal_hp": 0.0,             # 烧伤层数每次 -1 时恢复的生命：
-                                                 # 烈焰升级第 3 次给 5（其他方块永远 0）
+                                                 # 烈焰升级第 3 次给 15（其他方块永远 0）
                 "flame_textures": flame_textures,  # 烈焰升级的贴图变体列表（拥有 flame_upgrade 技能的方块
                                                    # 是 3 张，其他方块是空列表）：
                                                    # 下标 0/1/2 = 第 1/2/3 次升级后要换上的
@@ -5029,10 +5050,10 @@ def main():
 
                 · 某阵营"场上存活的友方正极方块"**第一次**达到
                   POSITIVE_MILESTONE_COUNT（默认 6）个 →
-                  该阵营**所有正极方块**生命上限 +POSITIVE_MILESTONE_HP_BONUS（默认 25）；
+                  该阵营**所有正极方块**生命上限 +75；
                 · 某阵营"场上存活的友方负极方块"**第一次**达到
                   NEGATIVE_MILESTONE_COUNT（默认 3）个 →
-                  该阵营**所有负极方块**生命上限 +NEGATIVE_MILESTONE_HP_BONUS（默认 20）。
+                  该阵营**所有负极方块**生命上限 +60。
 
             几条必须记住的约定：
               1. **正极和负极是两本独立的账**：键 = (pole_id, 阵营键)。
@@ -8074,7 +8095,7 @@ def main():
         def heal_positive_group(ball):
             """
             正极方块"充满"（次数攒到上限）时要做的事：让**它所在的整个电集团**里
-            **所有正极方块**（含它自己）各恢复 config.POSITIVE_FULL_HEAL（默认 10）点生命，
+            **所有正极方块**（含它自己）各恢复 config.POSITIVE_FULL_HEAL（默认 30）点生命，
             不会超过各自的最大生命（满血的不回、也不弹数字）。
 
             "电集团"只认导线（见 wire_group_members）；集团外的正极方块、
