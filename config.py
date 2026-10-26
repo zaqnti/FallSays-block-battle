@@ -416,7 +416,7 @@ STATUS_DEFS = {
         "display_name": "冰-减速",  # 显示名
         "polarity": "bad",  # bad = 冻住时照常生效
         "slow_ratio": 0.3,  # 速度减少比例（0.3 = 减 30%）
-        "attack_reduce_ratio": 0.2,  # 攻击力减少比例（0.2 = 减 20%）
+        "attack_reduce_ratio": 0.2,  # 攻击力减少比例（0.2 = 标准乘区 -0.2，减 20%）
         "tint_ratio": 0.35,  # 贴图混入冰蓝色的比例
         "icon": None,  # buff 图标路径；None = 不显示
     },
@@ -425,7 +425,7 @@ STATUS_DEFS = {
         "polarity": "bad",  # bad = 冰冻倒计时照常走（务必保持 bad，否则会永久冻住）
         "thaw_damage_base": 20,  # 解冻时损失的基础生命
         "thaw_damage_ratio": 0.008,  # 解冻时额外损失最大生命的比例
-        "freeze_hit_damage": 5,  # 被冻住时被撞：攻击方这次碰撞伤害增加多少
+        "freeze_hit_damage": 5,  # 被冻住时被撞：攻击方这次碰撞的额外伤害 +5
         "freeze_knock_ratio": 0.6,  # 被撞飞速度 = 撞击者速度 × 该比例
         "freeze_knock_decay": 5,  # 被撞飞速度每半秒衰减量
         "thaw_damage_hit_ratio": 0.0045,  # 每被冰块撞一次，解冻伤害增加最大生命的比例
@@ -450,7 +450,7 @@ STATUS_DEFS = {
         "display_name": "充能加成",  # 显示名
         "polarity": "good",  # good = 冻住时暂停
         "speed_bonus": 10.0,  # 移速加成（像素/秒）
-        "attack_bonus": 2.0,  # 攻击力加成
+        "attack_bonus": 2.0,  # 攻击力固定加成（算进当前攻击力的初始参数）
         "icon": "status/charge_boost.png",  # buff 图标路径；None = 不显示
     },
 }
@@ -523,14 +523,14 @@ FLAME_UPGRADE = [
         "needs_stacks": 10,  # 所需烧伤层数
         "max_hp_bonus": 20,  # 最大生命增加量
         "hp_bonus": 20,  # 当前生命增加量
-        "attack_bonus": 5,  # 攻击力增加量
+        "attack_bonus": 5,  # 攻击力固定增加量（算进当前攻击力的初始参数）
         "glow_radius": 0.75,  # 高亮半径
         "glow_strength": 0.6,  # 高亮强度
     },
     {  # 第 3 次升级
         "needs_level": 60,  # 所需烧伤等级
         "needs_stacks": 20,  # 所需烧伤层数
-        "collision_damage_reduce": 5,  # 受到的碰撞伤害减少量
+        "collision_damage_reduce": 5,  # 受到的碰撞伤害减少量（额外伤害里直接减，不参与乘区）
         "burn_heal_hp": 5,  # 烧伤层数每次 -1 时回复的生命
         "glow_radius": 1.35,  # 高亮半径（1.35 = 连角落也覆盖）
         "glow_strength": 0.8,  # 高亮强度
@@ -691,7 +691,7 @@ DIRECTION_OFFSET_MIN_DEG = 0.5  # 撞墙偏转的最小角度（度）
 DIRECTION_OFFSET_MAX_DEG = 2.0  # 撞墙偏转的最大角度（度）
 
 # ---------- 背面撞击减伤（被动撞击） ----------
-BACK_HIT_DAMAGE_FACTOR = 0.5  # 被动撞击时伤害倍率（0.5 = 减半）
+BACK_HIT_DAMAGE_FACTOR = 0.5  # 背面撞击的最终伤害乘区倍率（0.5 = 减半）
 
 # ---------- 血条显示设置 ----------
 HP_BAR_HEIGHT = 16  # 血条高度（像素）

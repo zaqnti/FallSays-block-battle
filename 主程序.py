@@ -2204,19 +2204,146 @@ def shield_blocks_damage(ball, damage_kind):
     return False
 
 
+# ---------- 数值与乘区（所有数值效果共用的结算口径） ----------
+# 统一公式（详见 机制约定/战斗与状态.md 的“数值与乘区约定”）：
+#   最终数值 = [初始参数 × (倍率 + 额外加成) × 标准乘区 × 特殊乘区]
+#              × 最终伤害乘区 + 额外伤害
+# · 倍率：效果自带的系数，没有特殊说明就写 1，即使为 1 也必须写出来；
+# · 标准乘区：1 + 所有百分比加成之和（+26% 记 +0.26，-20% 记 -0.20），默认 1；
+# · 特殊乘区：每个特殊乘区相互独立、逐项相乘，默认 1；
+# · 最终伤害乘区：只给这一次结算用的最后倍率，默认 1；
+# · 额外伤害：不吃上面任何加成的固定加减值，最后才加，默认 0；
+# · 额外加成：加到最前面的“倍率”上（实际系数 = 倍率 + 额外加成），默认 0。
+VALUE_ATTACK = "attack"                      # 数值 id：当前攻击力
+VALUE_COLLISION_DAMAGE = "collision_damage"  # 数值 id：碰撞伤害
+
+
+def empty_value_bonuses():
+    """返回一份“什么加成都还没有”的数值加成记录（每一项都是默认值 1 或 0）。"""
+    return {
+        "standard_bonus": 0.0,    # 标准乘区加成之和（标准乘区 = 1 + 这个值）
+        "special_zones": {},      # 特殊乘区：键 = 乘区 id，值 = 该乘区的倍率
+        "final_multiplier": 1.0,  # 最终伤害乘区（多次加成会连乘）
+        "extra_damage": 0.0,      # 额外伤害（正数加伤、负数减伤）
+        "extra_bonus": 0.0,       # 额外加成（直接加到倍率上）
+    }
+
+
+def value_bonus_record(ball, value_id):
+    """
+    取出某个方块在某个数值上的加成记录；没有就建一份全默认的。
+
+    记录存在 球["value_bonuses"] 里，按数值 id 分开（例如 "attack" /
+    "collision_damage"），这样“攻击力 +10%”不会误加到碰撞伤害上。
+    只用来放“一直生效”的加成；冰-减速这种有持续时间的加成在结算时
+    从状态里临时读（见 current_attack_value），不要写进来。
+    """
+    store = ball.setdefault("value_bonuses", {})
+    record = store.get(value_id)
+    if record is None:
+        record = empty_value_bonuses()
+        store[value_id] = record
+    return record
+
+
+def add_standard_bonus(ball, value_id, bonus):
+    """给某个数值的标准乘区加一笔百分比加成（0.26 = +26%，-0.2 = -20%）。"""
+    value_bonus_record(ball, value_id)["standard_bonus"] += bonus
+
+
+def add_special_zone(ball, value_id, zone_id, multiplier):
+    """
+    给某个数值加一个“特殊乘区”。
+
+    每个乘区用 zone_id 区分；同一个 zone_id 再叠一次会连乘
+    （1.2 × 1.2 = 1.44）。想让多个特殊乘区“各自独立、按乘法叠”，
+    就给它们不同的 zone_id（1.2 × 1.09）。
+    """
+    zones = value_bonus_record(ball, value_id)["special_zones"]
+    zones[zone_id] = zones.get(zone_id, 1.0) * multiplier
+
+
+def add_final_multiplier(ball, value_id, multiplier):
+    """给某个数值的最终伤害乘区连乘一笔倍率。"""
+    value_bonus_record(ball, value_id)["final_multiplier"] *= multiplier
+
+
+def add_extra_damage(ball, value_id, amount):
+    """给某个数值加一笔额外伤害（正数加、负数减，不吃任何乘区）。"""
+    value_bonus_record(ball, value_id)["extra_damage"] += amount
+
+
+def add_extra_bonus(ball, value_id, amount):
+    """给某个数值加一笔额外加成（直接加到最前面的倍率上）。"""
+    value_bonus_record(ball, value_id)["extra_bonus"] += amount
+
+
+def settle_value(initial, multiplier=1.0, standard_zone=1.0,
+                 special_zones=None, final_multiplier=1.0,
+                 extra_damage=0.0, extra_bonus=0.0):
+    """
+    按统一公式算出最终数值（伤害、回血等所有数值效果都走这里）。
+
+        最终数值 = [初始参数 × (倍率 + 额外加成) × 标准乘区 × 特殊乘区]
+                  × 最终伤害乘区 + 额外伤害
+
+    参数：
+        initial          —— 初始参数（这次结算的起点值，按情况变化）
+        multiplier       —— 倍率（没有特殊说明就写 1，即使为 1 也要写出来）
+        standard_zone    —— 标准乘区（默认 1；多个百分比加成先相加，再 +1）
+        special_zones    —— 特殊乘区字典（键 = 乘区 id，值 = 倍率；逐项相乘）
+        final_multiplier —— 最终伤害乘区（默认 1）
+        extra_damage     —— 额外伤害（默认 0，最后才加）
+        extra_bonus      —— 额外加成（默认 0，加到倍率上）
+    返回：算好的最终数值（这里不夹 0；要不要夹 0 由调用方按用途决定）。
+    """
+    coefficient = multiplier + extra_bonus
+    value = initial * coefficient * standard_zone
+    if special_zones:
+        for zone_multiplier in special_zones.values():
+            value *= zone_multiplier
+    value = value * final_multiplier + extra_damage
+    return value
+
+
+def settle_ball_value(ball, value_id, initial, multiplier=1.0,
+                      standard_zone_bonus=0.0, final_multiplier=1.0,
+                      extra_damage=0.0):
+    """
+    把方块身上记着的“永久加成”（球["value_bonuses"]）套进统一公式。
+
+    参数里的 standard_zone_bonus / final_multiplier / extra_damage 是
+    “这一次”临时追加的部分（例如冰-减速、背面撞击、冰冻加成），
+    只用于本次结算，不会写回方块身上。
+    """
+    record = value_bonus_record(ball, value_id)
+    return settle_value(
+        initial,
+        multiplier=multiplier,
+        standard_zone=1.0 + record["standard_bonus"] + standard_zone_bonus,
+        special_zones=record["special_zones"],
+        final_multiplier=final_multiplier * record["final_multiplier"],
+        extra_damage=extra_damage + record["extra_damage"],
+        extra_bonus=record["extra_bonus"],
+    )
+
+
 def current_attack_value(ball):
     """
     算出某个方块"此刻的攻击力"（当前攻击力）。
 
-    算法（先算固定加成，最后再乘百分比加成）：
-        当前攻击力 = (初始攻击力 + 所有固定加成) × 所有百分比加成
+    按“数值与乘区”的统一公式（详见 机制约定/战斗与状态.md）：
+        当前攻击力 = [初始参数 × (倍率 + 额外加成) × 标准乘区 × 特殊乘区]
+                    × 最终伤害乘区 + 额外伤害
 
-        · 初始攻击力 = 图鉴里的 attack（球["数据"]["attack"]），这是基准值；
-        · 固定加成 = 本局永久加成（烈焰升级第 2 次 +5，已经加进球["attack"]）
+        · 初始参数 = 图鉴里的 attack（基准值）
+                     + 本局永久固定加成（烈焰升级第 2 次 +5，已经加进球["attack"]）
                      + 临时固定加成（充能加成 +2）；
-        · 百分比加成 = 冰-减速的倍率（在施加状态时按
-                       STATUS_DEFS["ice_slow"] 的 attack_reduce_ratio 算好，
-                       存在状态的 params["attack_mult"] 里，默认 ×0.8）；
+        · 倍率 = 1；
+        · 标准乘区 = 1 + 攻击力百分比加成之和
+                     （冰-减速 -20% 记 -0.2，所以乘区 = 0.8）；
+        · 特殊乘区 / 最终伤害乘区 / 额外伤害 / 额外加成读
+          球["value_bonuses"]["attack"]，默认分别是 1 / 1 / 0 / 0；
         · 带着"冰冻"状态：攻击力直接为 0（完全打不出伤害）。
 
     只做临时计算，不改图鉴和方块本身的任何数字。
@@ -2227,18 +2354,90 @@ def current_attack_value(ball):
     if initial_attack is None:
         initial_attack = ball.get("attack", 0.0)
     # 球["attack"] = 初始攻击力 + 本局永久固定加成，所以差值是永久加成；
-    # 再把临时固定加成（充能加成）加进来。
+    # 再把临时固定加成（充能加成）加进来。固定加成属于“初始参数”，
+    # 因此会一起吃到后面的百分比乘区（和旧算法一致）。
     permanent_bonus = ball.get("attack", initial_attack) - initial_attack
-    value = initial_attack + permanent_bonus
+    initial = initial_attack + permanent_bonus
     if has_status(ball, "charge_boost"):
-        value += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
+        initial += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
     if has_status(ball, "frozen"):
         return 0.0
-    # 百分比加成：固定加成全部算完后，再乘倍率（括号就是这一步）。
+    # 冰-减速是有持续时间的临时加成，不写进 value_bonuses，
+    # 每次结算时从状态参数里读“标准乘区加成”（-0.2 = -20%）。
+    slow_bonus = 0.0
     slow = get_status(ball, "ice_slow")
     if slow:
-        value = value * (slow["params"].get("attack_mult", 1.0))
-    return value
+        slow_bonus = slow["params"].get("attack_bonus", 0.0)
+    return settle_ball_value(
+        ball, VALUE_ATTACK, initial,
+        multiplier=1.0,
+        standard_zone_bonus=slow_bonus,
+        final_multiplier=1.0,
+        extra_damage=0.0,
+    )
+
+
+def collide_damage(ball, hit_ball, vx0, vy0, extra_damage=0.0):
+    """
+    算出某个方块"这次碰撞打出去的实际伤害"（按“数值与乘区”统一公式）。
+
+    公式（详见 机制约定/战斗与状态.md 的“数值与乘区约定”）：
+        碰撞伤害 = [当前攻击力 × (1 + 额外加成) × 标准乘区 × 特殊乘区]
+                  × 最终伤害乘区 + 额外伤害
+
+        · 初始参数 = 当前攻击力（current_attack_value）；
+        · 倍率 = 1（碰撞伤害的固定系数，即使为 1 也写出来）；
+        · 标准乘区 / 特殊乘区 / 额外加成读攻击方
+          球["value_bonuses"]["collision_damage"]，默认 1 / 1 / 0；
+        · 最终伤害乘区 = 背面撞击系数（正面 1，背面
+          config.BACK_HIT_DAMAGE_FACTOR）× 记录里的最终乘区；
+        · 额外伤害 = 调用方传进来的额外伤害（冰冻加成）
+                     + 记录里的额外伤害 - 被打方的碰撞伤害减免。
+
+    最后夹到 ≥ 0：不会出现“被撞反而回血”。
+
+    参数：
+        ball     —— 打人的方块（决定攻击力、朝向和伤害加成）
+        hit_ball —— 被打的方块（提供碰撞减免，用来判断背面）
+        vx0/vy0  —— ball 在这次碰撞前的速度（方向还没被弹性碰撞改掉时
+                    记录下来的，用来判断“碰撞发生时它正朝哪走”）
+        extra_damage —— 这次碰撞临时追加的额外伤害（冰冻加成等）
+    返回：这次碰撞 ball 实际对 hit_ball 造成的伤害值。
+    """
+    # 1. 背面撞击 = 最终伤害乘区：被撞方在打人方朝向的相反一侧时，
+    #    整段伤害乘 BACK_HIT_DAMAGE_FACTOR（默认 0.5 = 减半）。
+    #    打人方几乎没在动、没有明确朝向时，不减伤。
+    final_multiplier = 1.0
+    if not (abs(vx0) < 0.1 and abs(vy0) < 0.1):
+        # ball 的朝向（主轴）= 碰撞前速度里较大的那个分量所在的轴
+        if abs(vx0) >= abs(vy0):
+            ball_dir = "right" if vx0 > 0 else "left"
+        else:
+            ball_dir = "down" if vy0 > 0 else "up"
+        # hit_ball 相对 ball 的方向（用两中心的位置差）
+        dx = (hit_ball["x"] + hit_ball["hitbox_width"] / 2.0
+              - (ball["x"] + ball["hitbox_width"] / 2.0))
+        dy = (hit_ball["y"] + hit_ball["hitbox_height"] / 2.0
+              - (ball["y"] + ball["hitbox_height"] / 2.0))
+        if abs(dx) >= abs(dy):
+            hit_dir = "right" if dx > 0 else "left"
+        else:
+            hit_dir = "down" if dy > 0 else "up"
+        opposite = {"right": "left", "left": "right",
+                    "up": "down", "down": "up"}
+        if hit_dir == opposite[ball_dir]:
+            final_multiplier *= config.BACK_HIT_DAMAGE_FACTOR
+    # 2. 被撞方的碰撞减免是“负数额外伤害”（不吃背击倍率）；
+    #    冰冻加成由调用方作为正数额外伤害传进来。
+    extra = extra_damage - hit_ball["collision_damage_reduce"]
+    damage = settle_ball_value(
+        ball, VALUE_COLLISION_DAMAGE,
+        current_attack_value(ball),
+        multiplier=1.0,
+        final_multiplier=final_multiplier,
+        extra_damage=extra,
+    )
+    return max(0.0, damage)
 
 
 # 把“当前攻击力”的算法注册给参数系统，让技能里的 current_attack_power 别名
@@ -3587,7 +3786,9 @@ def apply_ice_status(hit_ball, ice_block, ice_slow_seconds=None, freeze_seconds=
     hit_ball["vy"] *= (1 - slow_def["slow_ratio"])
     set_status(hit_ball, "ice_slow", ice_slow_seconds, {
         "orig_speed": current_speed,   # 减速前的速度大小（状态结束恢复用）
-        "attack_mult": 1 - slow_def["attack_reduce_ratio"],  # 减速期间打出去的攻击力倍率
+        # 减速期间攻击力的“标准乘区加成”：-0.2 = 攻击力 -20%，
+        # 结算时标准乘区 = 1 + (-0.2) = 0.8（见 current_attack_value）。
+        "attack_bonus": -slow_def["attack_reduce_ratio"],
     })
     # 作战记录：冰-减速技能生效
     battle_record_event(
@@ -4576,6 +4777,12 @@ def main():
                                              # 开局 = 图鉴 speed；烈焰升级第 1 次会 +50
                 "attack": 数据["attack"],    # 本局基础攻击力：开局 = 图鉴 attack；
                                              # 烈焰升级第 2 次会 +5（碰撞掉血、伤害结算都读它）
+                # ---- 数值与乘区（数值效果共用的加成记录） ----
+                # 键 = 数值 id（"attack" / "collision_damage" 等），值 = 该数值的加成记录
+                # （结构见 empty_value_bonuses）。用 add_standard_bonus /
+                # add_special_zone 等函数加，结算统一走 settle_ball_value。
+                # 只放“一直生效”的加成；冰-减速这种限时加成在结算时从状态里临时读。
+                "value_bonuses": {},
                 "flame_upgrade": 0,          # 烈焰升级已经完成的次数（0/1/2/3，
                                              # 只有拥有 flame_upgrade 技能的方块会变成 1/2/3）
                 "collision_damage_reduce": 0.0,  # 受到的碰撞伤害（基础伤害）减免：
@@ -5303,55 +5510,6 @@ def main():
             撞墙不涉及质量：墙的质量视为无限大，方块撞墙速度大小完全不变。
             """
             return ball["数据"]["mass"]
-
-        def collide_damage(ball, hit_ball, vx0, vy0):
-            """
-            算出某个方块"这次碰撞打出去的实际伤害"（受背面撞击减伤影响）。
-
-            背景（config.py 的"背面撞击减伤"）：
-                每个方块有一个"朝向" = 它运动速度的主轴方向（上/下/左/右之一）；
-                被撞时，如果另一个方块撞在它的"背面"（碰撞位置在它朝向的
-                相反一侧），那它这次打出的碰撞伤害减半（BACK_HIT_DAMAGE_FACTOR）。
-                看起来像"被背后偷袭，来不及反击"。
-
-            参数：
-                ball     —— 打人的方块（决定朝向）
-                hit_ball —— 被打的方块（用来判断"撞球来自哪个方向"）
-                vx0/vy0  —— ball 在这次碰撞前的速度（方向还没被弹性碰撞改掉时
-                             记录下来的，用来判断"碰撞发生时它正朝哪走"）
-            返回：这次碰撞 ball 实际对 hit_ball 造成的伤害值。
-            """
-            # 1. 先算出普通伤害：当前攻击力 − 对方的"碰撞伤害减免"（烈焰升级减伤），
-            #    至少是 0（不会变成"被撞反而回血"）
-            damage = max(0.0, current_attack_value(ball)
-                         - hit_ball["collision_damage_reduce"])
-            # 2. 判断是否"背面撞击"（碰撞方向在 ball 朝向的相反侧）：
-            #    - ball 的朝向 = 它碰撞前速度里较大的那个分量所在的轴
-            #      （|x| ≥ |y| 时是左/右，否则是上/下）。
-            #    - hit_ball 在 ball 的哪一侧 = 它中心相对 ball 中心的方向
-            #      （同样是看 x、y 差哪个轴大）。
-            #    这两个方向正好相反 → 是背面撞击，伤害减半。
-            if abs(vx0) < 0.1 and abs(vy0) < 0.1:
-                return damage  # ball 几乎没在动，没有明确朝向，不减伤
-            # ball 的朝向（主轴）
-            if abs(vx0) >= abs(vy0):
-                ball_dir = "right" if vx0 > 0 else "left"
-            else:
-                ball_dir = "down" if vy0 > 0 else "up"
-            # hit_ball 相对 ball 的方向（用两中心的位置差）
-            dx = (hit_ball["x"] + hit_ball["hitbox_width"] / 2.0
-                  - (ball["x"] + ball["hitbox_width"] / 2.0))
-            dy = (hit_ball["y"] + hit_ball["hitbox_height"] / 2.0
-                  - (ball["y"] + ball["hitbox_height"] / 2.0))
-            if abs(dx) >= abs(dy):
-                hit_dir = "right" if dx > 0 else "left"
-            else:
-                hit_dir = "down" if dy > 0 else "up"
-            # 正好相反 → 背面撞击
-            opposite = {"right": "left", "left": "right", "up": "down", "down": "up"}
-            if hit_dir == opposite[ball_dir]:
-                return damage * config.BACK_HIT_DAMAGE_FACTOR
-            return damage
 
         # 伤害数字不再自己渲染图片：ptext 自带缓存，同样的文字只渲染一次，
         # 所以这里只需把"文字内容"和"字号"记下来，画画面时交给 ptext 就行。
@@ -6140,22 +6298,23 @@ def main():
                                 _br_number(burn_a["collide_burn_level"]),
                                 _br_number(burn_a["collide_burn_stacks"])))
                     if colliding_now and not same_team and not 碰撞状态.get(pair_key, False):
-                        # 双方互相扣血：各自用 collide_damage 算出"这次碰撞实际打出的
-                        # 伤害"（= 攻击力 − 对方的碰撞伤害减免，再考虑背面撞击减伤）。
+                        # 双方互相扣血：各自用 collide_damage 按“数值与乘区”公式
+                        # 算出"这次碰撞实际打出的伤害"（当前攻击力 → 标准/特殊乘区
+                        # → 背面撞击最终乘区 → 额外伤害：冰冻加成 - 对方碰撞减免）。
                         # 注意：背面撞击按"谁在打、对方在它哪个方向"分别判断——
                         #   b 打 a 时，传入 b 的碰撞前速度 b_vx0/b_vy0 判断 b 的朝向；
                         #   a 打 b 时，传入 a 的碰撞前速度 a_vx0/a_vy0 判断 a 的朝向。
                         # 一次碰撞里可能 b 减半而 a 不减（取决于各自朝向和相对位置）。
                         a_hp_before = a["hp"]          # 作战记录要拿"变化前"的生命值对比
-                        # b 打 a：若 a 在 b 的背面，b 的伤害减半
-                        a_collide_damage = collide_damage(b, a, b_vx0, b_vy0)
-                        # 冰冻加成：a 被冻住时，b 这一撞打出的伤害增加 freeze_hit_damage。
-                        # 这笔加成算 b 打出的伤害（类型跟着 b 的碰撞伤害类型、来源=方块），
-                        # 和原本的碰撞伤害合成一次结算，不再单独扣一次血。
+                        # 冰冻加成：a 被冻住时，b 这一撞的“额外伤害”增加
+                        # freeze_hit_damage。这笔加成算 b 打出的伤害（类型跟着 b 的
+                        # 碰撞伤害类型、来源=方块），和原本的碰撞伤害合成一次结算。
                         a_freeze_bonus = 0
                         if has_status(a, "frozen") and not has_status(b, "frozen"):
                             a_freeze_bonus = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            a_collide_damage += a_freeze_bonus
+                        # b 打 a：若 a 在 b 的背面，b 的伤害走最终伤害乘区减半
+                        a_collide_damage = collide_damage(
+                            b, a, b_vx0, b_vy0, extra_damage=a_freeze_bonus)
                         # 统一走"闪避 → 护盾 → 生命"的结算；
                         # 第二个返回值 a_dodged = 这次是不是被"充能闪避"躲掉的
                         # （后面决定"a 要不要挨 b 的碰撞技能"）
@@ -6164,13 +6323,13 @@ def main():
                             "被{}撞中".format(b["display_name"]), 小球列表,
                             damage_type=collision_damage_type(b), attacker=b)
                         b_hp_before = b["hp"]
-                        # a 打 b：若 b 在 a 的背面，a 的伤害减半
-                        b_collide_damage = collide_damage(a, b, a_vx0, a_vy0)
-                        # 冰冻加成：b 被冻住时，a 这一撞的伤害同样增加（算 a 打出的伤害）。
+                        # 冰冻加成：b 被冻住时，a 这一撞的“额外伤害”同样增加。
                         b_freeze_bonus = 0
                         if has_status(b, "frozen") and not has_status(a, "frozen"):
                             b_freeze_bonus = config.STATUS_DEFS["frozen"]["freeze_hit_damage"]
-                            b_collide_damage += b_freeze_bonus
+                        # a 打 b：若 b 在 a 的背面，a 的伤害走最终伤害乘区减半
+                        b_collide_damage = collide_damage(
+                            a, b, a_vx0, a_vy0, extra_damage=b_freeze_bonus)
                         _, b_dodged = apply_damage_to_ball(
                             b, b_collide_damage,
                             "被{}撞中".format(a["display_name"]), 小球列表,
