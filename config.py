@@ -19,7 +19,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
 # speed 像素/秒；size 像素；mass 质量；max_hp/hp/attack 点数；技能/特殊效果 填英文逗号分隔的 id
 # hitbox_type 写 square/circle；texture 写 textures 目录下的相对路径
 # 观赏性调整后的数值基准：所有方块的初始生命（max_hp / hp）已按 3 倍、初始攻击力（attack）按 1.5 倍设置；
-# 游戏内“加生命 / 加攻击”的数值（烈焰升级、阵营增幅、充满回血等）也按同样倍数放大。
+# 游戏内“加生命 / 加攻击”的数值按当前平衡逐项调整，以各行的数值和行尾注释为准。
 小球图鉴 = {
     "block_1": {  # 普通方块
         "speed": 200.0,  # 速度（像素/秒）
@@ -224,7 +224,7 @@ SKILL_DEFS = {
             {"类型": "受击", "参数": {"概率": 0.6, "最多次数": 5}},
         ],
         "效果": [
-            {"类型": "闪避", "参数": {"护盾": 20}},
+            {"类型": "闪避", "参数": {"护盾": 40}},
         ],
     },
     "grow_positive": {  # 正极方块：长大与分裂
@@ -258,7 +258,7 @@ SKILL_DEFS = {
         ],
         "效果": [
             {"类型": "充能", "参数": {
-                "次数上限": 5, "电荷": 2, "充满回血": 30,
+                "次数上限": 5, "电荷": 2, "充满回血": 20,
                 "方块id": "block_positive",
                 "集团上限": 6, "阵营上限": 6, "最多直接负极": 2,
             }},
@@ -282,7 +282,7 @@ SKILL_DEFS = {
         ],
         "效果": [
             {"类型": "电球", "参数": {
-                "伤害": 20, "速度": 150.0, "追踪秒数": 3.0, "半径": 7.0,
+                "伤害": 25, "速度": 150.0, "追踪秒数": 3.0, "半径": 7.0,
                 "连发惩罚秒数": 0.5, "连发失败概率": 0.4,
                 # 电球命中算“雷电伤害 + 攻击 + 方块”；不写时默认“普通/攻击/方块”。
                 "伤害类型": "雷电", "伤害区分": "攻击", "伤害来源": "方块",  # 雷电伤害 / 攻击 / 方块
@@ -297,7 +297,7 @@ SKILL_DEFS = {
         ],
         "效果": [
             {"类型": "充能", "参数": {
-                "次数上限": 5, "电荷": -1, "充满回血": 60,
+                "次数上限": 5, "电荷": -1, "充满回血": 30,
                 "方块id": "block_negative",
                 "集团上限": 3, "阵营上限": 3, "负电荷上限": 2,
             }},
@@ -355,8 +355,8 @@ CHARGE_BALL_POSITIVE_COLOR = (255, 225, 60)  # 黄球颜色（发给正极方块
 CHARGE_BALL_POSITIVE_GLOW_COLOR = (255, 248, 190)  # 黄球光晕颜色
 CHARGE_BALL_POSITIVE_CORE_COLOR = (255, 255, 255)  # 黄球中心高光颜色
 POSITIVE_TRIGGER_CHANCE = 0.5  # 收到球后再产出一轮的概率（0 = 关闭）
-POSITIVE_FULL_HEAL = 30  # 正极充满时，同电集团所有正极各回复的生命值
-CHARGE_HEAL = 60  # 负极充满时回复的生命值
+POSITIVE_FULL_HEAL = 20  # 正极充满时，同电集团所有正极各回复的生命值
+CHARGE_HEAL = 30  # 负极充满时回复的生命值
 POSITIVE_YELLOW_CHARGE_CHANCE_START = 1.0  # 正极接收黄球的初始成功概率（1.0 = 必定成功）
 POSITIVE_YELLOW_CHARGE_CHANCE_STEP = 0.05  # 每次成功充能后概率减少量
 POSITIVE_YELLOW_CHARGE_FAIL_BONUS = 0.025  # 每次失败后概率增加量（上限 1.0）
@@ -378,7 +378,7 @@ INDIRECT_BALL_PASS_CHARGE_CHANCE = {  # 穿球充能概率（键 = 方块 id；0
 # ---------- 电球设置（负极方块专属） ----------
 NEGATIVE_BOOST_SECONDS = 1.2  # 充能加成持续时间（秒）
 ELECTRIC_BALL_SPEED = 150.0  # 电球速度（像素/秒）
-ELECTRIC_BALL_DAMAGE = 20  # 电球命中伤害
+ELECTRIC_BALL_DAMAGE = 25  # 电球命中伤害
 ELECTRIC_BALL_HOMING_SECONDS = 3.0  # 追踪目标的时间（秒），之后直线飞行
 ELECTRIC_BALL_RADIUS = 7.0  # 电球半径（像素，也用于碰撞判定）
 ELECTRIC_BALL_COLOR = (45, 105, 255)  # 电球主体颜色
@@ -534,7 +534,7 @@ FLAME_UPGRADE = [
         "needs_level": 60,  # 所需烧伤等级
         "needs_stacks": 20,  # 所需烧伤层数
         "collision_damage_reduce": 5,  # 受到的碰撞伤害减少量（额外伤害里直接减，不参与乘区）
-        "burn_heal_hp": 15,  # 烧伤层数每次 -1 时回复的生命（已按生命倍率 ×3 调整）
+        "burn_heal_hp": 10,  # 烧伤层数每次 -1 时回复的生命
         "glow_radius": 1.35,  # 高亮半径（1.35 = 连角落也覆盖）
         "glow_strength": 0.8,  # 高亮强度
     },
