@@ -2336,17 +2336,17 @@ def current_attack_value(ball):
         当前攻击力 = [初始参数 × (倍率 + 额外加成) × 标准乘区 × 特殊乘区]
                     × 最终伤害乘区 + 额外伤害
 
-        · 初始参数 = 球["attack"]：
-                     图鉴 attack + 明确写“基础/初始参数”的永久加成
-                     （烈焰升级第 2 次 +7.5 已经加进球["attack"]）；
-                     只写“攻击力 +X”、没写“基础/初始”的固定加成不算
-                     初始参数，放最后的额外伤害（充能加成 +3 就是这种）；
+        · 初始参数 = 球["attack"] + 充能加成（基础攻击力 +3）：
+                     球["attack"] = 图鉴 attack + 明确写“基础/初始参数”的
+                     永久加成（烈焰升级第 2 次 +7.5 已经加进球["attack"]）；
+                     充能加成按“基础攻击力 +3”算，所以临时并进初始参数，
+                     会跟着后面的百分比乘区一起缩放；
+                     只有没写“基础/初始”的固定加成才放最后的额外伤害；
         · 倍率 = 1；
         · 标准乘区 = 1 + 攻击力百分比加成之和
                      （冰-减速 -20% 记 -0.2，所以乘区 = 0.8）；
         · 特殊乘区 / 最终伤害乘区 / 额外伤害 / 额外加成读
           球["value_bonuses"]["attack"]，默认分别是 1 / 1 / 0 / 0；
-          充能加成的固定值也临时并进额外伤害；
         · 带着"冰冻"状态：攻击力直接为 0（完全打不出伤害）。
 
     只做临时计算，不改图鉴和方块本身的任何数字。
@@ -2360,23 +2360,22 @@ def current_attack_value(ball):
         initial = data.get("attack", 0.0)
     if has_status(ball, "frozen"):
         return 0.0
+    # 充能加成是“基础攻击力 +3”：临时并进初始参数，
+    # 所以会跟着冰-减速等百分比乘区一起缩放。
+    if has_status(ball, "charge_boost"):
+        initial += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
     # 冰-减速是有持续时间的百分比增幅，不写进 value_bonuses，
     # 每次结算时从状态参数里读“标准乘区加成”（-0.2 = -20%）。
     slow_bonus = 0.0
     slow = get_status(ball, "ice_slow")
     if slow:
         slow_bonus = slow["params"].get("attack_bonus", 0.0)
-    # 充能加成只写“攻击力 +3”、没写“基础/初始”，按规则进额外伤害，
-    # 放在所有乘区之后加，不参与任何百分比乘区。
-    extra = 0.0
-    if has_status(ball, "charge_boost"):
-        extra += config.STATUS_DEFS["charge_boost"]["attack_bonus"]
     return settle_ball_value(
         ball, VALUE_ATTACK, initial,
         multiplier=1.0,
         standard_zone_bonus=slow_bonus,
         final_multiplier=1.0,
-        extra_damage=extra,
+        extra_damage=0.0,
     )
 
 

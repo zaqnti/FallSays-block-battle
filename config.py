@@ -453,7 +453,7 @@ STATUS_DEFS = {
         "display_name": "充能加成",  # 显示名
         "polarity": "good",  # good = 冻住时暂停
         "speed_bonus": 10.0,  # 移速加成（像素/秒）
-        "attack_bonus": 3.0,  # 攻击力固定加成（没写“基础”，算额外伤害、不进初始参数；已按攻击倍率 ×1.5 调整）
+        "attack_bonus": 3.0,  # 基础攻击力固定加成（直接并入初始参数，会吃百分比乘区；已按攻击倍率 ×1.5 调整）
         "icon": "status/charge_boost.png",  # buff 图标路径；None = 不显示
     },
 }
