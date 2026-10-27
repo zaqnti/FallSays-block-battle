@@ -331,7 +331,8 @@ for _skill_name, _custom_skill in _CUSTOM_SKILLS.items():
 # 写了 "template": 模板id 的效果 = 用“特殊效果模板”，参数全在这几行里填，主程序不用改：
 #   · damage_reduction（模板中文名【免疫】）：受到的 xx（最终）伤害降至 yy 倍；
 #     必填 damage_types（伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔）
-#     和 damage_multiplier（最终倍率）；只对“攻击”类伤害生效，护盾扣完后再乘，
+#     和 damage_multiplier（最终倍率）；可选 damage_subtypes（伤害子类型：碰撞，
+#     不写 = 不限子类型）；只对“攻击”类伤害生效，护盾扣完后再乘，
 #     而且只乘“最终伤害部分”——额外伤害排在最终伤害乘区后面，不参与减伤。
 EFFECT_DEFS = {
     "immune_burn": {  # 免疫烧伤伤害

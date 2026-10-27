@@ -1248,10 +1248,12 @@ def battle_record_team_text(ball):
         ball.get("electrode_faction_name") or team)
 
 
-# ---------- 伤害元数据（伤害类型 / 伤害区分 / 伤害来源） ----------
-# 一次掉血除了"掉多少"，还要带三项说明，后面写技能、判断"掉血时触发"都用它们：
+# ---------- 伤害元数据（伤害类型 / 伤害子类型 / 伤害区分 / 伤害来源） ----------
+# 一次掉血除了"掉多少"，还要带这几项说明，后面写技能、判断"掉血时触发"都用它们：
 #   · 伤害类型：普通 / 火焰 / 冰冻 / 雷电。不写默认"普通"。
-#       只有"攻击"类伤害才分类型；失去生命 / 生命减少固定按普通伤害算。
+#   · 伤害子类型：碰撞（叠加在攻击类上，可以和普通/火焰/冰冻/雷电同时存在）。
+#       不写 = 没有子类型。
+#       只有"攻击"类伤害才分类型、子类型；失去生命 / 生命减少固定按普通伤害算。
 #   · 伤害区分：攻击 / 失去生命 / 生命减少。不写默认"攻击"。
 #   · 伤害来源：方块 / 其他伤害。不写默认"方块"。
 #       "其他伤害"指 buff、状态、召唤物这类不是方块直接打出来的掉血。
@@ -1262,6 +1264,9 @@ DAMAGE_TYPE_ICE = "冰冻"
 DAMAGE_TYPE_LIGHTNING = "雷电"
 DAMAGE_TYPES = (DAMAGE_TYPE_NORMAL, DAMAGE_TYPE_FIRE,
                 DAMAGE_TYPE_ICE, DAMAGE_TYPE_LIGHTNING)
+# 伤害子类型：目前只有“碰撞”（方块撞方块打出的伤害都带它）。
+DAMAGE_SUBTYPE_COLLISION = "碰撞"
+DAMAGE_SUBTYPES = (DAMAGE_SUBTYPE_COLLISION,)
 
 DAMAGE_KIND_ATTACK = "攻击"
 DAMAGE_KIND_LOSE_LIFE = "失去生命"
@@ -1298,6 +1303,11 @@ DAMAGE_SOURCE_ALIASES = {
     "other": DAMAGE_SOURCE_OTHER, "其他": DAMAGE_SOURCE_OTHER,
     "其他伤害": DAMAGE_SOURCE_OTHER,
 }
+DAMAGE_SUBTYPE_ALIASES = {
+    "collision": DAMAGE_SUBTYPE_COLLISION,
+    "碰撞": DAMAGE_SUBTYPE_COLLISION,
+    "碰撞伤害": DAMAGE_SUBTYPE_COLLISION,
+}
 
 
 def normalize_damage_type(value):
@@ -1319,6 +1329,13 @@ def normalize_damage_source(value):
     if value is None or value == "":
         return DAMAGE_SOURCE_BLOCK
     return DAMAGE_SOURCE_ALIASES.get(str(value), DAMAGE_SOURCE_BLOCK)
+
+
+def normalize_damage_subtype(value):
+    """把伤害子类型写法统一成正式值；没写或不认识都退回空串（没有子类型）。"""
+    if value is None or value == "":
+        return ""
+    return DAMAGE_SUBTYPE_ALIASES.get(str(value), "")
 
 
 def parse_skill_ids(raw):
@@ -1608,14 +1625,23 @@ def split_effect_damage_types(raw):
     return [str(part).strip() for part in parts if str(part).strip()]
 
 
-def effect_damage_reduction(effect, damage_type):
+def effect_damage_reduction(effect, damage_type, damage_subtype=""):
     """
-    【免疫】模板的一次判定：这个效果管不管这次伤害类型？管就返回它的最终倍率。
+    【免疫】模板的一次判定：这个效果管不管这次伤害类型 / 子类型？管就返回它的最终倍率。
 
+    子类型：效果写了 damage_subtypes 时，只对命中的子类型生效；不写 = 不限子类型。
     返回 None = 这个效果不管这种伤害（或者它根本不是【免疫】模板的效果）。
     """
     if effect_template_id(effect) != EFFECT_TEMPLATE_DAMAGE_REDUCTION:
         return None
+    subtype_names = split_effect_damage_types(effect.get("damage_subtypes"))
+    if subtype_names:
+        target_subtype = normalize_damage_subtype(damage_subtype)
+        if not any(
+                name in DAMAGE_SUBTYPE_ALIASES
+                and normalize_damage_subtype(name) == target_subtype
+                for name in subtype_names):
+            return None
     target = normalize_damage_type(damage_type)
     for name in split_effect_damage_types(effect.get("damage_types")):
         # 只认登记过的伤害类型；不认识的名字启动校验时已经拦下，这里直接跳过
@@ -1627,7 +1653,8 @@ def effect_damage_reduction(effect, damage_type):
     return None
 
 
-def damage_reduction_effects(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK):
+def damage_reduction_effects(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK,
+                             damage_subtype=""):
     """
     列出这次伤害命中的所有【免疫】模板效果：[(效果 id, 倍率), ...]。
 
@@ -1639,17 +1666,18 @@ def damage_reduction_effects(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK):
     hits = []
     for effect_id in block_effect_ids(ball):
         multiplier = effect_damage_reduction(
-            config.EFFECT_DEFS.get(effect_id), damage_type)
+            config.EFFECT_DEFS.get(effect_id), damage_type, damage_subtype)
         if multiplier is not None:
             hits.append((effect_id, multiplier))
     return hits
 
 
-def damage_reduction_multiplier(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK):
+def damage_reduction_multiplier(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK,
+                                damage_subtype=""):
     """把命中的所有【免疫】模板效果倍率乘起来（没有命中就是 1.0 = 不减伤）。"""
     multiplier = 1.0
     for _effect_id, effect_multiplier in damage_reduction_effects(
-            ball, damage_type, damage_kind):
+            ball, damage_type, damage_kind, damage_subtype):
         multiplier *= effect_multiplier
     return multiplier
 
@@ -2623,6 +2651,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
                          damage_type=DAMAGE_TYPE_NORMAL,
                          damage_kind=DAMAGE_KIND_ATTACK,
                          damage_source=DAMAGE_SOURCE_BLOCK,
+                         damage_subtype="",
                          attacker=None,
                          extra_damage=0.0):
     """
@@ -2639,7 +2668,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
            才加、不参与减伤**（用户提醒 2026-10-27：最终伤害乘区后面还跟着额外伤害）；
            只对“攻击”类伤害生效，见 damage_reduction_multiplier；
         4. 护盾扣完、减伤算完、额外伤害加完还剩的伤害，才**扣生命**（hp）；
-        5. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
+        5. 扣完生命后，按这次伤害的“类型 / 子类型 / 区分 / 来源”通知对应的触发条件
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
     为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
@@ -2652,6 +2681,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
         source —— 这次伤害来源的中文说明（写作战记录用）
         balls  —— 场上所有方块（主程序的 小球列表；闪避发护盾时要用）
         damage_type   —— 伤害类型：普通/火焰/冰冻/雷电（不写默认普通）
+        damage_subtype—— 伤害子类型：碰撞（不写 = 没有子类型；只对攻击类有意义）
         damage_kind   —— 伤害区分：攻击/失去生命/生命减少（不写默认攻击）
         damage_source —— 伤害来源：方块/其他伤害（不写默认方块）
         attacker      —— 造成这次伤害的方块（知道就传；状态/buff 伤害传 None）
@@ -2668,12 +2698,14 @@ def apply_damage_to_ball(ball, damage, source, balls,
     """
     if damage <= 0:
         return 0, False
-    # 伤害类型只对“攻击”类有意义；失去生命 / 生命减少固定按普通伤害处理。
+    # 伤害类型 / 子类型只对“攻击”类有意义；失去生命 / 生命减少固定按普通伤害处理。
     damage_type = normalize_damage_type(damage_type)
+    damage_subtype = normalize_damage_subtype(damage_subtype)
     damage_kind = normalize_damage_kind(damage_kind)
     damage_source = normalize_damage_source(damage_source)
     if damage_kind != DAMAGE_KIND_ATTACK:
         damage_type = DAMAGE_TYPE_NORMAL
+        damage_subtype = ""
     # 1. 充能闪避：成功的这次伤害直接无效（护盾不会被消耗，也不触发任何掉血技能）
     if try_charge_dodge(ball, damage, source, balls):
         return 0, True
@@ -2720,7 +2752,8 @@ def apply_damage_to_ball(ball, damage, source, balls,
     # 4. 特殊效果模板【免疫】：剩下的“最终伤害部分”乘一次倍率，再把额外伤害加回去。
     #    顺序按用户要求（2026-10-27）：先扣护盾、再减伤；只作用于“攻击”类伤害。
     if remaining > 0:
-        reductions = damage_reduction_effects(ball, damage_type, damage_kind)
+        reductions = damage_reduction_effects(
+            ball, damage_type, damage_kind, damage_subtype)
         if reductions:
             multiplier = 1.0
             for _effect_id, effect_multiplier in reductions:
@@ -3358,7 +3391,7 @@ def validate_skill_settings():
 
 def _collect_damage_reduction_errors(effect_id, effect):
     """
-    校验【免疫】模板的两个字段（damage_types / damage_multiplier）。
+    校验【免疫】模板的字段（damage_types / damage_multiplier / 可选 damage_subtypes）。
 
     返回：中文错误字符串列表；没有错误返回空列表。
     """
@@ -3373,6 +3406,12 @@ def _collect_damage_reduction_errors(effect_id, effect):
             errors.append(
                 "config.EFFECT_DEFS[{}] 的伤害类型“{}”不认识；只能写 {}。".format(
                     effect_id, name, "/".join(DAMAGE_TYPES)))
+    subtype_names = split_effect_damage_types(effect.get("damage_subtypes"))
+    for name in subtype_names:
+        if name not in DAMAGE_SUBTYPE_ALIASES:
+            errors.append(
+                "config.EFFECT_DEFS[{}] 的伤害子类型“{}”不认识；只能写 {}。".format(
+                    effect_id, name, "/".join(DAMAGE_SUBTYPES)))
     multiplier = effect.get("damage_multiplier")
     if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float)):
         errors.append(
@@ -6558,7 +6597,9 @@ def main():
                         _, a_dodged = apply_damage_to_ball(
                             a, a_collide_damage,
                             "被{}撞中".format(b["display_name"]), 小球列表,
-                            damage_type=collision_damage_type(b), attacker=b,
+                            damage_type=collision_damage_type(b),
+                            damage_subtype=DAMAGE_SUBTYPE_COLLISION,
+                            attacker=b,
                             extra_damage=a_collide_extra)
                         b_hp_before = b["hp"]
                         # 冰冻加成：b 被冻住时，a 这一撞的“额外伤害”同样增加。
@@ -6572,7 +6613,9 @@ def main():
                         _, b_dodged = apply_damage_to_ball(
                             b, b_collide_damage,
                             "被{}撞中".format(a["display_name"]), 小球列表,
-                            damage_type=collision_damage_type(a), attacker=a,
+                            damage_type=collision_damage_type(a),
+                            damage_subtype=DAMAGE_SUBTYPE_COLLISION,
+                            attacker=a,
                             extra_damage=b_collide_extra)
                         # 作战记录：碰撞伤害（写明是被谁撞的；有冰冻加成时注明，仍只记这一次）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害{}）".format(
