@@ -331,7 +331,8 @@ for _skill_name, _custom_skill in _CUSTOM_SKILLS.items():
 # 写了 "template": 模板id 的效果 = 用“特殊效果模板”，参数全在这几行里填，主程序不用改：
 #   · damage_reduction（模板中文名【免疫】）：受到的 xx（最终）伤害降至 yy 倍；
 #     必填 damage_types（伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔）
-#     和 damage_multiplier（最终倍率）；只对“攻击”类伤害生效，护盾扣完后再乘。
+#     和 damage_multiplier（最终倍率）；只对“攻击”类伤害生效，护盾扣完后再乘，
+#     而且只乘“最终伤害部分”——额外伤害排在最终伤害乘区后面，不参与减伤。
 EFFECT_DEFS = {
     "immune_burn": {  # 免疫烧伤伤害
         "display_name": "烧伤免疫",
@@ -344,10 +345,10 @@ EFFECT_DEFS = {
     },
     "flame_resist": {  # 【烈焰】：受到的火焰伤害降至 0.8 倍（用【免疫】模板）
         "display_name": "烈焰",
-        "description": "你受到的火焰伤害降至 0.8（最终倍率；护盾扣完后再乘）。",
+        "description": "你受到的火焰伤害降到 0.8 倍（最终伤害乘区：护盾扣完再乘，额外伤害在乘之后才加、不参与减伤）。",
         "template": "damage_reduction",  # 用的模板 id（模板在 主程序.py 的 EFFECT_TEMPLATES 登记）
         "damage_types": "火焰",  # 减伤管的伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔
-        "damage_multiplier": 0.8,  # 最终倍率：0.8 = 受到的这些伤害只剩 80%（填 0 = 完全免疫）
+        "damage_multiplier": 0.8,  # 最终伤害乘区：0.8 = 最终伤害部分只剩 80%（0 = 完全免疫；额外伤害不参与）
     },
 }
 

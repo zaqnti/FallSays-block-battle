@@ -2473,6 +2473,20 @@ def current_attack_value(ball):
     )
 
 
+def collision_extra_damage(hit_ball, extra_damage=0.0):
+    """
+    这次碰撞里属于“额外伤害”的那部分（不吃任何乘区、最后才加）：
+        额外伤害 = 调用方传进来的冰冻加成 - 被打方的碰撞伤害减免
+    碰撞伤害结算和【免疫】减伤都要用同一个数，所以抽成这一个函数，
+    不要在别处再写一遍“+冰冻加成 -碰撞减免”。
+
+    参数：hit_ball —— 被打的方块（提供碰撞伤害减免）
+          extra_damage —— 调用方临时追加的额外伤害（冰冻加成）
+    返回：这次碰撞的额外伤害（正数加伤、负数减伤）。
+    """
+    return extra_damage - hit_ball["collision_damage_reduce"]
+
+
 def collide_damage(ball, hit_ball, vx0, vy0, extra_damage=0.0):
     """
     算出某个方块"这次碰撞打出去的实际伤害"（按“数值与乘区”统一公式）。
@@ -2524,8 +2538,9 @@ def collide_damage(ball, hit_ball, vx0, vy0, extra_damage=0.0):
         if hit_dir == opposite[ball_dir]:
             final_multiplier *= config.BACK_HIT_DAMAGE_FACTOR
     # 2. 被撞方的碰撞减免是“负数额外伤害”（不吃背击倍率）；
-    #    冰冻加成由调用方作为正数额外伤害传进来。
-    extra = extra_damage - hit_ball["collision_damage_reduce"]
+    #    冰冻加成由调用方作为正数额外伤害传进来。两边统一由
+    #    collision_extra_damage 算，减伤（【免疫】）也读这一份。
+    extra = collision_extra_damage(hit_ball, extra_damage)
     damage = settle_ball_value(
         ball, VALUE_COLLISION_DAMAGE,
         current_attack_value(ball),
@@ -2608,7 +2623,8 @@ def apply_damage_to_ball(ball, damage, source, balls,
                          damage_type=DAMAGE_TYPE_NORMAL,
                          damage_kind=DAMAGE_KIND_ATTACK,
                          damage_source=DAMAGE_SOURCE_BLOCK,
-                         attacker=None):
+                         attacker=None,
+                         extra_damage=0.0):
     """
     "一个方块受到一次伤害"的统一处理（**所有会掉血的地方都必须走这里**）：
 
@@ -2619,8 +2635,10 @@ def apply_damage_to_ball(ball, damage, source, balls,
            （特殊效果写明可以挡的除外，见 shield_blocks_damage）；
         3. **特殊效果模板【免疫】**（受到的 xx 最终伤害降至 yy 倍）：护盾挡完剩下的
            伤害再乘一次倍率（用户要求 2026-10-27：先扣护盾、再减伤）；
+           这个倍率属于“最终伤害乘区”，所以**只乘“最终伤害部分”，额外伤害在它之后
+           才加、不参与减伤**（用户提醒 2026-10-27：最终伤害乘区后面还跟着额外伤害）；
            只对“攻击”类伤害生效，见 damage_reduction_multiplier；
-        4. 护盾扣完、减伤算完还剩的伤害，才**扣生命**（hp）；
+        4. 护盾扣完、减伤算完、额外伤害加完还剩的伤害，才**扣生命**（hp）；
         5. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
@@ -2637,6 +2655,9 @@ def apply_damage_to_ball(ball, damage, source, balls,
         damage_kind   —— 伤害区分：攻击/失去生命/生命减少（不写默认攻击）
         damage_source —— 伤害来源：方块/其他伤害（不写默认方块）
         attacker      —— 造成这次伤害的方块（知道就传；状态/buff 伤害传 None）
+        extra_damage  —— 这次伤害里属于“额外伤害”的那部分（默认 0）。
+                         按“数值与乘区”公式它排在最终伤害乘区后面，
+                         所以不参与【免疫】减伤，减完伤再原样加上。
     返回：(这次真正从 hp 里扣掉多少, 这次是不是被"充能闪避"躲掉的)
           · 第一项 0 = 一点血都没掉（闪避成功 / 护盾全吃掉 / 伤害本来就是 0）；
           · 第二项 True 只表示**闪避**成功（护盾吸收、或本来就没伤害都不算）。
@@ -2660,6 +2681,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
     # 2. 充能护盾：默认只挡“攻击”类；失去生命 / 生命减少直接扣生命
     shield = ball["shield"]
     remaining = damage
+    absorbed = 0.0
     if shield > 0 and shield_blocks_damage(ball, damage_kind):
         absorbed = min(shield, damage)
         ball["shield"] = shield - absorbed
@@ -2681,14 +2703,29 @@ def apply_damage_to_ball(ball, damage, source, balls,
             "（护盾仍是 {}）".format(
                 ball["display_name"], damage_kind, _br_number(damage),
                 _br_number(shield)))
-    # 3. 特殊效果模板【免疫】：护盾挡完剩下的伤害，再按"受到 xx 伤害降至 yy 倍"降一次
+    # 3. 把这次伤害拆成“最终伤害部分”和“额外伤害部分”。
+    #    按“数值与乘区”公式，最终伤害乘区后面还跟着额外伤害，所以
+    #    【免疫】的 yy 只乘“最终伤害部分”，额外伤害（以及碰撞减免这种负数额外伤害）
+    #    在乘完之后才加回去。护盾先挡“最终伤害部分”，挡完还有余力才挡正数的额外伤害。
+    extra_part = float(extra_damage)
+    if extra_part > damage:
+        extra_part = damage
+    elif extra_part < -damage:
+        extra_part = -damage
+    base_part = damage - extra_part
+    absorbed_from_base = min(absorbed, base_part)
+    base_left = base_part - absorbed_from_base
+    extra_left = extra_part - max(0.0, absorbed - absorbed_from_base)
+    remaining = base_left + extra_left
+    # 4. 特殊效果模板【免疫】：剩下的“最终伤害部分”乘一次倍率，再把额外伤害加回去。
     #    顺序按用户要求（2026-10-27）：先扣护盾、再减伤；只作用于“攻击”类伤害。
     if remaining > 0:
         reductions = damage_reduction_effects(ball, damage_type, damage_kind)
         if reductions:
-            reduced = remaining
+            multiplier = 1.0
             for _effect_id, effect_multiplier in reductions:
-                reduced *= effect_multiplier
+                multiplier *= effect_multiplier
+            reduced = max(0.0, base_left * multiplier) + extra_left
             reduced = max(0.0, reduced)
             if reduced != remaining:
                 # 作战记录：写清是哪个效果、把哪种伤害从多少降到多少
@@ -2698,10 +2735,10 @@ def apply_damage_to_ball(ball, damage, source, balls,
                         effect_names_text([effect_id for effect_id, _ in reductions]),
                         damage_type, _br_number(remaining), _br_number(reduced)))
             remaining = reduced
-    # 4. 护盾扣完、减伤算完的伤害才扣生命
+    # 5. 护盾扣完、减伤算完的伤害才扣生命
     if remaining > 0:
         ball["hp"] -= remaining
-    # 5. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
+    # 6. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
     #    被攻击看“来源=方块 + 区分=攻击”；被护盾全挡下也算被攻击。
     #    失去生命 / 生命减少必须生命值真的下降（护盾全挡住就不算）。
     hp_lost = max(0, hp_before - ball["hp"])
@@ -6511,13 +6548,18 @@ def main():
                         # b 打 a：若 a 在 b 的背面，b 的伤害走最终伤害乘区减半
                         a_collide_damage = collide_damage(
                             b, a, b_vx0, b_vy0, extra_damage=a_freeze_bonus)
+                        # 这次碰撞里属于“额外伤害”的部分（冰冻加成 - a 的碰撞减免）：
+                        # 它排在最终伤害乘区后面，所以传给 apply_damage_to_ball，
+                        # 让【免疫】减伤只乘前面的“最终伤害部分”。
+                        a_collide_extra = collision_extra_damage(a, a_freeze_bonus)
                         # 统一走"闪避 → 护盾 → 生命"的结算；
                         # 第二个返回值 a_dodged = 这次是不是被"充能闪避"躲掉的
                         # （后面决定"a 要不要挨 b 的碰撞技能"）
                         _, a_dodged = apply_damage_to_ball(
                             a, a_collide_damage,
                             "被{}撞中".format(b["display_name"]), 小球列表,
-                            damage_type=collision_damage_type(b), attacker=b)
+                            damage_type=collision_damage_type(b), attacker=b,
+                            extra_damage=a_collide_extra)
                         b_hp_before = b["hp"]
                         # 冰冻加成：b 被冻住时，a 这一撞的“额外伤害”同样增加。
                         b_freeze_bonus = 0
@@ -6526,10 +6568,12 @@ def main():
                         # a 打 b：若 b 在 a 的背面，a 的伤害走最终伤害乘区减半
                         b_collide_damage = collide_damage(
                             a, b, a_vx0, a_vy0, extra_damage=b_freeze_bonus)
+                        b_collide_extra = collision_extra_damage(b, b_freeze_bonus)
                         _, b_dodged = apply_damage_to_ball(
                             b, b_collide_damage,
                             "被{}撞中".format(a["display_name"]), 小球列表,
-                            damage_type=collision_damage_type(a), attacker=a)
+                            damage_type=collision_damage_type(a), attacker=a,
+                            extra_damage=b_collide_extra)
                         # 作战记录：碰撞伤害（写明是被谁撞的；有冰冻加成时注明，仍只记这一次）
                         battle_record_hp(a, a_hp_before, "被{}撞中（碰撞伤害{}）".format(
                             b["display_name"],
