@@ -70,7 +70,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值
         "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
-        "特殊效果": "immune_burn,immune_freeze",  # 特殊效果：烧伤免疫、冰冻免疫
+        "特殊效果": "immune_burn,immune_freeze,flame_resist",  # 特殊效果：烧伤免疫、冰冻免疫、【烈焰】火焰伤害×0.8
     },
 
     "block_electrode": {  # 电极方块（创建后变成一对正/负极方块）
@@ -328,6 +328,10 @@ for _skill_name, _custom_skill in _CUSTOM_SKILLS.items():
 # ---------- 特殊效果图鉴（EFFECT_DEFS） ----------
 # 特殊效果里可以写 "shield_blocks_all": True，让这个方块的护盾连“失去生命/生命减少”也挡；
 # 不写时护盾只挡“攻击”类伤害（2026-10-24 护盾修正）。目前没有特殊效果使用这个字段。
+# 写了 "template": 模板id 的效果 = 用“特殊效果模板”，参数全在这几行里填，主程序不用改：
+#   · damage_reduction（模板中文名【免疫】）：受到的 xx（最终）伤害降至 yy 倍；
+#     必填 damage_types（伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔）
+#     和 damage_multiplier（最终倍率）；只对“攻击”类伤害生效，护盾扣完后再乘。
 EFFECT_DEFS = {
     "immune_burn": {  # 免疫烧伤伤害
         "display_name": "烧伤免疫",
@@ -337,6 +341,13 @@ EFFECT_DEFS = {
     "immune_freeze": {  # 免疫冰-减速/冰冻
         "display_name": "冰冻免疫",
         "description": "免疫冰-减速和冰冻。",
+    },
+    "flame_resist": {  # 【烈焰】：受到的火焰伤害降至 0.8 倍（用【免疫】模板）
+        "display_name": "烈焰",
+        "description": "你受到的火焰伤害降至 0.8（最终倍率；护盾扣完后再乘）。",
+        "template": "damage_reduction",  # 用的模板 id（模板在 主程序.py 的 EFFECT_TEMPLATES 登记）
+        "damage_types": "火焰",  # 减伤管的伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔
+        "damage_multiplier": 0.8,  # 最终倍率：0.8 = 受到的这些伤害只剩 80%（填 0 = 完全免疫）
     },
 }
 

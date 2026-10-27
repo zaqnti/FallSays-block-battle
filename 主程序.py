@@ -1570,6 +1570,100 @@ def get_effect_param(block_or_id, effect_id, key, default=None):
     return effect.get(key, default)
 
 
+# ---------- 特殊效果模板 ----------
+# 模板 = 一套共用实现、只靠 config.py 的 EFFECT_DEFS 填参数就能新增的特殊效果。
+# 具体效果在 EFFECT_DEFS 里写 "template": 模板id，再把该模板要求的字段填齐；
+# 只用模板的效果不用再进 IMPLEMENTED_EFFECT_IDS（模板本身在下面这张表登记）。
+EFFECT_TEMPLATE_DAMAGE_REDUCTION = "damage_reduction"
+EFFECT_TEMPLATES = {
+    # 【免疫】受到的 xx（最终）伤害降至 yy 倍
+    EFFECT_TEMPLATE_DAMAGE_REDUCTION: {
+        "display_name": "免疫",  # 模板中文名（报错信息、说明文档里用）
+        "fields": ("damage_types", "damage_multiplier"),  # 用这个模板必须填的字段
+    },
+}
+
+
+def effect_template_id(effect):
+    """一个特殊效果用的模板 id；没写 template 字段（手工实现的效果）返回 None。"""
+    if not isinstance(effect, dict):
+        return None
+    template_id = effect.get("template")
+    return template_id if isinstance(template_id, str) else None
+
+
+def split_effect_damage_types(raw):
+    """
+    把特殊效果里的 damage_types 拆成伤害类型名字列表。
+
+    写法：字符串按英文逗号拆（"火焰,冰冻"），顺手也认中文逗号；列表原样使用。
+    这里只拆分、去空格，不判断名字认不认识（启动校验 collect_effect_errors 负责报错）。
+    """
+    if isinstance(raw, str):
+        parts = raw.replace("，", ",").split(",")
+    elif isinstance(raw, (list, tuple)):
+        parts = list(raw)
+    else:
+        return []
+    return [str(part).strip() for part in parts if str(part).strip()]
+
+
+def effect_damage_reduction(effect, damage_type):
+    """
+    【免疫】模板的一次判定：这个效果管不管这次伤害类型？管就返回它的最终倍率。
+
+    返回 None = 这个效果不管这种伤害（或者它根本不是【免疫】模板的效果）。
+    """
+    if effect_template_id(effect) != EFFECT_TEMPLATE_DAMAGE_REDUCTION:
+        return None
+    target = normalize_damage_type(damage_type)
+    for name in split_effect_damage_types(effect.get("damage_types")):
+        # 只认登记过的伤害类型；不认识的名字启动校验时已经拦下，这里直接跳过
+        if name in DAMAGE_TYPE_ALIASES and normalize_damage_type(name) == target:
+            multiplier = effect.get("damage_multiplier", 1.0)
+            if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float)):
+                return None
+            return float(multiplier)
+    return None
+
+
+def damage_reduction_effects(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK):
+    """
+    列出这次伤害命中的所有【免疫】模板效果：[(效果 id, 倍率), ...]。
+
+    只算“攻击”类伤害：伤害类型只对攻击类有意义，“失去生命 / 生命减少”
+    不参与（与“伤害类型”约定一致）。
+    """
+    if damage_kind != DAMAGE_KIND_ATTACK:
+        return []
+    hits = []
+    for effect_id in block_effect_ids(ball):
+        multiplier = effect_damage_reduction(
+            config.EFFECT_DEFS.get(effect_id), damage_type)
+        if multiplier is not None:
+            hits.append((effect_id, multiplier))
+    return hits
+
+
+def damage_reduction_multiplier(ball, damage_type, damage_kind=DAMAGE_KIND_ATTACK):
+    """把命中的所有【免疫】模板效果倍率乘起来（没有命中就是 1.0 = 不减伤）。"""
+    multiplier = 1.0
+    for _effect_id, effect_multiplier in damage_reduction_effects(
+            ball, damage_type, damage_kind):
+        multiplier *= effect_multiplier
+    return multiplier
+
+
+def effect_names_text(effect_ids):
+    """把一串特殊效果 id 写成中文名（用“、”连接；没登记的 id 原样显示）。"""
+    names = []
+    for effect_id in effect_ids:
+        effect = config.EFFECT_DEFS.get(effect_id)
+        display_name = effect.get("display_name") if isinstance(effect, dict) else None
+        names.append(display_name or effect_id)
+    return "、".join(names)
+
+
 def is_positive_pole(block_or_id):
     """是不是"正极"：以 charge_positive 技能为准，不再看方块 id。"""
     return has_skill(block_or_id, "charge_positive")
@@ -2523,8 +2617,11 @@ def apply_damage_to_ball(ball, damage, source, balls,
            （见 grant_charge_shield）；
         2. **充能护盾**：只有“攻击”类伤害才先扣护盾；“失去生命 / 生命减少”直接扣生命
            （特殊效果写明可以挡的除外，见 shield_blocks_damage）；
-        3. 护盾扣完还剩的伤害，才**扣生命**（hp）；
-        4. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
+        3. **特殊效果模板【免疫】**（受到的 xx 最终伤害降至 yy 倍）：护盾挡完剩下的
+           伤害再乘一次倍率（用户要求 2026-10-27：先扣护盾、再减伤）；
+           只对“攻击”类伤害生效，见 damage_reduction_multiplier；
+        4. 护盾扣完、减伤算完还剩的伤害，才**扣生命**（hp）；
+        5. 扣完生命后，按这次伤害的“类型 / 区分 / 来源”通知对应的触发条件
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
     为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
@@ -2584,10 +2681,27 @@ def apply_damage_to_ball(ball, damage, source, balls,
             "（护盾仍是 {}）".format(
                 ball["display_name"], damage_kind, _br_number(damage),
                 _br_number(shield)))
-    # 3. 护盾顶不住的才扣生命
+    # 3. 特殊效果模板【免疫】：护盾挡完剩下的伤害，再按"受到 xx 伤害降至 yy 倍"降一次
+    #    顺序按用户要求（2026-10-27）：先扣护盾、再减伤；只作用于“攻击”类伤害。
+    if remaining > 0:
+        reductions = damage_reduction_effects(ball, damage_type, damage_kind)
+        if reductions:
+            reduced = remaining
+            for _effect_id, effect_multiplier in reductions:
+                reduced *= effect_multiplier
+            reduced = max(0.0, reduced)
+            if reduced != remaining:
+                # 作战记录：写清是哪个效果、把哪种伤害从多少降到多少
+                battle_record_event(
+                    "{} 的【{}】把这次{}伤害从 {} 降到 {}".format(
+                        ball["display_name"],
+                        effect_names_text([effect_id for effect_id, _ in reductions]),
+                        damage_type, _br_number(remaining), _br_number(reduced)))
+            remaining = reduced
+    # 4. 护盾扣完、减伤算完的伤害才扣生命
     if remaining > 0:
         ball["hp"] -= remaining
-    # 4. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
+    # 5. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
     #    被攻击看“来源=方块 + 区分=攻击”；被护盾全挡下也算被攻击。
     #    失去生命 / 生命减少必须生命值真的下降（护盾全挡住就不算）。
     hp_lost = max(0, hp_before - ball["hp"])
@@ -2734,6 +2848,8 @@ EXCLUSIVE_SKILLS = ("spawn_electrode",)
 #   · IMPLEMENTED_SKILL_IDS = 主程序里有专用实现的内置技能；
 #     不在表里的技能只要写齐“触发条件 / 效果”，就由通用技能引擎执行（不需要改主程序）。
 #   · IMPLEMENTED_EFFECT_IDS = 方块 "特殊效果" 字段里的被动效果，仍然必须有专用实现。
+#     用“特殊效果模板”（EFFECT_DEFS 里写了 "template"）的效果不用登记在这里，
+#     它由模板的共用实现负责；模板本身登记在 EFFECT_TEMPLATES 里。
 # 新增内置技能时才需要补 IMPLEMENTED_SKILL_IDS；新增通用技能只写 config。
 IMPLEMENTED_SKILL_IDS = {
     "apply_freeze": "apply_ice_status（碰撞时施加冰-减速/冰冻）",
@@ -2772,10 +2888,14 @@ def collect_implementation_errors():
     """
     errors = []
     for effect_id in config.EFFECT_DEFS:
-        if effect_id not in IMPLEMENTED_EFFECT_IDS:
-            errors.append(
-                "config.EFFECT_DEFS 登记了特殊效果 id“{}”，但主程序没有实现。".format(
-                    effect_id))
+        if effect_id in IMPLEMENTED_EFFECT_IDS:
+            continue
+        if effect_template_id(config.EFFECT_DEFS[effect_id]) is not None:
+            # 写了模板的效果交给 collect_effect_errors 校验模板和字段，这里不重复报
+            continue
+        errors.append(
+            "config.EFFECT_DEFS 登记了特殊效果 id“{}”，但主程序没有实现。".format(
+                effect_id))
     return errors
 
 
@@ -3199,10 +3319,41 @@ def validate_skill_settings():
         raise ValueError("\n".join(errors))
 
 
+def _collect_damage_reduction_errors(effect_id, effect):
+    """
+    校验【免疫】模板的两个字段（damage_types / damage_multiplier）。
+
+    返回：中文错误字符串列表；没有错误返回空列表。
+    """
+    errors = []
+    names = split_effect_damage_types(effect.get("damage_types"))
+    if not names:
+        errors.append(
+            "config.EFFECT_DEFS[{}] 的 damage_types 不能为空：写伤害类型，"
+            "多个用英文逗号分隔（{}）。".format(effect_id, "/".join(DAMAGE_TYPES)))
+    for name in names:
+        if name not in DAMAGE_TYPE_ALIASES:
+            errors.append(
+                "config.EFFECT_DEFS[{}] 的伤害类型“{}”不认识；只能写 {}。".format(
+                    effect_id, name, "/".join(DAMAGE_TYPES)))
+    multiplier = effect.get("damage_multiplier")
+    if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float)):
+        errors.append(
+            "config.EFFECT_DEFS[{}] 的 damage_multiplier 必须是数字（0 及以上）。".format(
+                effect_id))
+    elif multiplier < 0:
+        errors.append(
+            "config.EFFECT_DEFS[{}] 的 damage_multiplier 不能是负数：{}。".format(
+                effect_id, multiplier))
+    return errors
+
+
 def collect_effect_errors():
     """
     收集 config.py 里所有特殊效果登记、格式、重复的错误。
 
+    包括：id 合法、display_name / description 齐全、手工实现的效果必填参数、
+    特殊效果模板的模板 id 与必填字段、图鉴“特殊效果”字段的格式与引用。
     返回：中文错误字符串列表；没有错误返回空列表。
     """
     errors = []
@@ -3232,6 +3383,28 @@ def collect_effect_errors():
             if field not in effect:
                 errors.append(
                     "config.EFFECT_DEFS[{}] 缺少参数 {}。".format(effect_id, field))
+    # 特殊效果模板：写了 template 的效果必须用已登记的模板，必填字段要齐全、合法
+    for effect_id, effect in config.EFFECT_DEFS.items():
+        if not isinstance(effect, dict):
+            continue
+        template_id = effect_template_id(effect)
+        if template_id is None:
+            continue
+        template = EFFECT_TEMPLATES.get(template_id)
+        if template is None:
+            errors.append(
+                "config.EFFECT_DEFS[{}] 用了未登记的特殊效果模板“{}”；"
+                "已登记的模板：{}。".format(
+                    effect_id, template_id, "、".join(EFFECT_TEMPLATES) or "（无）"))
+            continue
+        missing = [field for field in template["fields"] if field not in effect]
+        if missing:
+            errors.append(
+                "config.EFFECT_DEFS[{}] 用的模板“{}”缺少参数：{}。".format(
+                    effect_id, template["display_name"], "、".join(missing)))
+            continue
+        if template_id == EFFECT_TEMPLATE_DAMAGE_REDUCTION:
+            errors.extend(_collect_damage_reduction_errors(effect_id, effect))
     for block_id, block in config.小球图鉴.items():
         if not isinstance(block, dict):
             errors.append("config.小球图鉴[{}] 必须是一个字典。".format(block_id))
