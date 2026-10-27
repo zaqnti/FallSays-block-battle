@@ -455,7 +455,7 @@ STATUS_DEFS = {
         "polarity": "bad",  # bad = 冻住时照常结算
         "tick_interval": 1.2,  # 每隔多少秒烧一次
         "tick_interval_fire_extra": 1.0,  # 火焰方块触发烧伤的额外间隔（秒）
-        "coef": 2,  # 每次伤害 = 烧伤等级 × 该系数
+        "coef": 2.5,  # 每次伤害 = 烧伤等级 × 该系数
         "max_level": 999,  # 烧伤等级上限
         "max_stacks": 999,  # 烧伤层数上限
         "icon": "status/burn.png",  # buff 图标路径
