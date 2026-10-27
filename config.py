@@ -453,7 +453,7 @@ STATUS_DEFS = {
         "display_name": "充能加成",  # 显示名
         "polarity": "good",  # good = 冻住时暂停
         "speed_bonus": 10.0,  # 移速加成（像素/秒）
-        "attack_bonus": 3.0,  # 攻击力固定加成（算进当前攻击力的初始参数；已按攻击倍率 ×1.5 调整）
+        "attack_bonus": 3.0,  # 攻击力固定加成（没写“基础”，算额外伤害、不进初始参数；已按攻击倍率 ×1.5 调整）
         "icon": "status/charge_boost.png",  # buff 图标路径；None = 不显示
     },
 }
@@ -526,7 +526,7 @@ FLAME_UPGRADE = [
         "needs_stacks": 10,  # 所需烧伤层数
         "max_hp_bonus": 60,  # 最大生命增加量（已按生命倍率 ×3 调整）
         "hp_bonus": 60,  # 当前生命增加量（已按生命倍率 ×3 调整）
-        "attack_bonus": 7.5,  # 攻击力固定增加量（已按攻击倍率 ×1.5 调整）
+        "attack_bonus": 7.5,  # 基础攻击力固定增加量（直接并入初始参数；已按攻击倍率 ×1.5 调整）
         "glow_radius": 0.75,  # 高亮半径
         "glow_strength": 0.6,  # 高亮强度
     },

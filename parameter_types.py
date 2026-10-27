@@ -187,8 +187,9 @@ def resolve_number_source(params, caster, current_target, balls, aliases=None, s
         initial_max_hp  —— 初始最大生命值（图鉴里写的 max_hp，不含升级/阵营增幅）
         current_max_hp  —— 当前最大生命值（这一局现在的上限，含升级/阵营增幅）
         attack          —— 攻击力（= 初始攻击力，图鉴里写的 attack）
-        current_attack  —— 当前攻击力（方块此刻的攻击力：以初始攻击力为基础，
-                           先加所有固定加成，再乘百分比加成；被冰冻时为 0）
+        current_attack  —— 当前攻击力（方块此刻的攻击力：初始参数 = 图鉴攻击力
+                           + 明确写“基础”的加成，先乘百分比乘区，最后加没写
+                           “基础”的固定值；被冰冻时为 0）
     target 不写 = 自己；也可以填目标参数别名，取对方的数值。
     """
     target = _resolve_target_reference(
