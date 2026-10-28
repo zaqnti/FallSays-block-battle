@@ -29,8 +29,9 @@
 英文变量/枚举值/方块 id 裸写；中文文字/中文选项/中文方块名必须加引号。
 花括号可以按行展开，也可以写成一行；逗号可写可不写。
 tag 可以为空：effect、技能本身、special 都可以不写 tag；自动继承来的 tag
-不要重复写。触发条件一般不带 tag，只有文字明确说明“带有某某 tag”时才写，
-且目前只记录、不参与战斗判断。tag 的写法与合并规则见 tag_system.py。
+不要重复写。触发条件要记录 tag 时用 ttag（不是 tag）：ttag 会进入技能自己的
+tag 汇总，但不会进入方块 tag 汇总，且目前不参与战斗判断。
+tag 的写法与合并规则见 tag_system.py。
 """
 
 import os
@@ -466,6 +467,7 @@ class Parser:
         section_type = None
         params = {}
         tags = []
+        trigger_tags = []
         while self.peek().kind != "}":
             if self.peek().kind == "EOF":
                 raise ParseError(self.peek().line, "触发条件/效果缺少结束的 }")
@@ -482,6 +484,9 @@ class Parser:
                 params.update(self.parse_object())
             elif key in ("tag", "标签"):
                 tags.extend(self.parse_tag_values())
+            elif key == tag_system.TRIGGER_TAG_FIELD:
+                # 触发条件专用的 ttag：只进技能汇总，不进方块汇总
+                trigger_tags.extend(self.parse_tag_values())
             else:
                 params[key] = self.parse_value()
             self.accept(",")
@@ -493,6 +498,8 @@ class Parser:
         section = {"type": section_type, "params": params, "line": start_line}
         if tags:
             section["tag"] = tags
+        if trigger_tags:
+            section[tag_system.TRIGGER_TAG_FIELD] = trigger_tags
         return section
 
     def parse_object(self):
@@ -619,14 +626,21 @@ def build_skill(name, fields, errors):
     # 技能自己的“额外 tag”：只校验写法；效果里的 tag 由下面的循环汇总，不用在这里重复写
     skill_tags = fields.get("tag", [])
     errors.extend(tag_system.validate_tags(skill_tags, "技能“{}”".format(name)))
+    if tag_system.TRIGGER_TAG_FIELD in fields:
+        errors.append(
+            "技能“{}”：ttag 只能写在触发条件里，不能写在技能顶层。".format(name))
     triggers = []
     for index, section in enumerate(fields.get("触发条件", []), 1):
-        # 触发条件一般不带 tag。只有以后新增的、文字明确说明“带有某某 tag”的
-        # 触发条件才允许写 tag（例如 tag: fire），用来记录它要检索哪个 tag。
-        # 目前这种条件还没接入战斗判断，tag 只是先存下来。
-        trigger_tags = section.get("tag", [])
+        # 触发条件用独立的 ttag（不是 tag）：ttag 会进入技能自己的 tag 汇总，
+        # 但不会传给方块。只有以后新增的、文字明确说明“带有某某 tag”的触发条件才写。
+        if "tag" in section:
+            errors.append(
+                "技能“{}”的第 {} 个触发条件请用 ttag，不要用 tag"
+                "（tag 会进入方块 tag 汇总，ttag 不会）。".format(name, index))
+        trigger_tags = section.get(tag_system.TRIGGER_TAG_FIELD, [])
         errors.extend(tag_system.validate_tags(
-            trigger_tags, "技能“{}”的第 {} 个触发条件".format(name, index)))
+            trigger_tags,
+            "技能“{}”的第 {} 个触发条件的 ttag".format(name, index)))
         _check_quoted_values(section.get("params", {}), "技能“{}”的触发条件参数".format(name),
                              section.get("line", 0), errors)
         try:
@@ -638,12 +652,16 @@ def build_skill(name, fields, errors):
                                    section["line"]),
             }
             if trigger_tags:
-                trigger["tag"] = list(trigger_tags)
+                trigger[tag_system.TRIGGER_TAG_FIELD] = list(trigger_tags)
             triggers.append(trigger)
         except ParseError as exc:
             errors.append("技能“{}”：{}".format(name, exc))
     effects = []
     for index, section in enumerate(fields.get("效果", []), 1):
+        if tag_system.TRIGGER_TAG_FIELD in section:
+            errors.append(
+                "技能“{}”的第 {} 个效果请用 tag，不要用 ttag"
+                "（ttag 只给触发条件用）。".format(name, index))
         # tag 可以为空：普通效果不写 tag 也不会报错；写了就校验写法。
         effect_tags = section.get("tag", [])
         errors.extend(tag_system.validate_tags(
@@ -665,6 +683,10 @@ def build_skill(name, fields, errors):
             errors.append("技能“{}”：{}".format(name, exc))
     specials = []
     for index, section in enumerate(fields.get("特殊效果", []), 1):
+        if tag_system.TRIGGER_TAG_FIELD in section:
+            errors.append(
+                "技能“{}”的第 {} 个特殊效果请用 tag，不要用 ttag"
+                "（ttag 只给触发条件用）。".format(name, index))
         special_tags = section.get("tag", [])
         errors.extend(tag_system.validate_tags(
             special_tags, "技能“{}”的第 {} 个特殊效果".format(name, index)))

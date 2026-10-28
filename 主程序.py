@@ -54,8 +54,9 @@
         plant_fire / flame_upgrade / produce_charge / ...。
         被动免疫类效果（immune_freeze / immune_burn）放在图鉴的 "特殊效果" 字段，
         由 has_effect(球, 效果id) 判定。
-        “效果 / 技能 / 特殊效果 / 方块”都可以带 tag（英文小写标记）。技能自动汇总
-        它所有效果的 tag，方块自动汇总它所有技能和特殊效果的 tag；查询统一走
+        “效果 / 技能 / 特殊效果 / 方块”用 tag（英文小写标记）；触发条件用 ttag。
+        ttag 只进入技能汇总、不进入方块汇总，暂不参与战斗判断。技能自动汇总效果 tag
+        和触发条件 ttag，方块自动汇总技能 tag 和特殊效果 tag；查询统一走
         has_tag() / find_balls_with_tag()，细则见 机制约定/tag与标签.md。
     12. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
         冰块（block_ice）撞到别的方块时只负责"给谁哪个状态、持续多久"，
@@ -1592,25 +1593,50 @@ def get_effect_param(block_or_id, effect_id, key, default=None):
 
 
 # ---------- tag（标签） ----------
-# tag 只回答“带不带某个标记”，本身不产生战斗效果。合并规则集中在下面四个函数里，
+# tag 只回答“带不带某个标记”，本身不产生战斗效果。合并规则集中在下面几个函数里，
 # 以后按 tag 检索的技能只调用 has_tag / find_balls_with_tag，不要再各写一套合并逻辑。
-# 触发条件的 tag 只是记录（给以后“带有某某 tag 才触发”的条件用），不进入这里的汇总。
+# 触发条件用独立的 ttag：ttag 只进 skill_tags（技能汇总），不进 block_tags（方块汇总），
+# 这样“带某某 tag 才触发”的条件可以被技能查到，又不会把标记误传给方块。
 
-def skill_tags(skill_id):
+def _skill_tag_sources(skill, include_trigger):
     """
-    一个技能自动获得的全部 tag：
-        技能自己的额外 tag + 它所有“效果”的 tag + 它所有“特殊效果”的 tag。
-    触发条件上的 tag 不参与自动继承（只记录，暂不生效）。
+    列出一个技能里所有 tag 来源。
+
+    include_trigger=True  —— 技能汇总用，包含触发条件的 ttag；
+    include_trigger=False —— 方块汇总用，不包含 ttag。
     """
-    skill = config.SKILL_DEFS.get(skill_id)
-    if not isinstance(skill, dict):
-        return ()
     sources = [skill.get("tag")]
     for effect in _as_skill_entries(skill.get("效果")):
         sources.append(effect.get("tag") if isinstance(effect, dict) else None)
     for special in _as_skill_entries(skill.get("特殊效果")):
         sources.append(special.get("tag") if isinstance(special, dict) else None)
-    return tag_system.merge_tags(*sources)
+    if include_trigger:
+        for trigger in _as_skill_entries(skill.get("触发条件")):
+            sources.append(tag_system.section_trigger_tags(trigger))
+    return sources
+
+
+def skill_tags(skill_id):
+    """
+    一个技能自动获得的全部 tag：
+        技能自己的额外 tag + 它所有“效果”的 tag + 它所有“特殊效果”的 tag
+        + 它所有触发条件的 ttag（特殊添加途径）。
+    """
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return ()
+    return tag_system.merge_tags(*_skill_tag_sources(skill, True))
+
+
+def _skill_tags_for_block(skill_id):
+    """
+    方块从技能身上继承的 tag：和 skill_tags 一样，但**不含触发条件的 ttag**。
+    触发条件的 ttag 只加到技能自己身上，不传给方块。
+    """
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return ()
+    return tag_system.merge_tags(*_skill_tag_sources(skill, False))
 
 
 def special_effect_tags(effect_id):
@@ -1621,7 +1647,7 @@ def special_effect_tags(effect_id):
 def block_tags(block_or_id):
     """
     一个方块实际带有的全部 tag：
-        方块额外 tag + 它所有技能的 tag（技能 tag 已含效果 tag）+ 它所有特殊效果的 tag。
+        方块额外 tag + 它所有技能的 tag（不含触发条件的 ttag）+ 它所有特殊效果的 tag。
     传方块字典时优先用创建时缓存好的 tags；传图鉴 id 时按图鉴现算。
     """
     if isinstance(block_or_id, dict):
@@ -1641,7 +1667,7 @@ def block_tags(block_or_id):
         effect_ids = parse_effect_ids(block_data.get("特殊效果", ""))
     sources = [block_data.get("tag")]
     for skill_id in skill_ids:
-        sources.append(skill_tags(skill_id))
+        sources.append(_skill_tags_for_block(skill_id))
     for effect_id in effect_ids:
         sources.append(special_effect_tags(effect_id))
     return tag_system.merge_tags(*sources)
@@ -3599,7 +3625,7 @@ def collect_tag_errors():
 
     tag 可以为空：效果、技能、特殊效果、方块、触发条件都没写 tag 时不算错。
     只有“写了 tag 但写法不合法”才报错；方块图鉴的 "tag" 栏仍要保留，空值写空串。
-    触发条件的 tag 只记录、不参与自动汇总和战斗判断。
+    触发条件用 ttag：ttag 只进入技能汇总，不进入方块汇总，也不参与战斗判断。
     """
     errors = []
     for skill_id, skill in config.SKILL_DEFS.items():
@@ -3607,21 +3633,38 @@ def collect_tag_errors():
             continue
         errors.extend(tag_system.validate_tags(
             skill.get("tag"), "config.SKILL_DEFS[{}]".format(skill_id)))
+        if tag_system.TRIGGER_TAG_FIELD in skill:
+            errors.append(
+                "config.SKILL_DEFS[{}]：ttag 只能写在触发条件里，不能写在技能顶层。".format(
+                    skill_id))
         for index, trigger in enumerate(_as_skill_entries(skill.get("触发条件")), 1):
             if not isinstance(trigger, dict):
                 continue
+            if "tag" in trigger:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个触发条件请用 ttag，不要用 tag。".format(
+                        skill_id, index))
             errors.extend(tag_system.validate_tags(
-                trigger.get("tag"),
-                "config.SKILL_DEFS[{}] 的第 {} 个触发条件".format(skill_id, index)))
+                trigger.get(tag_system.TRIGGER_TAG_FIELD),
+                "config.SKILL_DEFS[{}] 的第 {} 个触发条件的 ttag".format(
+                    skill_id, index)))
         for index, effect in enumerate(_as_skill_entries(skill.get("效果")), 1):
             if not isinstance(effect, dict):
                 continue
+            if tag_system.TRIGGER_TAG_FIELD in effect:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个效果请用 tag，不要用 ttag"
+                    "（ttag 只给触发条件用）。".format(skill_id, index))
             errors.extend(tag_system.validate_tags(
                 effect.get("tag"),
                 "config.SKILL_DEFS[{}] 的第 {} 个效果".format(skill_id, index)))
         for index, special in enumerate(_as_skill_entries(skill.get("特殊效果")), 1):
             if not isinstance(special, dict):
                 continue
+            if tag_system.TRIGGER_TAG_FIELD in special:
+                errors.append(
+                    "config.SKILL_DEFS[{}] 的第 {} 个特殊效果请用 tag，不要用 ttag"
+                    "（ttag 只给触发条件用）。".format(skill_id, index))
             errors.extend(tag_system.validate_tags(
                 special.get("tag"),
                 "config.SKILL_DEFS[{}] 的第 {} 个特殊效果".format(skill_id, index)))
