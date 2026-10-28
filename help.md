@@ -45,9 +45,10 @@
 - `block_positive`：正极方块（由电极方块生成，贴图中间有加号；图鉴里 speed 200、边长 30、质量 80、生命 390、攻击 15）
 - `block_negative`：负极方块（由电极方块生成，贴图中间有负号；图鉴里 speed 200、边长 30、质量 50、生命 390、攻击 15）
 
-**图鉴字段顺序固定**：`speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果`，不能换顺序、不能漏项、每项结尾要有英文逗号。
+**图鉴字段顺序固定**：`speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果 → tag`，不能换顺序、不能漏项、每项结尾要有英文逗号。
 - `speed` 单位是像素/秒；`size` 是像素（正方形 = 边长，圆形 = 半径）；`mass` 是碰撞质量；`max_hp` / `hp` / `attack` 都是点数。
 - `hitbox_type` 只能写 `"square"` 或 `"circle"`；`texture` 写 `textures` 目录下的相对路径。
+- `tag` 写方块自己的额外 tag（英文逗号分隔的小写英文 id；没有就写空串 `""`）。技能、特殊效果、效果里带的 tag 会自动获得，不用在这里重复写，见下面的“tag（标签）”。
 - **新增方块**：复制一份现有方块条目、换一个不重复的 id，准备贴图放进 `textures` 对应用途的子文件夹，最后到主程序“参战名单”里加一行。
 
 > **技能由方块的 `"技能"` 字段决定，被动免疫由 `"特殊效果"` 字段决定**：config.py 图鉴里每个方块都有 `"技能": "技能1,技能2"` 和 `"特殊效果": "效果1,效果2"` 两行，主程序会按这两个字段判定它实际会哪些技能、有哪些被动效果；改字段就能给方块增删（技能说明在 `SKILL_DEFS`，特殊效果说明在 `EFFECT_DEFS`）。
@@ -58,6 +59,7 @@
 > skill: rehealth, {
 >     display_name: "回血",
 >     description: "每隔 4 秒回复 6 点生命",
+>     tag: "sustain",
 >     condition: {
 >         type: wait,
 >         {
@@ -66,6 +68,7 @@
 >     }
 >     effect: {
 >         type: heal,
+>         tag: "heal,life",
 >         {
 >             amount: 6,
 >             target: self
@@ -73,6 +76,7 @@
 >     },
 >     special: {
 >         type: bind,
+>         tag: "restriction",
 >         {
 >             bind: "火焰方块"
 >         }
@@ -145,6 +149,21 @@
 > `nearest_ally` / `nearest_enemy` 只是示例名字；实际写法用有意义的英文名，`技能配置.txt` 里已经准备好一批常用别名，可以直接照着加。
 >
 > **注意：技能不是随便组合都行**——有的技能需要前置技能，有的不能放在同一个方块上；写错时游戏不会开始，会先弹出一个“配置错误”窗口，把所有错误逐条列出来（内容长时用滚轮 / 方向键滚动），按 ESC 或关闭窗口退出。
+
+> **tag（标签）——给效果、技能、特殊效果和方块打标记**
+>
+> tag 是英文小写标记（例如 `fire`、`burn`、`heal`），只用来“按标记找东西”，**本身不会让方块掉血、回血或改变任何数值**。以后的新技能可以按 tag 检索目标、触发特殊效果。
+>
+> - **每个效果必须有 tag**：`技能配置.txt` 里每个 `effect` 都写 `tag:`，例如 `tag: "heal,life"`；config.py 内置技能的每个“效果”也各自写了 `"tag": [...]`。多个 tag 用英文逗号分隔。
+> - **技能、特殊效果可以写额外 tag**：技能顶层写 `tag: "sustain"`，`special` 里写 `tag: "restriction"`；config.py 的 `EFFECT_DEFS` 里也有一行 `"tag": [...]`。不写也可以。
+> - **方块可以写额外 tag**：图鉴最后一行 `"tag": "basic"`；没有额外 tag 就写 `""`（这一栏不能漏，漏了启动报错）。
+> - **自动继承（这些不用手写）**：
+>   - 技能自动获得它**所有效果**的 tag（另外还会带上技能自己的额外 tag、special 的 tag）。
+>   - 方块自动获得它**所有技能**和**所有特殊效果**的 tag（另外还会带上方块自己的额外 tag）。
+>   - 例：火焰方块不用在 `"tag"` 里写 `fire`，它的技能效果里有 `fire`，创建时自动就有了。
+> - **写法**：只能用小写英文字母、数字、下划线，必须以小写字母开头，最长 32 个字符；中文、大写字母、空格都会启动报错。`tag: fire`、`tag: fire, burn`、`tag: "fire,burn"`、`tag: [fire, burn]` 都可以；config.py 里写成列表 `["fire", "burn"]`。
+> - **现在用到的 tag**：`fire`（火）、`ice`（冰）、`lightning`（雷电）、`electric`（电极/电）、`charge`（充能）、`damage`（伤害）、`heal`（回复）、`life`（生命）、`freeze`（冰冻）、`burn`（烧伤）、`zone`（地面区域）、`summon`（生成）、`defense`（防御）、`dodge`（闪避）、`buff`（正面强化）、`debuff`（负面）、`control`（控制）、`grow`（长大）、`projectile`（飞行物）、`team_bonus`（阵营增益）、`immunity`（免疫）、`resist`（减伤）、`upgrade`（升级）、`restriction`（佩戴限制）、`sustain`（持续回复）、`generator`（产能）、`defensive`（防御向）；方块额外 tag：`basic`（基础）、`training`（训练）、`controller`（控制型）、`burner`（灼烧型）、`summoner`（召唤型）、`support`（辅助）、`ranged`（远程）。
+> - 以后写“按 tag 检索”的内容时，程序里用 `has_tag(方块, "fire")` 判断、用 `find_balls_with_tag(方块列表, "fire")` 挑出所有带这个 tag 的方块。
 
 想试试火焰方块：在名单里加一行，比如
 `("火1", (300, 300), "block_fire")`。
