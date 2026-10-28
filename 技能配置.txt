@@ -20,6 +20,14 @@
 #
 # 英文键名/类型名/枚举值/方块 id 不加引号；中文文字必须加引号。
 # display_name/description 是文字，即使写英文也要加引号。
+#
+# tag（标签）：英文小写 id（只能用小写字母、数字、下划线），多个用英文逗号分隔。
+#   · 每个 effect 必须写 tag：tag: "heal,life"；
+#   · 技能本身、special 可以再写一栏 tag: 配置“额外 tag”（不写也行）；
+#   · 技能会自动获得它所有 effect 的 tag；方块会自动获得它所有技能和特殊效果的 tag。
+#     自动得到的 tag 不用、也不要重复写进 tag: 里。
+#   · 方块自己的额外 tag 写在 config.py 图鉴的 "tag": "..." 字段里。
+#
 # parameter: 别名 用来把复杂的参数选择规则取一个短名字；
 # 技能效果里写 target: 别名 就会按这个别名去选目标。
 # 可以用在数字参数（回复量/伤害/秒数……）上的别名，会直接变成数字。
@@ -153,6 +161,7 @@ parameter: current_attack_power, {
 skill: rehealth, {
     display_name: "回血",
     description: "每隔 4 秒回复 6 点生命",
+    tag: "sustain",  # 技能额外 tag：持续回复（effect 里的 heal/life 会自动获得，不用重复写）
     condition: {
         type: wait,
         {
@@ -161,6 +170,7 @@ skill: rehealth, {
     }
     effect: {
         type: heal,
+        tag: "heal,life",  # 必填：这个效果带的 tag（多个用英文逗号分隔）
         {
             amount: 6,
             target: self_target
@@ -168,6 +178,7 @@ skill: rehealth, {
     },
     special: {
         type: bind,
+        tag: "restriction",  # 特殊效果额外 tag：佩戴限制
         {
             bind: "火焰方块"
         }

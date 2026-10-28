@@ -54,6 +54,9 @@
         plant_fire / flame_upgrade / produce_charge / ...。
         被动免疫类效果（immune_freeze / immune_burn）放在图鉴的 "特殊效果" 字段，
         由 has_effect(球, 效果id) 判定。
+        “效果 / 技能 / 特殊效果 / 方块”都可以带 tag（英文小写标记）。技能自动汇总
+        它所有效果的 tag，方块自动汇总它所有技能和特殊效果的 tag；查询统一走
+        has_tag() / find_balls_with_tag()，细则见 机制约定/tag与标签.md。
     12. 状态机制：特殊效果不再由"攻击者"直接提供，而是由"状态"提供。
         冰块（block_ice）撞到别的方块时只负责"给谁哪个状态、持续多久"，
         具体效果（减速多少、掉多少血）全写在 config.py 的 状态图鉴（STATUS_DEFS）里。
@@ -261,6 +264,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config       # config 模块：所有能调的数值都在这个文件里
 import parameter_types  # 复杂参数的“类型模板/别名”解析
+import tag_system   # tag（标签）的拆分 / 校验 / 合并
 import ptext        # ptext 模块：画文字的库（自动缓存、对齐、阴影，替代手写字体渲染）
 
 # ---------- 系统字体兼容修复 ----------
@@ -1585,6 +1589,70 @@ def get_effect_param(block_or_id, effect_id, key, default=None):
     if effect is None:
         return default
     return effect.get(key, default)
+
+
+# ---------- tag（标签） ----------
+# tag 只回答“带不带某个标记”，本身不产生战斗效果。合并规则集中在下面四个函数里，
+# 以后按 tag 检索的技能只调用 has_tag / find_balls_with_tag，不要再各写一套合并逻辑。
+
+def skill_tags(skill_id):
+    """
+    一个技能自动获得的全部 tag：
+        技能自己的额外 tag + 它所有“效果”的 tag + 它所有“特殊效果”的 tag。
+    """
+    skill = config.SKILL_DEFS.get(skill_id)
+    if not isinstance(skill, dict):
+        return ()
+    sources = [skill.get("tag")]
+    for effect in _as_skill_entries(skill.get("效果")):
+        sources.append(effect.get("tag") if isinstance(effect, dict) else None)
+    for special in _as_skill_entries(skill.get("特殊效果")):
+        sources.append(special.get("tag") if isinstance(special, dict) else None)
+    return tag_system.merge_tags(*sources)
+
+
+def special_effect_tags(effect_id):
+    """一个特殊效果（config.EFFECT_DEFS 里的）自己的 tag。"""
+    return tag_system.section_tags(config.EFFECT_DEFS.get(effect_id))
+
+
+def block_tags(block_or_id):
+    """
+    一个方块实际带有的全部 tag：
+        方块额外 tag + 它所有技能的 tag（技能 tag 已含效果 tag）+ 它所有特殊效果的 tag。
+    传方块字典时优先用创建时缓存好的 tags；传图鉴 id 时按图鉴现算。
+    """
+    if isinstance(block_or_id, dict):
+        cached = block_or_id.get("tags")
+        if cached is not None:
+            return cached
+        block_data = block_or_id.get("数据")
+        if not isinstance(block_data, dict):
+            block_data = {}
+        skill_ids = block_skill_ids(block_or_id)
+        effect_ids = block_effect_ids(block_or_id)
+    else:
+        block_data = config.小球图鉴.get(block_or_id, {})
+        if not isinstance(block_data, dict):
+            block_data = {}
+        skill_ids = parse_skill_ids(block_data.get("技能", ""))
+        effect_ids = parse_effect_ids(block_data.get("特殊效果", ""))
+    sources = [block_data.get("tag")]
+    for skill_id in skill_ids:
+        sources.append(skill_tags(skill_id))
+    for effect_id in effect_ids:
+        sources.append(special_effect_tags(effect_id))
+    return tag_system.merge_tags(*sources)
+
+
+def has_tag(block_or_id, tag):
+    """这个方块带不带指定 tag。以后“按 tag 检索”的技能都先经过这里。"""
+    return tag in block_tags(block_or_id)
+
+
+def find_balls_with_tag(balls, tag):
+    """从一组方块里挑出带指定 tag 的，按原来的顺序返回。"""
+    return [ball for ball in balls if has_tag(ball, tag)]
 
 
 # ---------- 特殊效果模板 ----------
@@ -3523,6 +3591,58 @@ def collect_effect_errors():
     return errors
 
 
+def collect_tag_errors():
+    """
+    收集 tag（标签）配置的错误。
+
+    规则：每个“效果”必须至少写一个 tag；技能、特殊效果、方块的 tag 都是
+    “额外 tag”，可以不写。自动继承的 tag 不在这里要求重复写。
+    """
+    errors = []
+    for skill_id, skill in config.SKILL_DEFS.items():
+        if not isinstance(skill, dict):
+            continue
+        errors.extend(tag_system.validate_tags(
+            skill.get("tag"), "config.SKILL_DEFS[{}]".format(skill_id)))
+        for index, effect in enumerate(_as_skill_entries(skill.get("效果")), 1):
+            if not isinstance(effect, dict):
+                continue
+            label = "config.SKILL_DEFS[{}] 的第 {} 个效果".format(skill_id, index)
+            raw_tags = effect.get("tag")
+            if not tag_system.split_tag_names(raw_tags):
+                errors.append("{}缺少 tag：每个效果至少要写一个 tag。".format(label))
+            else:
+                errors.extend(tag_system.validate_tags(raw_tags, label))
+        for index, special in enumerate(_as_skill_entries(skill.get("特殊效果")), 1):
+            if not isinstance(special, dict):
+                continue
+            errors.extend(tag_system.validate_tags(
+                special.get("tag"),
+                "config.SKILL_DEFS[{}] 的第 {} 个特殊效果".format(skill_id, index)))
+    for effect_id, effect in config.EFFECT_DEFS.items():
+        if not isinstance(effect, dict):
+            continue
+        errors.extend(tag_system.validate_tags(
+            effect.get("tag"), "config.EFFECT_DEFS[{}]".format(effect_id)))
+    for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            continue
+        if "tag" not in block:
+            errors.append(
+                "config.小球图鉴[{}] 缺少“tag”字段（没有额外 tag 就写空串）。".format(
+                    block_id))
+            continue
+        raw = block["tag"]
+        if not isinstance(raw, (str, list, tuple)):
+            errors.append(
+                "config.小球图鉴[{}] 的“tag”必须是字符串（多个用英文逗号分隔）。".format(
+                    block_id))
+            continue
+        errors.extend(tag_system.validate_tags(
+            raw, "config.小球图鉴[{}]".format(block_id)))
+    return errors
+
+
 def _field_ids(raw):
     """把“技能”/“特殊效果”字段宽松地拆成 id 列表，只用于交叉检查。"""
     if not isinstance(raw, str):
@@ -3632,6 +3752,7 @@ def collect_config_errors():
         collect_skill_errors,
         collect_damage_errors,
         collect_effect_errors,
+        collect_tag_errors,
         collect_implementation_errors,
         collect_skill_binding_errors,
         collect_cross_field_errors,
@@ -4796,6 +4917,9 @@ def main():
             数据 = config.小球图鉴[球id]
             skill_ids = parse_skill_ids(数据.get("技能", ""))
             effect_ids = parse_effect_ids(数据.get("特殊效果", ""))
+            # tag：方块额外 tag + 所有技能（含效果）tag + 所有特殊效果 tag，
+            # 出生时算一次存起来；tag 检索直接读这个缓存，不每帧重算。
+            tag_ids = block_tags(球id)
             # 出生血量：图鉴初始值 + 阵营增幅（没触发过增幅时就是图鉴初始值）
             出生生命 = 数据["hp"] + hp_bonus
             出生上限 = 数据["max_hp"] + hp_bonus
@@ -4996,6 +5120,7 @@ def main():
                 "数据": 数据,                             # 图鉴里的全部属性
                 "skill_ids": skill_ids,                  # 这个方块拥有的技能 id 列表（来自图鉴 "技能"）
                 "effect_ids": effect_ids,                # 这个方块拥有的特殊效果 id 列表（来自图鉴 "特殊效果"）
+                "tags": tag_ids,                         # 全部 tag（方块额外 + 技能含效果 + 特殊效果，出生时算好）
                 "hp": 出生生命,                          # 当前生命值（出生时 = 初始生命值
                                                          #   + 阵营增幅，见上面的 hp_bonus）
                 "max_hp": 出生上限,                      # 最大生命值（图鉴初始上限 + 阵营增幅）

@@ -9,27 +9,33 @@
     skill: rehealth, {
         display_name: "回血",
         description: "每隔 4 秒回复 6 点生命",
+        tag: "sustain",
         condition: {
             type: wait,
             { time: 4 }
         },
         effect: {
             type: heal,
+            tag: "heal,life",
             { amount: 6, target: self }
         },
         special: {
             type: bind,
+            tag: "restriction",
             { bind: "火焰方块" }
         }
     }
 
 英文变量/枚举值/方块 id 裸写；中文文字/中文选项/中文方块名必须加引号。
 花括号可以按行展开，也可以写成一行；逗号可写可不写。
+每个 effect 必须写 tag；技能本身和 special 的 tag 是可选的“额外 tag”，
+自动继承来的 tag 不要重复写。tag 的写法与合并规则见 tag_system.py。
 """
 
 import os
 
 import parameter_types
+import tag_system
 
 
 # ---------- 英文写法 → 内部中文类型 ----------
@@ -387,10 +393,58 @@ class Parser:
                              "触发条件": "触发条件", "效果": "效果",
                              "特殊效果": "特殊效果"}[key]
                 fields.setdefault(canonical, []).extend(values)
+            elif key in ("tag", "标签"):
+                # 技能自己的“额外 tag”；效果里的 tag 由 build_skill 自动汇总
+                fields.setdefault("tag", []).extend(self.parse_tag_values())
             else:
                 fields[key] = self.parse_value()
             self.accept(",")
         return fields
+
+    def parse_tag_values(self):
+        """
+        读 tag: 后面的值，支持下面几种写法（逗号可写可不写）：
+
+            tag: fire
+            tag: fire, burn
+            tag: "fire,burn"
+            tag: [fire, burn]
+
+        返回 tag 字符串列表；这里只负责拆，格式校验在 build_skill 里统一做。
+        """
+        if self.peek().kind == "[":
+            return tag_system.split_tag_names(self.parse_value())
+        values = []
+        while True:
+            token = self.peek()
+            if token.kind not in ("IDENT", "STRING", "NUMBER"):
+                break
+            # 读到“字段名:”就停，别把下一个字段（例如 effect:）当成 tag 吃掉
+            if (values and token.kind == "IDENT"
+                    and self.tokens[self.index + 1].kind == ":"):
+                break
+            if token.kind == "STRING":
+                values.extend(tag_system.split_tag_names(self.next().value))
+            else:
+                values.append(str(self.next().value))
+            # 下一个 token：逗号 / 下一个 tag / 字段名 / 结束符，分别处理
+            next_token = self.peek()
+            if next_token.kind == ",":
+                following = self.tokens[self.index + 1]
+                if following.kind in ("}", "]", "EOF", ","):
+                    break
+                if (following.kind == "IDENT"
+                        and self.tokens[self.index + 2].kind == ":"):
+                    break
+                self.next()          # 吃掉逗号，继续读下一个 tag
+                continue
+            if next_token.kind in ("IDENT", "STRING", "NUMBER"):
+                if (next_token.kind == "IDENT"
+                        and self.tokens[self.index + 1].kind == ":"):
+                    break
+                continue             # 逗号省略了，继续读
+            break
+        return values
 
     def parse_section_value(self):
         if self.peek().kind == "[":
@@ -410,6 +464,7 @@ class Parser:
         self.expect("{", "触发条件/效果后面应该写 {")
         section_type = None
         params = {}
+        tags = []
         while self.peek().kind != "}":
             if self.peek().kind == "EOF":
                 raise ParseError(self.peek().line, "触发条件/效果缺少结束的 }")
@@ -424,6 +479,8 @@ class Parser:
                 section_type = self.parse_value()
             elif key in ("params", "参数"):
                 params.update(self.parse_object())
+            elif key in ("tag", "标签"):
+                tags.extend(self.parse_tag_values())
             else:
                 params[key] = self.parse_value()
             self.accept(",")
@@ -432,7 +489,10 @@ class Parser:
             raise ParseError(start_line, "触发条件/效果缺少 type")
         if isinstance(section_type, QuotedString) and section_type.isascii():
             raise ParseError(start_line, "英文类型名是变量，不要加引号")
-        return {"type": section_type, "params": params, "line": start_line}
+        section = {"type": section_type, "params": params, "line": start_line}
+        if tags:
+            section["tag"] = tags
+        return section
 
     def parse_object(self):
         self.expect("{", "参数后面应该写 {")
@@ -555,8 +615,15 @@ def build_skill(name, fields, errors):
             errors.append("技能“{}”：polarity 是英文变量，不要加引号".format(name))
         elif not isinstance(polarity, str):
             errors.append("技能“{}”：polarity 必须是 bad/good/delay".format(name))
+    # 技能自己的“额外 tag”：只校验写法；效果里的 tag 由下面的循环汇总，不用在这里重复写
+    skill_tags = fields.get("tag", [])
+    errors.extend(tag_system.validate_tags(skill_tags, "技能“{}”".format(name)))
     triggers = []
     for section in fields.get("触发条件", []):
+        if section.get("tag"):
+            errors.append(
+                "技能“{}”的触发条件不能写 tag：tag 只给效果、特殊效果和技能本身用。".format(
+                    name))
         _check_quoted_values(section.get("params", {}), "技能“{}”的触发条件参数".format(name),
                              section.get("line", 0), errors)
         try:
@@ -570,31 +637,49 @@ def build_skill(name, fields, errors):
         except ParseError as exc:
             errors.append("技能“{}”：{}".format(name, exc))
     effects = []
-    for section in fields.get("效果", []):
+    for index, section in enumerate(fields.get("效果", []), 1):
+        effect_tags = section.get("tag", [])
+        if not effect_tags:
+            # 每个效果都必须有 tag：以后按 tag 检索时，没 tag 的效果等于“查不到”
+            errors.append(
+                "技能“{}”的第 {} 个效果缺少 tag：每个效果至少要写一个 tag"
+                "（英文小写 id，多个用英文逗号分隔）。".format(name, index))
+        else:
+            errors.extend(tag_system.validate_tags(
+                effect_tags, "技能“{}”的第 {} 个效果".format(name, index)))
         _check_quoted_values(section.get("params", {}), "技能“{}”的效果参数".format(name),
                              section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], EFFECT_TYPES, "效果",
                                  section["line"])
-            effects.append({
+            effect = {
                 "类型": canonical,
                 "参数": map_params(canonical, section["params"], "效果",
                                    section["line"]),
-            })
+            }
+            if effect_tags:
+                effect["tag"] = list(effect_tags)
+            effects.append(effect)
         except ParseError as exc:
             errors.append("技能“{}”：{}".format(name, exc))
     specials = []
-    for section in fields.get("特殊效果", []):
+    for index, section in enumerate(fields.get("特殊效果", []), 1):
+        special_tags = section.get("tag", [])
+        errors.extend(tag_system.validate_tags(
+            special_tags, "技能“{}”的第 {} 个特殊效果".format(name, index)))
         _check_quoted_values(section.get("params", {}), "技能“{}”的特殊效果参数".format(name),
                              section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], SPECIAL_TYPES, "特殊效果",
                                  section["line"])
-            specials.append({
+            special = {
                 "类型": canonical,
                 "参数": map_params(canonical, section["params"], "特殊效果",
                                    section["line"]),
-            })
+            }
+            if special_tags:
+                special["tag"] = list(special_tags)
+            specials.append(special)
         except ParseError as exc:
             errors.append("技能“{}”：{}".format(name, exc))
     if not triggers:
@@ -609,6 +694,8 @@ def build_skill(name, fields, errors):
     }
     if polarity is not None:
         skill["polarity"] = polarity
+    if skill_tags:
+        skill["tag"] = list(skill_tags)
     if specials:
         skill["特殊效果"] = specials
     return skill

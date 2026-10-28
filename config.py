@@ -15,9 +15,11 @@ COORD_TEXT_FONT_SIZE = 24  # 拖动时坐标显示字号
 VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）；None = 无阴影
 
 # ---------- 方块图鉴 ----------
-# 图鉴字段顺序固定：speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果
+# 图鉴字段顺序固定：speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果 → tag
 # speed 像素/秒；size 像素；mass 质量；max_hp/hp/attack 点数；技能/特殊效果 填英文逗号分隔的 id
 # hitbox_type 写 square/circle；texture 写 textures 目录下的相对路径
+# tag = 方块自己的“额外 tag”（英文逗号分隔的小写英文 id；没有就写空串）。
+# 技能和特殊效果里带的 tag 会在创建方块时自动汇总，不用在这里重复写；规则见 机制约定/tag与标签.md。
 # 观赏性调整后的数值基准：所有方块的初始生命（max_hp / hp）已按 3 倍、初始攻击力（attack）按 1.5 倍设置；
 # 游戏内“加生命 / 加攻击”的数值按当前平衡逐项调整，以各行的数值和行尾注释为准。
 小球图鉴 = {
@@ -32,6 +34,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 30,  # 攻击力：每次碰撞让对方失去的生命值（已按攻击倍率 ×1.5 调整）
         "技能": "",  # 技能 id 列表（英文逗号分隔；没有写空串）
         "特殊效果": "",  # 特殊效果 id 列表（英文逗号分隔；没有写空串）
+        "tag": "basic",  # 方块额外 tag：基础方块（技能/特殊效果的 tag 会自动获得，不用重复写）
     },
 
     "bazi": {  # 靶子：血极厚、攻击为 0，用来测试谁打得多
@@ -45,6 +48,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 0,  # 攻击力 0
         "技能": "",  # 技能 id 列表（靶子没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（靶子没有特殊效果）
+        "tag": "training",  # 方块额外 tag：训练用靶子
     },
 
     "block_ice": {  # 冰冻方块
@@ -58,6 +62,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 22.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "apply_freeze,extend_freeze",  # 技能：冰冻撞击、冰冻延长
         "特殊效果": "immune_freeze",  # 特殊效果：冰冻免疫
+        "tag": "controller",  # 方块额外 tag：控制型（冰冻/减速的 tag 由技能和特殊效果自动获得）
     },
 
     "block_fire": {  # 火焰方块
@@ -71,6 +76,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
         "特殊效果": "immune_burn,immune_freeze,flame_resist",  # 特殊效果：烧伤免疫、冰冻免疫、【烈焰】火焰伤害×0.8
+        "tag": "burner",  # 方块额外 tag：灼烧型（火焰/烧伤/免疫等 tag 由技能和特殊效果自动获得）
     },
 
     "block_electrode": {  # 电极方块（创建后变成一对正/负极方块）
@@ -84,6 +90,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 30,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "spawn_electrode",  # 技能：电极生成
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
+        "tag": "summoner",  # 方块额外 tag：召唤型（生成电极的 tag 由技能自动获得）
     },
 
     "block_positive": {  # 正极方块
@@ -97,6 +104,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
+        "tag": "support",  # 方块额外 tag：辅助型（充能/回复/防御等 tag 由技能自动获得）
     },
 
     "block_negative": {  # 负极方块
@@ -110,6 +118,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
+        "tag": "ranged",  # 方块额外 tag：远程型（雷电/电球/充能等 tag 由技能自动获得）
     },
 
 }
@@ -135,7 +144,8 @@ SKILL_DEFS = {
             {"类型": "碰撞", "参数": {"目标": "非队友"}},
         ],
         "效果": [
-            {"类型": "冰冻", "参数": {"减速秒数": 5.0, "冰冻秒数": 3.0}},
+            {"类型": "冰冻", "参数": {"减速秒数": 5.0, "冰冻秒数": 3.0},
+             "tag": ["ice", "freeze", "control", "debuff"]},
         ],
     },
     "extend_freeze": {  # 冰冻方块：撞到已冰冻目标时延长冰冻
@@ -146,7 +156,8 @@ SKILL_DEFS = {
             {"类型": "碰撞", "参数": {"目标": "已冰冻"}},
         ],
         "效果": [
-            {"类型": "延长冰冻", "参数": {"延长秒数": 0.5}},
+            {"类型": "延长冰冻", "参数": {"延长秒数": 0.5},
+             "tag": ["ice", "freeze", "control", "debuff"]},
         ],
     },
     "apply_burn": {  # 火焰方块：碰撞时叠加烧伤（含自伤和同队互烧）
@@ -161,7 +172,7 @@ SKILL_DEFS = {
             {"类型": "烧伤", "参数": {
                 "目标等级": 2, "目标层数": 2,
                 "自己等级": 0, "自己层数": 2,
-            }},
+            }, "tag": ["fire", "burn", "debuff"]},
         ],
     },
     "plant_fire": {  # 火焰方块：种下地面火焰区
@@ -178,7 +189,7 @@ SKILL_DEFS = {
                 "贴图": "effects/fire_zone.png",
                 "大小比例": 0.8, "持续时间": 4.8,
                 "撞墙半径倍数": 2.5, "撞墙持续时间倍数": 1.5,
-            }},
+            }, "tag": ["fire", "zone", "burn", "debuff"]},
         ],
     },
     "flame_upgrade": {  # 火焰方块：烈焰升级
@@ -188,7 +199,7 @@ SKILL_DEFS = {
             {"类型": "烧伤达标"},
         ],
         "效果": [
-            {"类型": "烈焰升级"},
+            {"类型": "烈焰升级", "tag": ["fire", "upgrade", "buff"]},
         ],
     },
     "spawn_electrode": {  # 电极方块：创建后召唤一组正负极
@@ -201,12 +212,13 @@ SKILL_DEFS = {
             {"类型": "生成电极", "参数": {
                 "半径": 100.0, "阵营后缀": "电极阵营",
                 "正极方块": "block_positive", "负极方块": "block_negative",
-            }},
+            }, "tag": ["electric", "summon"]},
         ],
     },
     "produce_charge": {  # 正极方块：产生充能球
         "display_name": "充能球生产",
         "description": "定期产生充能球，包括蓝色球、黄色球、额外蓝球和连锁产出。",
+        "tag": ["generator"],  # 技能额外 tag（效果里的 tag 会自动获得，这里只写额外的）
         "触发条件": [
             {"类型": "等待", "参数": {"时间": 2.4}},
             {"类型": "接球", "参数": {"条件": "收到球后"}},
@@ -214,17 +226,19 @@ SKILL_DEFS = {
         "效果": [
             {"类型": "产生充能球", "参数": {
                 "连锁概率": 0.5, "额外蓝球概率": 0.25, "黄球最远距离": 3,
-            }},
+            }, "tag": ["electric", "charge", "summon"]},
         ],
     },
     "dodge_charge": {  # 正极方块、负极方块共用：充能闪避
         "display_name": "充能闪避",
         "description": "受到伤害时消耗充能层数让这次伤害无效；闪避成功时给直接相连的一个方块提供护盾。",
+        "tag": ["defensive"],  # 技能额外 tag
         "触发条件": [
             {"类型": "受击", "参数": {"概率": 0.6, "最多次数": 5}},
         ],
         "效果": [
-            {"类型": "闪避", "参数": {"护盾": 40}},
+            {"类型": "闪避", "参数": {"护盾": 40},
+             "tag": ["charge", "defense", "dodge"]},
         ],
     },
     "grow_positive": {  # 正极方块：长大与分裂
@@ -237,7 +251,7 @@ SKILL_DEFS = {
             {"类型": "长大", "参数": {
                 "每次尺寸": 2, "次数": 5,
                 "分裂冲刺速度": 300.0, "冲刺衰减": 100.0,
-            }},
+            }, "tag": ["electric", "grow", "buff"]},
         ],
     },
     "faction_hp_bonus_positive": {  # 正极方块：阵营生命上限增幅
@@ -247,7 +261,8 @@ SKILL_DEFS = {
             {"类型": "阵营数量", "参数": {"极": "正极", "数量": 6}},
         ],
         "效果": [
-            {"类型": "阵营增幅", "参数": {"生命上限": 75}},
+            {"类型": "阵营增幅", "参数": {"生命上限": 75},
+             "tag": ["electric", "team_bonus", "buff", "life"]},
         ],
     },
     "charge_positive": {  # 正极方块：自身充能次数和充满效果
@@ -261,7 +276,7 @@ SKILL_DEFS = {
                 "次数上限": 5, "电荷": 2, "充满回血": 20,
                 "方块id": "block_positive",
                 "集团上限": 6, "阵营上限": 6, "最多直接负极": 2,
-            }},
+            }, "tag": ["electric", "charge", "heal", "life"]},
         ],
     },
     "charge_boost": {  # 负极方块：充能加成
@@ -271,7 +286,8 @@ SKILL_DEFS = {
             {"类型": "接球"},
         ],
         "效果": [
-            {"类型": "充能加成", "参数": {"持续时间": 1.2}},
+            {"类型": "充能加成", "参数": {"持续时间": 1.2},
+             "tag": ["electric", "charge", "buff"]},
         ],
     },
     "shoot_electric_ball": {  # 负极方块：发射电球
@@ -286,7 +302,7 @@ SKILL_DEFS = {
                 "连发惩罚秒数": 0.5, "连发失败概率": 0.4,
                 # 电球命中算“雷电伤害 + 攻击 + 方块”；不写时默认“普通/攻击/方块”。
                 "伤害类型": "雷电", "伤害区分": "攻击", "伤害来源": "方块",  # 雷电伤害 / 攻击 / 方块
-            }},
+            }, "tag": ["electric", "lightning", "damage", "projectile"]},
         ],
     },
     "charge_negative": {  # 负极方块：自身充能次数和充满效果
@@ -300,7 +316,7 @@ SKILL_DEFS = {
                 "次数上限": 5, "电荷": -1, "充满回血": 30,
                 "方块id": "block_negative",
                 "集团上限": 3, "阵营上限": 3, "负电荷上限": 2,
-            }},
+            }, "tag": ["electric", "charge", "heal", "life"]},
         ],
     },
     "faction_hp_bonus_negative": {  # 负极方块：阵营生命上限增幅
@@ -310,7 +326,8 @@ SKILL_DEFS = {
             {"类型": "阵营数量", "参数": {"极": "负极", "数量": 3}},
         ],
         "效果": [
-            {"类型": "阵营增幅", "参数": {"生命上限": 60}},
+            {"类型": "阵营增幅", "参数": {"生命上限": 60},
+             "tag": ["electric", "team_bonus", "buff", "life"]},
         ],
     },
 
@@ -339,10 +356,12 @@ EFFECT_DEFS = {
         "display_name": "烧伤免疫",
         "description": "免疫烧伤伤害，但仍会累积和消耗烧伤等级、层数。",
         "burn_tick_extra": 1.0,  # 烧伤掉层间隔额外增加的秒数
+        "tag": ["fire", "burn", "immunity", "defense"],  # 特殊效果额外 tag
     },
     "immune_freeze": {  # 免疫冰-减速/冰冻
         "display_name": "冰冻免疫",
         "description": "免疫冰-减速和冰冻。",
+        "tag": ["ice", "freeze", "immunity", "defense"],  # 特殊效果额外 tag
     },
     "flame_resist": {  # 【烈焰】：受到的火焰伤害降至 0.8 倍（用【免疫】模板）
         "display_name": "烈焰",
@@ -350,6 +369,7 @@ EFFECT_DEFS = {
         "template": "damage_reduction",  # 用的模板 id（模板在 主程序.py 的 EFFECT_TEMPLATES 登记）
         "damage_types": "火焰",  # 减伤管的伤害类型：普通/火焰/冰冻/雷电，多个用英文逗号分隔
         "damage_multiplier": 0.8,  # 最终伤害乘区：0.8 = 最终伤害部分只剩 80%（0 = 完全免疫；额外伤害不参与）
+        "tag": ["fire", "resist", "defense"],  # 特殊效果额外 tag
     },
 }
 
