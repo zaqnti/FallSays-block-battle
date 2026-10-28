@@ -7,7 +7,7 @@
 #   condition: wait / collision / wall_hit / attacked / lose_life / life_reduce
 #   effect:    heal / damage / freeze / burn / plant_fire
 #   special:   bind
-#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）
+#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）/ damage_set（伤害集合）
 #
 # 伤害效果（damage）可以多写三个可选参数，不写就用默认值：
 #   damage_type:   normal / fire / ice / lightning（或 "普通"/"火焰"/"冰冻"/"雷电"）
@@ -125,6 +125,18 @@ parameter: current_attack_power, {
 #     {
 #         value: current_max_hp,
 #         target: nearest_enemy_target
+#     }
+# },
+
+# 9. 伤害集合（写法“(全集yy)非xx”；目前只登记类型，还没有效果使用它）：
+#    “(全集：攻击)非火焰伤害” = universe: "攻击", exclude: "火焰"
+#    exclude 必须是 universe 的子集：攻击能排除普通/火焰/冰冻/雷电/碰撞；
+#    失去生命、生命减少只能排除碰撞。
+# parameter: attack_non_fire, {
+#     type: damage_set,
+#     {
+#         universe: "攻击",
+#         exclude: "火焰"
 #     }
 # },
 

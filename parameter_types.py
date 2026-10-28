@@ -14,10 +14,11 @@
 运行时由本文件把 self_target 解析成具体的目标方块；英文变量不加引号，中文文字才加引号。
 以后要加新的复杂参数类型，就在这里登记；配置文件只能使用这里登记过的类型、字段和可选值。
 
-目前登记了三种参数类型：
+目前登记了四种参数类型：
     target_selector  （选择目标）    —— 解析成一个方块；
     distance_to      （到目标的距离）—— 解析成一个数字（像素）；
-    number_source    （数值来源）    —— 解析成一个数字（生命上限 / 攻击力）。
+    number_source    （数值来源）    —— 解析成一个数字（生命上限 / 攻击力）；
+    damage_set       （伤害集合）    —— 解析成“全集 - 排除项”的伤害集合描述。
 
 “参数的参数”：distance_to / number_source 的 target 字段可以填**另一个参数别名**
 （必须是 target_selector 类型），也就是参数里面再套参数，例如：
@@ -31,6 +32,7 @@
 TARGET_SELECTOR = "target_selector"
 DISTANCE_TO = "distance_to"
 NUMBER_SOURCE = "number_source"
+DAMAGE_SET = "damage_set"
 
 # 参数类型别名：配置文件里写中文类型名也可以。
 PARAMETER_TYPE_ALIASES = {
@@ -44,6 +46,10 @@ PARAMETER_TYPE_ALIASES = {
     "value_source": NUMBER_SOURCE,
     "数值来源": NUMBER_SOURCE,
     "数值": NUMBER_SOURCE,
+    "damage_set": DAMAGE_SET,
+    "伤害集合": DAMAGE_SET,
+    "伤害补集": DAMAGE_SET,
+    "全集减子集": DAMAGE_SET,
 }
 
 # distance_to / number_source 的 target 字段除了填别的参数别名，还可以直接填这两个固定值：
@@ -200,6 +206,62 @@ def resolve_number_source(params, caster, current_target, balls, aliases=None, s
     return _ball_number(target, params.get("value", "current_max_hp"))
 
 
+# ---------- 伤害集合（全集减排除项） ----------
+# 全集 / 排除项都用游戏里的中文正式值，和主程序 DAMAGE_KIND_* / DAMAGE_TYPE_* /
+# DAMAGE_SUBTYPE_* 保持一致。
+DAMAGE_UNIVERSE_ATTACK = "攻击"
+DAMAGE_UNIVERSE_LOSE_LIFE = "失去生命"
+DAMAGE_UNIVERSE_REDUCE_LIFE = "生命减少"
+
+DAMAGE_EXCLUDE_NORMAL = "普通"
+DAMAGE_EXCLUDE_FIRE = "火焰"
+DAMAGE_EXCLUDE_ICE = "冰冻"
+DAMAGE_EXCLUDE_LIGHTNING = "雷电"
+DAMAGE_EXCLUDE_COLLISION = "碰撞"
+
+# 包含关系：全集 → 这个全集里能写的排除项（排除项必须是全集的子集）。
+# 普通 / 火焰 / 冰冻 / 雷电 是“攻击”类伤害的类型，只能从“攻击”里排除；
+# 碰撞 是“由碰撞造成”的子类型，攻击 / 失去生命 / 生命减少 的伤害都可能是
+# 碰撞造成的，所以三个全集都能排除它。
+DAMAGE_SET_CONTAINS = {
+    DAMAGE_UNIVERSE_ATTACK: (
+        DAMAGE_EXCLUDE_NORMAL, DAMAGE_EXCLUDE_FIRE,
+        DAMAGE_EXCLUDE_ICE, DAMAGE_EXCLUDE_LIGHTNING,
+        DAMAGE_EXCLUDE_COLLISION,
+    ),
+    DAMAGE_UNIVERSE_LOSE_LIFE: (DAMAGE_EXCLUDE_COLLISION,),
+    DAMAGE_UNIVERSE_REDUCE_LIFE: (DAMAGE_EXCLUDE_COLLISION,),
+}
+
+
+def validate_damage_set(canonical, errors):
+    """校验“全集”是否包含“排除项”；不包含就报中文错误。"""
+    universe = canonical.get("universe")
+    exclude = canonical.get("exclude")
+    if not exclude:
+        return
+    allowed = DAMAGE_SET_CONTAINS.get(universe, ())
+    if exclude not in allowed:
+        errors.append(
+            "参数类型“伤害集合”的排除项“{}”不在全集“{}”里；"
+            "这个全集只能写：{}。".format(
+                exclude, universe, "、".join(allowed) or "（没有可写的排除项）"))
+
+
+def resolve_damage_set(params, caster, current_target, balls,
+                       aliases=None, stack=()):
+    """
+    把“伤害集合”解析成一个描述：{universe: 全集, exclude: 排除项}。
+
+    目前只登记这个参数类型，还没有效果使用它；以后效果拿到描述后，
+    再按这次伤害的“区分 / 类型 / 子类型”判断算不算这个集合。
+    """
+    return {
+        "universe": params.get("universe", DAMAGE_UNIVERSE_ATTACK),
+        "exclude": params.get("exclude", ""),
+    }
+
+
 # 参数类型登记表：类型 id → 显示名、说明、字段模板、解析函数。
 # 字段里的 aliases 是配置文件允许写的字段名。
 # 字段默认是“固定可选值”（choices）；也可以用 kind="number"（收数字）、
@@ -276,6 +338,49 @@ PARAMETER_TYPES = {
             },
         },
         "resolve": resolve_number_source,
+    },
+    DAMAGE_SET: {
+        "display_name": "伤害集合（全集减子集）",
+        "description": "选出一类伤害：全集减掉排除项。排除项必须是全集里的子集"
+                       "（例：全集攻击、排除火焰 = 普通/冰冻/雷电/碰撞）。",
+        "fields": {
+            "universe": {
+                "aliases": ("universe", "全集", "全集yy", "yy"),
+                "choices": {
+                    "attack": DAMAGE_UNIVERSE_ATTACK,
+                    "攻击": DAMAGE_UNIVERSE_ATTACK,
+                    "lose_life": DAMAGE_UNIVERSE_LOSE_LIFE,
+                    "失去生命": DAMAGE_UNIVERSE_LOSE_LIFE,
+                    "life_reduce": DAMAGE_UNIVERSE_REDUCE_LIFE,
+                    "生命减少": DAMAGE_UNIVERSE_REDUCE_LIFE,
+                },
+                "default": DAMAGE_UNIVERSE_ATTACK,
+            },
+            "exclude": {
+                "aliases": ("exclude", "排除", "排除项", "子集", "xx", "非"),
+                "choices": {
+                    "none": "", "无": "", "不排除": "",
+                    "normal": DAMAGE_EXCLUDE_NORMAL,
+                    "普通": DAMAGE_EXCLUDE_NORMAL,
+                    "普通伤害": DAMAGE_EXCLUDE_NORMAL,
+                    "fire": DAMAGE_EXCLUDE_FIRE,
+                    "火焰": DAMAGE_EXCLUDE_FIRE,
+                    "火焰伤害": DAMAGE_EXCLUDE_FIRE,
+                    "ice": DAMAGE_EXCLUDE_ICE,
+                    "冰冻": DAMAGE_EXCLUDE_ICE,
+                    "冰冻伤害": DAMAGE_EXCLUDE_ICE,
+                    "lightning": DAMAGE_EXCLUDE_LIGHTNING,
+                    "雷电": DAMAGE_EXCLUDE_LIGHTNING,
+                    "雷电伤害": DAMAGE_EXCLUDE_LIGHTNING,
+                    "collision": DAMAGE_EXCLUDE_COLLISION,
+                    "碰撞": DAMAGE_EXCLUDE_COLLISION,
+                    "碰撞伤害": DAMAGE_EXCLUDE_COLLISION,
+                },
+                "default": "",
+            },
+        },
+        "validate": validate_damage_set,
+        "resolve": resolve_damage_set,
     },
 }
 
@@ -362,6 +467,9 @@ def validate_parameter(type_id, params):
 
     for field_name, field_spec in fields.items():
         canonical.setdefault(field_name, field_spec["default"])
+    validator = spec.get("validate")
+    if validator is not None:
+        validator(canonical, errors)
     return canonical_type, canonical, errors
 
 
