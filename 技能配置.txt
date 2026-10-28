@@ -22,11 +22,13 @@
 # display_name/description 是文字，即使写英文也要加引号。
 #
 # tag（标签）：英文小写 id（只能用小写字母、数字、下划线），多个用英文逗号分隔。
-#   · 每个 effect 必须写 tag：tag: "heal,life"；
+#   · tag 可以为空：effect 可以写 tag: "heal,life"，不写也不会报错；
 #   · 技能本身、special 可以再写一栏 tag: 配置“额外 tag”（不写也行）；
 #   · 技能会自动获得它所有 effect 的 tag；方块会自动获得它所有技能和特殊效果的 tag。
 #     自动得到的 tag 不用、也不要重复写进 tag: 里。
-#   · 方块自己的额外 tag 写在 config.py 图鉴的 "tag": "..." 字段里。
+#   · 触发条件一般不要写 tag。只有以后新增的、文字明确说明“带有某某 tag”的触发条件
+#     才允许写 tag（例如 tag: fire），目前只记录、不参与战斗判断。
+#   · 方块自己的额外 tag 写在 config.py 图鉴的 "tag": "..." 字段里；没有就写空串。
 #
 # parameter: 别名 用来把复杂的参数选择规则取一个短名字；
 # 技能效果里写 target: 别名 就会按这个别名去选目标。
@@ -170,7 +172,7 @@ skill: rehealth, {
     }
     effect: {
         type: heal,
-        tag: "heal,life",  # 必填：这个效果带的 tag（多个用英文逗号分隔）
+        tag: "heal,life",  # 可选：这个效果带的 tag（不写也可以；多个用英文逗号分隔）
         {
             amount: 6,
             target: self_target

@@ -1594,11 +1594,13 @@ def get_effect_param(block_or_id, effect_id, key, default=None):
 # ---------- tag（标签） ----------
 # tag 只回答“带不带某个标记”，本身不产生战斗效果。合并规则集中在下面四个函数里，
 # 以后按 tag 检索的技能只调用 has_tag / find_balls_with_tag，不要再各写一套合并逻辑。
+# 触发条件的 tag 只是记录（给以后“带有某某 tag 才触发”的条件用），不进入这里的汇总。
 
 def skill_tags(skill_id):
     """
     一个技能自动获得的全部 tag：
         技能自己的额外 tag + 它所有“效果”的 tag + 它所有“特殊效果”的 tag。
+    触发条件上的 tag 不参与自动继承（只记录，暂不生效）。
     """
     skill = config.SKILL_DEFS.get(skill_id)
     if not isinstance(skill, dict):
@@ -3595,8 +3597,9 @@ def collect_tag_errors():
     """
     收集 tag（标签）配置的错误。
 
-    规则：每个“效果”必须至少写一个 tag；技能、特殊效果、方块的 tag 都是
-    “额外 tag”，可以不写。自动继承的 tag 不在这里要求重复写。
+    tag 可以为空：效果、技能、特殊效果、方块、触发条件都没写 tag 时不算错。
+    只有“写了 tag 但写法不合法”才报错；方块图鉴的 "tag" 栏仍要保留，空值写空串。
+    触发条件的 tag 只记录、不参与自动汇总和战斗判断。
     """
     errors = []
     for skill_id, skill in config.SKILL_DEFS.items():
@@ -3604,15 +3607,18 @@ def collect_tag_errors():
             continue
         errors.extend(tag_system.validate_tags(
             skill.get("tag"), "config.SKILL_DEFS[{}]".format(skill_id)))
+        for index, trigger in enumerate(_as_skill_entries(skill.get("触发条件")), 1):
+            if not isinstance(trigger, dict):
+                continue
+            errors.extend(tag_system.validate_tags(
+                trigger.get("tag"),
+                "config.SKILL_DEFS[{}] 的第 {} 个触发条件".format(skill_id, index)))
         for index, effect in enumerate(_as_skill_entries(skill.get("效果")), 1):
             if not isinstance(effect, dict):
                 continue
-            label = "config.SKILL_DEFS[{}] 的第 {} 个效果".format(skill_id, index)
-            raw_tags = effect.get("tag")
-            if not tag_system.split_tag_names(raw_tags):
-                errors.append("{}缺少 tag：每个效果至少要写一个 tag。".format(label))
-            else:
-                errors.extend(tag_system.validate_tags(raw_tags, label))
+            errors.extend(tag_system.validate_tags(
+                effect.get("tag"),
+                "config.SKILL_DEFS[{}] 的第 {} 个效果".format(skill_id, index)))
         for index, special in enumerate(_as_skill_entries(skill.get("特殊效果")), 1):
             if not isinstance(special, dict):
                 continue

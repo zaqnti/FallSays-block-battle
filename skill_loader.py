@@ -28,8 +28,9 @@
 
 英文变量/枚举值/方块 id 裸写；中文文字/中文选项/中文方块名必须加引号。
 花括号可以按行展开，也可以写成一行；逗号可写可不写。
-每个 effect 必须写 tag；技能本身和 special 的 tag 是可选的“额外 tag”，
-自动继承来的 tag 不要重复写。tag 的写法与合并规则见 tag_system.py。
+tag 可以为空：effect、技能本身、special 都可以不写 tag；自动继承来的 tag
+不要重复写。触发条件一般不带 tag，只有文字明确说明“带有某某 tag”时才写，
+且目前只记录、不参与战斗判断。tag 的写法与合并规则见 tag_system.py。
 """
 
 import os
@@ -619,34 +620,34 @@ def build_skill(name, fields, errors):
     skill_tags = fields.get("tag", [])
     errors.extend(tag_system.validate_tags(skill_tags, "技能“{}”".format(name)))
     triggers = []
-    for section in fields.get("触发条件", []):
-        if section.get("tag"):
-            errors.append(
-                "技能“{}”的触发条件不能写 tag：tag 只给效果、特殊效果和技能本身用。".format(
-                    name))
+    for index, section in enumerate(fields.get("触发条件", []), 1):
+        # 触发条件一般不带 tag。只有以后新增的、文字明确说明“带有某某 tag”的
+        # 触发条件才允许写 tag（例如 tag: fire），用来记录它要检索哪个 tag。
+        # 目前这种条件还没接入战斗判断，tag 只是先存下来。
+        trigger_tags = section.get("tag", [])
+        errors.extend(tag_system.validate_tags(
+            trigger_tags, "技能“{}”的第 {} 个触发条件".format(name, index)))
         _check_quoted_values(section.get("params", {}), "技能“{}”的触发条件参数".format(name),
                              section.get("line", 0), errors)
         try:
             canonical = map_type(section["type"], CONDITION_TYPES, "触发条件",
                                  section["line"])
-            triggers.append({
+            trigger = {
                 "类型": canonical,
                 "参数": map_params(canonical, section["params"], "触发条件",
                                    section["line"]),
-            })
+            }
+            if trigger_tags:
+                trigger["tag"] = list(trigger_tags)
+            triggers.append(trigger)
         except ParseError as exc:
             errors.append("技能“{}”：{}".format(name, exc))
     effects = []
     for index, section in enumerate(fields.get("效果", []), 1):
+        # tag 可以为空：普通效果不写 tag 也不会报错；写了就校验写法。
         effect_tags = section.get("tag", [])
-        if not effect_tags:
-            # 每个效果都必须有 tag：以后按 tag 检索时，没 tag 的效果等于“查不到”
-            errors.append(
-                "技能“{}”的第 {} 个效果缺少 tag：每个效果至少要写一个 tag"
-                "（英文小写 id，多个用英文逗号分隔）。".format(name, index))
-        else:
-            errors.extend(tag_system.validate_tags(
-                effect_tags, "技能“{}”的第 {} 个效果".format(name, index)))
+        errors.extend(tag_system.validate_tags(
+            effect_tags, "技能“{}”的第 {} 个效果".format(name, index)))
         _check_quoted_values(section.get("params", {}), "技能“{}”的效果参数".format(name),
                              section.get("line", 0), errors)
         try:
