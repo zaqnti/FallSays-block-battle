@@ -8,10 +8,10 @@
   - 技能额外 tag：`SKILL_DEFS[技能id]["tag"]`，技能配置顶层写 `tag: "sustain"`；可选。
   - 特殊效果额外 tag：`SKILL_DEFS[技能id]["特殊效果"][i]["tag"]`（技能配置的 `special` 里写）、`EFFECT_DEFS[效果id]["tag"]`；可选。
   - 方块额外 tag：`小球图鉴[方块id]["tag"]`，字符串（英文逗号分隔），没有写 `""`；字段必须保留，值可以为空。
-  - 触发条件 tag：`SKILL_DEFS[技能id]["触发条件"][i]["tag"]`，技能配置的 `condition` 里写 `tag: fire`；可选。只有极少数“文字明确说明带有某某 tag”的触发条件才写，目前只记录、不参与自动汇总和战斗判断。
-- 自动继承：`skill_tags()` = 技能额外 tag + 全部效果 tag + 全部特殊效果 tag；`block_tags()` = 方块额外 tag + 全部技能 tag + 全部特殊效果（`EFFECT_DEFS`）tag。触发条件的 tag **不参与**自动继承。自动得到的 tag 不写进任何 `tag:` 栏。
+  - 触发条件 ttag：`SKILL_DEFS[技能id]["触发条件"][i]["ttag"]`，技能配置的 `condition` 里写 `ttag: fire`（不是 `tag`）；可选。只有极少数“文字明确说明带有某某 tag”的触发条件才写。ttag 会进入 `skill_tags()`，但**不进入** `block_tags()`，也不参与战斗判断。
+- 自动继承：`skill_tags()` = 技能额外 tag + 全部效果 tag + 全部特殊效果 tag + 全部触发条件 ttag；`block_tags()` = 方块额外 tag + 全部技能 tag（**不含 ttag**）+ 全部特殊效果（`EFFECT_DEFS`）tag。自动得到的 tag 不写进任何 `tag:` 栏。
 - 唯一入口：查询走 `has_tag(方块或 id, tag)`，批量检索走 `find_balls_with_tag(方块列表, tag)`；合并规则只在 `skill_tags()` / `block_tags()` 里写，禁止另写一套。
-- 禁止事项：tag 只能用小写英文字母、数字、下划线，必须以小写字母开头，最长 32 个字符；中文、大写、空格启动报中文错。tag 本身不产生战斗效果。触发条件没有“带有某某 tag”的文字说明时，不要写 tag。
+- 禁止事项：tag 只能用小写英文字母、数字、下划线，必须以小写字母开头，最长 32 个字符；中文、大写、空格启动报中文错。tag 本身不产生战斗效果。触发条件用 `ttag`，不要用 `tag`；没有“带有某某 tag”的文字说明时不要写 ttag。
 - 怎么测：`runtime\python.exe 主程序.py --selftest`；想看某个方块的自动 tag，调用 `block_tags("block_fire")`。
 
 ## tag 中文名 ↔ 代码名（文字规范）
