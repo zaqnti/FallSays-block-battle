@@ -3,8 +3,8 @@
 方块战斗 —— 主程序（场景一：开始界面 + 初始方块运动）
 
 场景内容：
-    1. 一个白色的战斗矩形平台（窗口上半部分就是平台），像素卡通风格。
-       窗口下半部分是"面板"（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2），
+    1. 一个白色的战斗矩形平台（窗口左上部分就是平台），像素卡通风格。
+       窗口左下部分是"面板"（宽 = 战斗场景宽，高 = 战斗场景高 ÷ 2），
        只铺淡灰色基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）；战斗效果（方块、火焰区、墙壁）
        不会越过下墙进入面板，只有血条、buff栏、伤害/回血数字可以穿过下墙
        显示在面板里。面板一共放了六样操作/信息控件：
@@ -18,6 +18,9 @@
        "面板：比赛计时器设置"、"面板：暂停按钮设置"、"面板：重置按钮设置"、
        "面板：创建方块按钮（图鉴编辑器）设置"、"面板：作战记录按钮设置"
        和"面板：创建绳子按钮（绳子连接编辑器）设置"里调。
+       窗口最右边还有一整列"侧边栏"（参战名单栏，宽在 config.SIDEBAR_WIDTH 里调）：
+       最上面一栏固定显示"面板"两个字（留给以后扩展），下面按阵营分组列出参战方块，
+       可以用鼠标滚轮或按住拖动上下滚动（细则见 机制约定/界面与显示.md）。
     2. 平台上有参战名单里的若干个初始方块（名单在 main() 里，格式见 help.md）。
     3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
     4. 鼠标移到判定区里，文字变暗；鼠标在判定区里左键点击，文字消失。
@@ -4547,23 +4550,29 @@ def main():
         pygame.init()   # 打开 pygame，准备画图
         log("第一步：pygame 初始化完成", "启动")
 
-        # ---------- 第二步：创建游戏窗口（战斗场景 + 下方面板） ----------
-        # 窗口被分成上下两部分：
-        #   上半部分 = 原始战斗场景：宽 800、高 600，四周有黑色墙壁（战斗平台），
+        # ---------- 第二步：创建游戏窗口（战斗场景 + 下方面板 + 右侧侧边栏） ----------
+        # 窗口分成三块：
+        #   左上部分 = 战斗场景：宽 800、高 600，四周有黑色墙壁（战斗平台），
         #              方块、火焰区、墙壁都只在这里出现；
-        #   下半部分 = 新开的"面板"：宽 = 战斗场景宽（800），
-        #              高 = 战斗场景高 ÷ 2（300），暂时不放任何单位，
-        #              只铺淡灰色当基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）。
+        #   左下部分 = "面板"：宽 = 战斗场景宽（800），
+        #              高 = 战斗场景高 ÷ 2（300），放暂停/计时/重置等操作控件，
+        #              只铺淡灰色当基地（颜色在 config.py 的 PANEL_BG_COLOR 里调）；
         #              只有血条、buff栏、伤害/回血数字可以穿过战斗场景的下墙、
         #              显示到这片区域里（见画画面部分：
-        #              战斗内容画在"裁切区"里，血条/buff栏/伤害/回血数字在裁切外画）。
+        #              战斗内容画在"裁切区"里，血条/buff栏/伤害/回血数字在裁切外画）；
+        #   右侧 = 侧边栏（参战名单栏）：宽 = config.SIDEBAR_WIDTH（默认 260），
+        #          高 = 整个窗口高度；最上面是固定标题栏（显示"面板"），
+        #          下面是可以滚动的内容区（开局前/战斗中显示阵营和方块名单）。
+        # 所有控件、判定都按"逻辑尺寸"算，最后统一缩放显示（见下面窗口适配屏幕）。
         battle_width = 800     # 战斗场景宽（像素，逻辑尺寸）
         battle_height = 600    # 战斗场景高（像素，逻辑尺寸）
         panel_height = battle_height // 2   # 面板高 = 战斗场景高 ÷ 2 = 300
-        window_size = (battle_width, battle_height + panel_height)  # 逻辑窗口 = 800 × 900
+        sidebar_width = config.SIDEBAR_WIDTH  # 右侧侧边栏宽（像素，逻辑尺寸）
+        # 逻辑窗口 = (战斗场景宽 + 侧边栏宽) × (战斗场景高 + 面板高) = 1060 × 900
+        window_size = (battle_width + sidebar_width, battle_height + panel_height)
 
         # ---- 窗口自动适配屏幕大小（防止标题栏被挤出屏幕） ----
-        # 游戏里所有位置、按钮、方块都按上面的"逻辑尺寸"（800 × 900）计算，
+        # 游戏里所有位置、按钮、方块都按上面的"逻辑尺寸"（1060 × 900）计算，
         # 但实际创建的窗口会根据当前屏幕分辨率整体缩小（屏幕放得下就原样）。
         # 为什么缩：屏幕不够高时（比如 1366×768 的笔记本），900 高的窗口
         # 会把标题栏（最小化/关闭按钮）顶出屏幕上方，看不到也没法点。
@@ -4578,7 +4587,7 @@ def main():
             屏幕水平边距 = 80
             屏幕垂直边距 = 130
             # 两个方向各算一个"窗口要缩到多大才放得下"的比例，取更小的那个，
-            # 再和 1.0 取最小 = 屏幕够大时完全不缩（保持 800 × 900）。
+            # 再和 1.0 取最小 = 屏幕够大时完全不缩（保持 1060 × 900）。
             窗口缩放比 = min(1.0,
                             (桌面信息.current_w - 屏幕水平边距) / window_size[0],
                             (桌面信息.current_h - 屏幕垂直边距) / window_size[1])
@@ -5869,8 +5878,9 @@ def main():
         victory_text_image = None
 
         # ---------- 第八点六步：准备"暂停按钮"和"比赛计时器"的状态 ----------
-        # 暂停按钮在下方"面板"的左上角、比赛计时器在面板右上角
-        # （面板的坐标范围是 y = battle_height 到 window_size[1]）。
+        # 暂停按钮在下方"面板"的左上角、比赛计时器在面板右上角。
+        # 注意：面板只占左边 battle_width 宽，右边是侧边栏；所以"面板右上角"
+        # 的右边界要用 battle_width，不能用整个 window_size[0]（那会算到侧边栏里）。
         # 暂停状态：True = 整场比赛暂时停止（物理、计时器、结局倒计时、
         # 伤害/回血数字全部冻结，方块全不动），False = 正常运行。
         # 只有"已点开始游戏、还没打出结局"时点按钮才有用。
@@ -5891,7 +5901,7 @@ def main():
         # 鼠标点按判定和画按钮都用同一个矩形，保证看得见的和点得着的完全一致。
         # 任何时候都能点：点了整局回到"刚打开游戏"的样子（见 reset_game）。
         reset_button_rect = pygame.Rect(
-            window_size[0] - config.RESET_BUTTON_MARGIN - config.RESET_BUTTON_WIDTH,
+            battle_width - config.RESET_BUTTON_MARGIN - config.RESET_BUTTON_WIDTH,
             battle_height + panel_height - config.RESET_BUTTON_MARGIN
             - config.RESET_BUTTON_HEIGHT,
             config.RESET_BUTTON_WIDTH,
@@ -5905,7 +5915,7 @@ def main():
         #     按钮右边弹出几秒钟"已经完成标记"（按钮本身一直在）。
         # 位置、大小、颜色、文字全在 config.py 的"面板：作战记录按钮设置"里调。
         battle_record_button_rect = pygame.Rect(
-            (window_size[0] - config.BATTLE_RECORD_BUTTON_WIDTH) // 2,
+            (battle_width - config.BATTLE_RECORD_BUTTON_WIDTH) // 2,
             battle_height + config.BATTLE_RECORD_BUTTON_TOP_MARGIN,
             config.BATTLE_RECORD_BUTTON_WIDTH,
             config.BATTLE_RECORD_BUTTON_HEIGHT)
@@ -5963,6 +5973,353 @@ def main():
             battle_height + config.EDITOR_BACK_BUTTON_MARGIN,
             config.EDITOR_BACK_BUTTON_WIDTH,
             config.EDITOR_BACK_BUTTON_HEIGHT)
+
+        # ---------- 第八点六七步：准备右侧侧边栏（参战名单栏）的状态 ----------
+        # 侧边栏 = 窗口最右边一整列（x 从 battle_width 到窗口右边缘，y 从 0 到窗口底部）。
+        # 它分成两块：
+        #   1. 顶部固定标题栏：高度 config.SIDEBAR_HEADER_HEIGHT，现在只在左侧写"面板"，
+        #      这一栏留给以后放特殊内容；滚动内容时它不动；
+        #   2. 下面内容区：显示参战方块和阵营；内容比内容区高时，
+        #      可以用鼠标滚轮、也可以按住内容区上下拖动来滚动。
+        # 所有坐标都是"逻辑坐标"，和游戏其它部分一样最后统一缩放显示。
+        sidebar_rect = pygame.Rect(
+            battle_width, 0, sidebar_width, window_size[1])
+        sidebar_header_rect = pygame.Rect(
+            battle_width, 0, sidebar_width, config.SIDEBAR_HEADER_HEIGHT)
+        # 内容区的可视范围（卡片超出这个范围的部分不显示）。
+        # 右侧预留出滚动条的位置；即使内容不够长也保留，避免内容变多时卡片宽度突然跳一下。
+        sidebar_view_rect = pygame.Rect(
+            battle_width + config.SIDEBAR_CONTENT_MARGIN,
+            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_CONTENT_MARGIN,
+            sidebar_width - config.SIDEBAR_CONTENT_MARGIN * 2
+            - config.SIDEBAR_SCROLLBAR_WIDTH - config.SIDEBAR_SCROLLBAR_GAP,
+            window_size[1] - config.SIDEBAR_HEADER_HEIGHT
+            - config.SIDEBAR_CONTENT_MARGIN * 2)
+        # 滚动条轨道（固定不动）；滑块位置每帧根据当前滚动量重算。
+        sidebar_scrollbar_track_rect = pygame.Rect(
+            battle_width + sidebar_width - config.SIDEBAR_SCROLLBAR_MARGIN
+            - config.SIDEBAR_SCROLLBAR_WIDTH,
+            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_SCROLLBAR_MARGIN,
+            config.SIDEBAR_SCROLLBAR_WIDTH,
+            window_size[1] - config.SIDEBAR_HEADER_HEIGHT
+            - config.SIDEBAR_SCROLLBAR_MARGIN * 2)
+        sidebar_scrollbar_thumb_rect = pygame.Rect(0, 0, 0, 0)
+        # 当前滚动量（像素，0 = 最上面）、可滚动的最大值、内容总高度。
+        sidebar_scroll = 0.0
+        sidebar_max_scroll = 0.0
+        sidebar_content_height = 0.0
+        # 当前这一帧排好的阵营分组（由 build_sidebar_sections 每帧重新生成）。
+        sidebar_sections = []
+        # 正在拖动侧边栏时的状态：None = 没在拖；
+        # 否则是一个字典（mode = "content" 拖内容 / "thumb" 拖滚动条滑块）。
+        sidebar_drag = None
+        # 文字换行结果缓存：键 = (文字, 字号, 最大宽度, 是否加粗, 最多几行)。
+        # 名单每帧重建，但名字/阵营很少变；没有缓存时每帧都要重新测量每个名字，
+        # 方块一多就会明显拖慢帧率（实测 49 个方块时掉到约 15 FPS）。
+        sidebar_text_cache = {}
+
+        def sidebar_measure_width(text, font_size, bold=False):
+            """量一行文字有多宽（逻辑像素），用于判断要不要换行。"""
+            if not text:
+                return 0
+            spans = ptext.layout(
+                text, pos=(0, 0), fontsize=font_size,
+                bold=bold, align=0, shadow=None, owidth=None)
+            return max((rect.right for _span_text, rect, _font in spans), default=0)
+
+        def sidebar_ellipsize(text, font_size, max_width, bold=False):
+            """把一行文字截短到 max_width 以内，并在末尾加"…"。"""
+            suffix = "…"
+            shortened = text
+            while shortened and sidebar_measure_width(
+                    shortened + suffix, font_size, bold) > max_width:
+                shortened = shortened[:-1]
+            return shortened + suffix
+
+        def sidebar_wrap_text(text, font_size, max_width, bold=False, max_lines=2):
+            """
+            把一段文字按 max_width 自动换行，最多返回 max_lines 行。
+            超过 max_lines 时，最后一行截短并加"…"，保证卡片高度不会无限长。
+            """
+            if not text:
+                return [""]
+            cache_key = (text, font_size, max_width, bold, max_lines)
+            cached_lines = sidebar_text_cache.get(cache_key)
+            if cached_lines is not None:
+                return cached_lines
+            # ptext 默认只在空格/连字符处换行，中文名字没有空格、会整行冲出去。
+            # 这里在每两个字符之间插入"零宽空格"（ptext 换行时当断点、绘制时自动去掉），
+            # 中文和长英文名就都能按宽度折行了。
+            breakable_text = "\u200B".join(text)
+            spans = ptext.layout(
+                breakable_text, pos=(0, 0), width=max_width, fontsize=font_size,
+                bold=bold, align=0, shadow=None, owidth=None)
+            lines = []
+            for span_text, span_rect, _font in spans:
+                if not span_text:
+                    continue
+                # ptext.layout 把同一行的文字拆成多段，用 rect.y 判断是不是同一行。
+                if not lines or span_rect.y != lines[-1][0]:
+                    lines.append([span_rect.y, span_text])
+                else:
+                    lines[-1][1] += span_text
+            line_texts = [line_text for _line_y, line_text in lines]
+            if not line_texts:
+                return [""]
+            if len(line_texts) > max_lines:
+                line_texts = line_texts[:max_lines]
+                line_texts[-1] = sidebar_ellipsize(
+                    line_texts[-1], font_size, max_width, bold)
+            sidebar_text_cache[cache_key] = line_texts
+            return line_texts
+
+        def build_sidebar_sections():
+            """
+            把当前场上的方块按阵营分组，并算好每个阵营卡片要占多高。
+
+            分组顺序固定：A、B、C、D 队 → 隐藏电极阵营（按第一次出现的顺序）→ 无阵营。
+            每帧重新生成：开局前编辑器里增删方块、按 A~D/Q 改阵营，
+            侧边栏会立刻跟着变；开战后方块阵亡也会从名单里消失（显示剩下来的方块）。
+
+            返回：(分组列表, 内容总高度)，单位都是逻辑像素。
+            """
+            groups = {}
+            appearance_order = []
+            for ball in 小球列表:
+                team = ball.get("team")
+                if team is None:
+                    key = ("neutral",)
+                elif team in config.TEAM_COLORS:
+                    key = ("team", team)
+                else:
+                    key = ("hidden", team)
+                if key not in groups:
+                    groups[key] = {
+                        "key": key,
+                        "units": [],
+                        # 隐藏电极阵营对外显示的名字（例如"电极A电极阵营"）
+                        "hidden_name": ball.get("electrode_faction_name"),
+                    }
+                    appearance_order.append(key)
+                groups[key]["units"].append(ball.get("display_name", "?"))
+
+            # 固定顺序：先 A/B/C/D（只列场上真的有的），再隐藏阵营，最后无阵营。
+            ordered_keys = [("team", team_name)
+                            for team_name in ("A", "B", "C", "D")
+                            if ("team", team_name) in groups]
+            ordered_keys += [key for key in appearance_order if key[0] == "hidden"]
+            if ("neutral",) in groups:
+                ordered_keys.append(("neutral",))
+
+            card_width = sidebar_view_rect.width
+            text_width = max(20, card_width - config.SIDEBAR_CARD_PADDING * 2
+                             - config.SIDEBAR_CARD_TEXT_INDENT)
+            sections = []
+            total_height = 0.0
+            for key in ordered_keys:
+                info = groups[key]
+                if key[0] == "team":
+                    label = "阵营：" + key[1]
+                    color = config.TEAM_COLORS[key[1]]
+                elif key[0] == "hidden":
+                    hidden_name = info["hidden_name"] or str(key[1]).split("#", 1)[0]
+                    label = "阵营：" + hidden_name
+                    color = config.SIDEBAR_HIDDEN_FACTION_COLOR
+                else:
+                    label = config.SIDEBAR_NEUTRAL_TITLE
+                    color = config.SIDEBAR_NEUTRAL_COLOR
+
+                header_lines = sidebar_wrap_text(
+                    label, config.SIDEBAR_FACTION_FONT_SIZE,
+                    text_width, bold=True, max_lines=2)
+                unit_lines = []
+                for unit_name in info["units"]:
+                    unit_lines.append(sidebar_wrap_text(
+                        str(unit_name), config.SIDEBAR_BLOCK_FONT_SIZE,
+                        text_width, bold=False, max_lines=2))
+
+                # 卡片高度 = 上下内边距 + 阵营标题各行 + 标题/方块间距 + 每个方块各行。
+                height = config.SIDEBAR_CARD_PADDING * 2
+                height += len(header_lines) * config.SIDEBAR_FACTION_LINE_HEIGHT
+                height += config.SIDEBAR_HEADER_UNIT_GAP
+                height += sum(len(lines) * config.SIDEBAR_BLOCK_LINE_HEIGHT
+                              + config.SIDEBAR_UNIT_GAP for lines in unit_lines)
+                sections.append({
+                    "label": label,
+                    "color": color,
+                    "header_lines": header_lines,
+                    "unit_lines": unit_lines,
+                    "height": height,
+                })
+                total_height += height + config.SIDEBAR_SECTION_GAP
+            if sections:
+                total_height -= config.SIDEBAR_SECTION_GAP  # 最后一张卡片下面不加空隙
+            return sections, total_height
+
+        def draw_sidebar():
+            """
+            画右侧侧边栏：底色、固定的顶部标题栏、可滚动的内容区、滚动条。
+            内容区的卡片和文字都按当前 sidebar_scroll 往上偏移；
+            超出内容区范围的部分用裁剪裁掉，所以文字不会"漏"到标题栏或窗口外。
+            """
+            # 滑块矩形每帧都要更新，必须在嵌套函数里声明 nonlocal，
+            # 否则下面赋值只会建一个"局部变量"，外面的滚动条判定永远停在旧位置。
+            nonlocal sidebar_scrollbar_thumb_rect
+            # ---- 1. 整列底色 + 与战斗场景之间的分隔线 ----
+            pygame.draw.rect(
+                internal_screen, config.SIDEBAR_BG_COLOR,
+                (sidebar_rect.x * superscale, sidebar_rect.y * superscale,
+                 sidebar_rect.width * superscale, sidebar_rect.height * superscale))
+            pygame.draw.rect(
+                internal_screen, config.SIDEBAR_BORDER_COLOR,
+                (sidebar_rect.x * superscale, 0,
+                 config.SIDEBAR_BORDER_WIDTH * superscale,
+                 sidebar_rect.height * superscale))
+            # ---- 2. 顶部固定标题栏（滚动内容时这一栏不动） ----
+            pygame.draw.rect(
+                internal_screen, config.SIDEBAR_HEADER_BG_COLOR,
+                (sidebar_header_rect.x * superscale, 0,
+                 sidebar_header_rect.width * superscale,
+                 sidebar_header_rect.height * superscale))
+            pygame.draw.rect(
+                internal_screen, config.SIDEBAR_HEADER_BORDER_COLOR,
+                (sidebar_header_rect.x * superscale,
+                 (config.SIDEBAR_HEADER_HEIGHT
+                  - config.SIDEBAR_HEADER_BORDER_WIDTH) * superscale,
+                 sidebar_header_rect.width * superscale,
+                 config.SIDEBAR_HEADER_BORDER_WIDTH * superscale))
+            queue_screen_text(
+                config.SIDEBAR_HEADER_TEXT,
+                midleft=((battle_width + config.SIDEBAR_HEADER_PADDING_LEFT) * superscale,
+                         config.SIDEBAR_HEADER_HEIGHT * superscale / 2),
+                fontsize=config.SIDEBAR_HEADER_FONT_SIZE * superscale,
+                bold=True, color=config.SIDEBAR_HEADER_TEXT_COLOR)
+
+            # ---- 3. 内容区：卡片从 sidebar_scroll 处开始往上卷 ----
+            view_rect_canvas = pygame.Rect(
+                sidebar_view_rect.x * superscale, sidebar_view_rect.y * superscale,
+                sidebar_view_rect.width * superscale, sidebar_view_rect.height * superscale)
+            # 背景和圆点、竖条画在画布上，用画布裁剪；文字稍后画在窗口上，
+            # 画的时候单独给 queue_screen_text 传 clip，保证同样被裁掉。
+            internal_screen.set_clip(view_rect_canvas)
+            if not sidebar_sections:
+                # 场上没有方块：在内容区顶部显示一句灰色提示。
+                queue_screen_text(
+                    config.SIDEBAR_EMPTY_TEXT,
+                    midtop=(sidebar_view_rect.centerx * superscale,
+                            (sidebar_view_rect.y + 18) * superscale),
+                    fontsize=config.SIDEBAR_EMPTY_FONT_SIZE * superscale,
+                    bold=False, color=config.SIDEBAR_EMPTY_TEXT_COLOR,
+                    clip=view_rect_canvas)
+            else:
+                card_y = sidebar_view_rect.y - sidebar_scroll
+                for section in sidebar_sections:
+                    card_height = section["height"]
+                    # 只画和可视区有交集的卡片（完全滚出去的跳过）。
+                    if (card_y + card_height >= sidebar_view_rect.y
+                            and card_y <= sidebar_view_rect.bottom):
+                        card_rect_canvas = pygame.Rect(
+                            sidebar_view_rect.x * superscale, card_y * superscale,
+                            sidebar_view_rect.width * superscale,
+                            card_height * superscale)
+                        # 白色圆角卡片 + 细边框
+                        pygame.draw.rect(
+                            internal_screen, config.SIDEBAR_CARD_BG_COLOR,
+                            card_rect_canvas,
+                            border_radius=int(round(config.SIDEBAR_CARD_RADIUS * superscale)))
+                        pygame.draw.rect(
+                            internal_screen, config.SIDEBAR_CARD_BORDER_COLOR,
+                            card_rect_canvas,
+                            width=max(1, int(round(
+                                config.SIDEBAR_CARD_BORDER_WIDTH * superscale))),
+                            border_radius=int(round(config.SIDEBAR_CARD_RADIUS * superscale)))
+                        # 卡片左边一条阵营颜色竖条，方便一眼看出是哪个阵营。
+                        accent_w = config.SIDEBAR_ACCENT_WIDTH * superscale
+                        pygame.draw.rect(
+                            internal_screen, section["color"],
+                            (card_rect_canvas.x + 1, card_rect_canvas.y + 1,
+                             accent_w, card_rect_canvas.height - 2),
+                            border_radius=max(1, int(round(accent_w / 2))))
+
+                        text_x = (card_rect_canvas.x
+                                  + (config.SIDEBAR_CARD_PADDING
+                                     + config.SIDEBAR_CARD_TEXT_INDENT) * superscale)
+                        text_y = card_rect_canvas.y + config.SIDEBAR_CARD_PADDING * superscale
+                        dot_x = (card_rect_canvas.x
+                                 + (config.SIDEBAR_CARD_PADDING + 5) * superscale)
+                        # 阵营标题（可能换行成两行），第一行左边画一个阵营颜色小圆点。
+                        for line_index, line_text in enumerate(section["header_lines"]):
+                            if line_index == 0:
+                                pygame.draw.circle(
+                                    internal_screen, section["color"],
+                                    (int(dot_x),
+                                     int(text_y + config.SIDEBAR_FACTION_LINE_HEIGHT
+                                         * superscale / 2)),
+                                    max(2, int(round(4 * superscale))))
+                            queue_screen_text(
+                                line_text,
+                                topleft=(text_x, text_y),
+                                fontsize=config.SIDEBAR_FACTION_FONT_SIZE * superscale,
+                                bold=True, color=config.SIDEBAR_TEXT_COLOR,
+                                clip=view_rect_canvas)
+                            text_y += config.SIDEBAR_FACTION_LINE_HEIGHT * superscale
+                        text_y += config.SIDEBAR_HEADER_UNIT_GAP * superscale
+                        # 每个方块：第一行左边一个小圆点，名字太长就换行/省略。
+                        for lines in section["unit_lines"]:
+                            for line_index, line_text in enumerate(lines):
+                                if line_index == 0:
+                                    pygame.draw.circle(
+                                        internal_screen, section["color"],
+                                        (int(dot_x),
+                                         int(text_y + config.SIDEBAR_BLOCK_LINE_HEIGHT
+                                             * superscale / 2)),
+                                        max(2, int(round(2.5 * superscale))))
+                                queue_screen_text(
+                                    line_text,
+                                    topleft=(text_x, text_y),
+                                    fontsize=config.SIDEBAR_BLOCK_FONT_SIZE * superscale,
+                                    bold=False, color=config.SIDEBAR_UNIT_TEXT_COLOR,
+                                    clip=view_rect_canvas)
+                                text_y += config.SIDEBAR_BLOCK_LINE_HEIGHT * superscale
+                            text_y += config.SIDEBAR_UNIT_GAP * superscale
+                    card_y += card_height + config.SIDEBAR_SECTION_GAP
+            internal_screen.set_clip(None)
+
+            # ---- 4. 滚动条：内容比可视区高时才出现 ----
+            if sidebar_max_scroll > 0 and sidebar_content_height > 0:
+                track = sidebar_scrollbar_track_rect
+                track_canvas = (track.x * superscale, track.y * superscale,
+                                track.width * superscale, track.height * superscale)
+                pygame.draw.rect(
+                    internal_screen, config.SIDEBAR_SCROLLBAR_TRACK_COLOR,
+                    track_canvas, border_radius=int(round(track.width * superscale / 2)))
+                # 滑块高度和内容/可视区比例成正比，但不能小于最小高度。
+                thumb_height = max(
+                    config.SIDEBAR_SCROLLBAR_MIN_THUMB,
+                    track.height * sidebar_view_rect.height / sidebar_content_height)
+                thumb_height = min(thumb_height, track.height)
+                travel = max(1.0, track.height - thumb_height)
+                thumb_offset = travel * (sidebar_scroll / sidebar_max_scroll)
+                thumb_y = track.y + thumb_offset
+                sidebar_scrollbar_thumb_rect = pygame.Rect(
+                    int(round(track.x)), int(round(thumb_y)),
+                    int(round(track.width)), int(round(thumb_height)))
+                thumb_hover = (sidebar_drag is not None
+                               and sidebar_drag.get("mode") == "thumb") \
+                    or sidebar_scrollbar_thumb_rect.collidepoint(逻辑鼠标位置())
+                pygame.draw.rect(
+                    internal_screen,
+                    config.SIDEBAR_SCROLLBAR_THUMB_HOVER_COLOR if thumb_hover
+                    else config.SIDEBAR_SCROLLBAR_THUMB_COLOR,
+                    (sidebar_scrollbar_thumb_rect.x * superscale,
+                     sidebar_scrollbar_thumb_rect.y * superscale,
+                     sidebar_scrollbar_thumb_rect.width * superscale,
+                     sidebar_scrollbar_thumb_rect.height * superscale),
+                    border_radius=int(round(
+                        sidebar_scrollbar_thumb_rect.width * superscale / 2)))
+            else:
+                # 内容不够长：没有滚动条，滑块矩形清空（避免还能点到隐藏的滑块）。
+                sidebar_scrollbar_thumb_rect = pygame.Rect(0, 0, 0, 0)
 
         # ---------- 第八步：准备物理参数（弹性碰撞、质量、速度回归） ----------
         # 撞墙是"完全反弹"：速度方向反一下、速度大小不变（不损失移速）。
@@ -9152,6 +9509,12 @@ def main():
             if 自由模式:
                 球["x"] += dx / 距离 * 总步长
                 球["y"] += dy / 距离 * 总步长
+                # 自由模式只放宽"上下"（为了能拖进下方面板），左右仍然夹在战斗场景里：
+                # 右边新增了侧边栏，如果让方块跟着鼠标跑过去，松手后会留在侧边栏上
+                # （既不在战场上、又还在参战名单里），所以横向必须夹回墙内。
+                球["x"] = min(max(球["x"], 活动范围.left),
+                              max(活动范围.left,
+                                  活动范围.right - 球["hitbox_width"]))
                 return
 
             # 把这一步拆成几个小碎步走：每走一小步就做一次"推开 + 夹回"。
@@ -9427,7 +9790,8 @@ def main():
             鼠标x, 鼠标y = (鼠标位置 if 鼠标位置 is not None
                          else 逻辑鼠标位置())
             if editor_mode and drag_template is not None:
-                if 鼠标y < battle_height:   # 落点在战斗场景里 → 生成新方块
+                # 落点在战斗场景里才生成新方块；点进右侧侧边栏不算（松手什么都不发生）。
+                if 鼠标y < battle_height and 鼠标x < battle_width:
                     log("从图鉴拖出新方块「{}」，落点 ({:.0f}, {:.0f})".format(
                         drag_template["id"], 鼠标x, 鼠标y), "操作")
                     # AI 日志：E 行 SPAWN = 从图鉴拖出新方块（紧跟一条 B 行说明它是谁）
@@ -9470,7 +9834,8 @@ def main():
                 被拖动的球, 显示坐标的球, accum_time, \
                 rope_editor_active, rope_mode, selected_rope_id, \
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
-                rope_warning_timer, battle_record_hint_text, battle_record_hint_timer
+                rope_warning_timer, battle_record_hint_text, battle_record_hint_timer, \
+                sidebar_scroll, sidebar_drag
             # ---- 1. 双击参战名单，重新创建所有方块 ----
             # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
             battle_record_end("整局重置")
@@ -9506,6 +9871,9 @@ def main():
             drag_template = None     # 没在拖图鉴方块了
             被拖动的球 = None         # 战场上的方块也不拖了
             显示坐标的球 = None       # 右上角的坐标显示消失
+            # 侧边栏回到最上面，并结束可能还在进行的滚动拖动。
+            sidebar_scroll = 0.0
+            sidebar_drag = None
             # 也退出"创建绳子"界面并清除连接状态
             rope_editor_active = False
             rope_mode = None
@@ -9611,13 +9979,16 @@ def main():
 
             这里的坐标/字号仍然是“超采样画布”的数值（和原来 ptext.draw
             传的一样），只是去掉 surf；真正绘制时统一换算成窗口坐标。
+            可选参数 clip：一个画布坐标矩形，表示“这段文字只显示在这个范围里”
+            （侧边栏滚动时用它把滚出内容区的字裁掉）。
             """
             kwargs.pop("surf", None)   # 不再画到超采样画布上
-            screen_text_queue.append((text, kwargs))
+            clip_rect = kwargs.pop("clip", None)
+            screen_text_queue.append((text, kwargs, clip_rect))
 
         def flush_screen_text():
             """把队列里的文字按“实际窗口分辨率”画到 screen 上。"""
-            for text, kwargs in screen_text_queue:
+            for text, kwargs, clip_rect in screen_text_queue:
                 # 字号换算：画布字号 ÷ superscale × 屏幕缩放 = 实际显示字号。
                 if "fontsize" in kwargs:
                     kwargs["fontsize"] = (
@@ -9639,7 +10010,20 @@ def main():
                 for key in ("top", "centery", "bottom"):
                     if key in kwargs:
                         kwargs[key] = kwargs[key] / superscale * window_scale_y
+                # 有 clip 的文字（侧边栏内容）：换算成窗口坐标后临时裁剪，
+                # 画完立刻恢复，避免影响后面不带 clip 的文字（按钮、胜利文字等）。
+                screen_clip = None
+                if clip_rect is not None:
+                    clip_in_window = pygame.Rect(
+                        int(round(clip_rect[0] / superscale * window_scale_x)),
+                        int(round(clip_rect[1] / superscale * window_scale_y)),
+                        int(round(clip_rect[2] / superscale * window_scale_x)),
+                        int(round(clip_rect[3] / superscale * window_scale_y)))
+                    screen_clip = clip_in_window.clip(screen.get_rect())
+                    screen.set_clip(screen_clip)
                 ptext.draw(text, surf=screen, **kwargs)
+                if screen_clip is not None:
+                    screen.set_clip(None)
 
         # ---------- 第九步：进入主循环（游戏一直在这里转圈） ----------
         # 主循环里做的事：
@@ -9724,6 +10108,14 @@ def main():
                 if battle_record_hint_timer <= 0:
                     battle_record_hint_text = ""
 
+            # --- 侧边栏：每帧重新排一次阵营名单，并更新可滚动范围 ---
+            # 这样编辑器里增删方块、按 A~D/Q 改阵营、战斗中阵亡，名单都会立刻更新。
+            # 注意要在"处理鼠标事件"之前算好：滚轮/拖动时用的就是这一帧的范围。
+            sidebar_sections, sidebar_content_height = build_sidebar_sections()
+            sidebar_max_scroll = max(0.0,
+                                     sidebar_content_height - sidebar_view_rect.height)
+            sidebar_scroll = min(max(sidebar_scroll, 0.0), sidebar_max_scroll)
+
             # --- 处理事件：鼠标点击、关闭窗口 ---
             # 先假设鼠标不在判定区里（每帧重新判断）
             鼠标在判定区 = False
@@ -9735,6 +10127,22 @@ def main():
                                   pygame.MOUSEBUTTONUP):
                     event.pos = (event.pos[0] * 鼠标比例x,
                                  event.pos[1] * 鼠标比例y)
+                # ---- 侧边栏拖动：按住内容区上下拖 / 按住滚动条滑块拖 ----
+                # 这两件事和后面的"拖动方块、点按钮"完全独立，所以单独处理，
+                # 处理完不再进入下面的事件判断链（用 continue 跳过这一条事件）。
+                if event.type == pygame.MOUSEMOTION and sidebar_drag is not None:
+                    drag_dy = event.pos[1] - sidebar_drag["start_y"]
+                    if sidebar_drag["mode"] == "content":
+                        # 拖内容：鼠标往下拖 = 内容跟着往下走 = 滚动量变小。
+                        sidebar_scroll = sidebar_drag["start_scroll"] - drag_dy
+                    else:
+                        # 拖滑块：按滑块能移动的距离，把拖动像素换算成滚动量。
+                        travel = max(1.0, sidebar_scrollbar_track_rect.height
+                                     - sidebar_scrollbar_thumb_rect.height)
+                        sidebar_scroll = (sidebar_drag["start_scroll"]
+                                          + drag_dy * sidebar_max_scroll / travel)
+                    sidebar_scroll = min(max(sidebar_scroll, 0.0), sidebar_max_scroll)
+                    continue
                 if event.type == pygame.QUIT:   # 用户点了窗口的叉号
                     running = False             # 退出主循环
                     log("玩家点了窗口右上角的叉号，准备退出", "操作")
@@ -9771,12 +10179,54 @@ def main():
                                     set_ball_team(hover_ball, None)
                                 log("编队：{} 离开队伍".format(
                                     hover_ball["display_name"]), "操作")
+                elif event.type == pygame.MOUSEWHEEL:
+                    # ---- 鼠标滚轮：指在侧边栏上时上下滚动名单 ----
+                    # MOUSEWHEEL 事件本身不带可靠的鼠标坐标，这里读当前鼠标位置
+                    # 换算成逻辑坐标。event.y > 0 = 向上滚，所以滚动量要减。
+                    wheel_x, wheel_y = 逻辑鼠标位置()
+                    if (sidebar_rect.collidepoint((wheel_x, wheel_y))
+                            and sidebar_max_scroll > 0):
+                        sidebar_scroll -= event.y * config.SIDEBAR_SCROLL_STEP
+                        sidebar_scroll = min(max(sidebar_scroll, 0.0),
+                                             sidebar_max_scroll)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    # ---- 侧边栏：按住内容区或滚动条滑块开始拖动 ----
+                    # 点在侧边栏上时，后面的按钮/方块判定全部跳过（侧边栏不参与战斗）。
+                    if sidebar_rect.collidepoint(event.pos):
+                        if sidebar_max_scroll > 0:
+                            if sidebar_scrollbar_thumb_rect.collidepoint(event.pos):
+                                sidebar_drag = {
+                                    "mode": "thumb",
+                                    "start_y": event.pos[1],
+                                    "start_scroll": sidebar_scroll,
+                                }
+                            elif sidebar_scrollbar_track_rect.collidepoint(event.pos):
+                                # 点滚动条空白轨道：先把滑块中心跳到点击位置，再开始拖。
+                                travel = max(1.0, sidebar_scrollbar_track_rect.height
+                                             - sidebar_scrollbar_thumb_rect.height)
+                                click_offset = (event.pos[1]
+                                                - sidebar_scrollbar_track_rect.y
+                                                - sidebar_scrollbar_thumb_rect.height / 2)
+                                sidebar_scroll = (click_offset / travel
+                                                  * sidebar_max_scroll)
+                                sidebar_scroll = min(max(sidebar_scroll, 0.0),
+                                                     sidebar_max_scroll)
+                                sidebar_drag = {
+                                    "mode": "thumb",
+                                    "start_y": event.pos[1],
+                                    "start_scroll": sidebar_scroll,
+                                }
+                            elif sidebar_view_rect.collidepoint(event.pos):
+                                sidebar_drag = {
+                                    "mode": "content",
+                                    "start_y": event.pos[1],
+                                    "start_scroll": sidebar_scroll,
+                                }
                     # ---- 处理"重置按钮" ----
                     # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
                     # 点一下 = 整局回到"刚打开游戏"的样子，窗口不关闭。
                     # 图鉴编辑器/绳子编辑器打开时不显示这个按钮，点了也不算。
-                    if (not editor_mode and not rope_editor_active
+                    elif (not editor_mode and not rope_editor_active
                             and reset_button_rect.collidepoint(event.pos)):
                         reset_game()
                     # ---- 处理"暂停按钮" ----
@@ -9973,8 +10423,15 @@ def main():
                     # 用事件自带的坐标（而不是 pygame.mouse.get_pos()）：
                     # 真实鼠标操作两者一样，但这样逻辑也不依赖全局鼠标状态，
                     # 测试时直接给事件坐标就能精确模拟"在哪松手"。
-                    handle_drag_release(event.pos)
+                    if sidebar_drag is not None:
+                        # 侧边栏拖动结束：只清拖动状态，不碰战场上的方块。
+                        sidebar_drag = None
+                    else:
+                        handle_drag_release(event.pos)
 
+            # 保险：侧边栏拖动时如果没收到松开事件，只要左键实际已松开就结束拖动。
+            if sidebar_drag is not None and not pygame.mouse.get_pressed()[0]:
+                sidebar_drag = None
             # 保险：万一鼠标松开事件没收到（比如在窗口外面松开的），
             # 只要左键实际已经松开，就自动结束拖动（编辑器里照样按松手位置
             # 决定"生成/回收/停在原地"，见 handle_drag_release），
@@ -10748,7 +11205,7 @@ def main():
                 timer_margin_px = config.TIMER_MARGIN * superscale
                 timer_box_w = timer_img.get_width() + 2 * timer_gap_px
                 timer_box_h = timer_img.get_height() + 2 * timer_gap_px
-                timer_box_x = window_size[0] * superscale - timer_margin_px - timer_box_w
+                timer_box_x = battle_width * superscale - timer_margin_px - timer_box_w
                 timer_box_y = battle_height * superscale + timer_margin_px
                 pygame.draw.rect(internal_screen, config.TIMER_BG_COLOR,
                                  (timer_box_x, timer_box_y, timer_box_w, timer_box_h))
@@ -10918,12 +11375,12 @@ def main():
                     #    以前 ROPE_EDITOR_HINT_TEXT 这个配置项根本没被用到，
                     #    改它没有任何效果、界面上也少了一句引导（检查报告 L16）。
                     queue_screen_text(config.ROPE_SELECT_HINT_TEXT,
-                               center=(window_size[0] * superscale / 2, 32 * superscale),
+                               center=(battle_width * superscale / 2, 32 * superscale),
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
                                bold=True, color=config.ROPE_HINT_COLOR,
                                owidth=2, ocolor=(255, 255, 255))
                     queue_screen_text(config.ROPE_EDITOR_HINT_TEXT,
-                               midbottom=(window_size[0] * superscale / 2,
+                               midbottom=(battle_width * superscale / 2,
                                           window_size[1] * superscale - 6 * superscale),
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
                                bold=True, color=config.ROPE_HINT_COLOR)
@@ -10933,7 +11390,7 @@ def main():
                     if selected_rope_id in config.ROPE_DEFS:
                         selected_name = config.ROPE_DEFS[selected_rope_id]["display_name"]
                     queue_screen_text("已选择绳子：" + selected_name,
-                               midtop=(window_size[0] * superscale / 2,
+                               midtop=(battle_width * superscale / 2,
                                        (battle_height + 70) * superscale),
                                fontsize=config.ROPE_HINT_FONT_SIZE * superscale,
                                bold=True, color=config.ROPE_HINT_COLOR,
@@ -10982,10 +11439,13 @@ def main():
                                bold=True, color=config.EDITOR_TILE_NAME_COLOR)
                 # 3. 底部操作提示一行字
                 queue_screen_text(config.EDITOR_HINT_TEXT,
-                           midbottom=(window_size[0] * superscale / 2,
+                           midbottom=(battle_width * superscale / 2,
                                       window_size[1] * superscale - 6 * superscale),
                            fontsize=config.EDITOR_HINT_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_HINT_COLOR)
+            # 3.7b 右侧侧边栏（参战名单栏）：无论普通面板、图鉴编辑器还是绳子界面
+            #      都一直显示；它是独立的一列信息，不参与战斗、也不被战斗内容覆盖。
+            draw_sidebar()
             # 3.8 图鉴编辑器里正在拖动的图鉴方块：贴图跟到鼠标上当"预览"，
             #     松手那一刻才真正生成新方块（见 handle_drag_release）。
             if editor_mode and drag_template is not None:
@@ -11026,7 +11486,7 @@ def main():
                 底宽 = 坐标文字图片.get_width() + 16 * superscale
                 底高 = 坐标文字图片.get_height() + 10 * superscale
                 # 放在右上角：右边、上边都留 12 个画布像素的边距
-                底x = window_size[0] * superscale - 12 * superscale - 底宽
+                底x = battle_width * superscale - 12 * superscale - 底宽
                 底y = 12 * superscale
                 pygame.draw.rect(internal_screen, (225, 225, 225), (底x, 底y, 底宽, 底高))
                 # 文字不再直接贴到画布，改为排队在最终窗口上画。
@@ -11055,8 +11515,11 @@ def main():
             if victory_text_image is not None:
                 # 注意：胜利文字画在"窗口原始分辨率"的 screen 上（不是画布），
                 # 因为它在 smoothscale 缩小完成之后才画，不会被覆盖。
+                # 居中位置按"战斗场景"算，不按整个窗口算：右边多了侧边栏，
+                # 如果按整个窗口居中，胜利文字会偏到侧边栏附近去。
                 ptext.draw(victory_text_image[0],
-                           center=(窗口尺寸[0] / 2, 窗口尺寸[1] / 2),
+                           center=(battle_width * window_text_scale / 2,
+                                   窗口尺寸[1] / 2),
                            surf=screen,
                            sysfontname=config.VICTORY_FONT_NAME,
                            fontsize=config.VICTORY_FONT_SIZE * window_text_scale,
@@ -11072,7 +11535,8 @@ def main():
                              if first_rope_ball is None
                              else config.ROPE_CONNECT_SECOND_HINT_TEXT)
                 ptext.draw(hint_text,
-                           center=(窗口尺寸[0] / 2, 32 * window_text_scale),
+                           center=(battle_width * window_text_scale / 2,
+                                   32 * window_text_scale),
                            surf=screen,
                            fontsize=config.ROPE_HINT_FONT_SIZE * window_text_scale,
                            bold=True, color=config.ROPE_HINT_COLOR,
@@ -11085,7 +11549,7 @@ def main():
                     warning_screen_y = (rope_warning_ball["y"] + rope_warning_ball["hitbox_height"] / 2.0) * window_scale_y
                     warning_screen_y -= rope_warning_ball["hitbox_height"] * window_scale_y * 0.8
                 else:
-                    warning_screen_x = 窗口尺寸[0] / 2
+                    warning_screen_x = battle_width * window_scale_x / 2
                     warning_screen_y = 84
                 # 提示文字默认画在"刚点的那个方块"上方一点。但方块又大又靠边时
                 # （例如 250 像素高的靶子贴着上墙），这个位置会跑到窗口外面，
@@ -11109,7 +11573,8 @@ def main():
                 warning_min_x = warning_half_width + config.ROPE_WARNING_EDGE_MARGIN
                 warning_min_y = max(warning_half_height + config.ROPE_WARNING_EDGE_MARGIN,
                                     warning_half_height + config.ROPE_WARNING_TOP_Y)
-                warning_max_x = max(warning_min_x, 窗口尺寸[0] - warning_min_x)
+                warning_max_x = max(warning_min_x,
+                                    battle_width * window_scale_x - warning_min_x)
                 warning_max_y = max(warning_min_y, 窗口尺寸[1] - warning_min_y)
                 warning_screen_x = min(max(warning_screen_x, warning_min_x), warning_max_x)
                 warning_screen_y = min(max(warning_screen_y, warning_min_y), warning_max_y)

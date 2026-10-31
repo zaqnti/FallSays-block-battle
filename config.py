@@ -605,6 +605,56 @@ SUPERSCALE = 2  # 超采样倍数（整数）：2 = 平滑；4 = 更平滑但更
 # ---------- 面板（下方基地）设置 ----------
 PANEL_BG_COLOR = (200, 200, 200)  # 面板底色（R,G,B）
 
+# ---------- 右侧侧边栏（参战名单栏）设置 ----------
+# 侧边栏 = 窗口最右边一整列：最上面是固定标题栏（现在只显示"面板"两个字），
+# 下面的内容区可以用鼠标滚轮或按住拖动上下滚动。窗口总宽 = 战斗场景宽 + 这里。
+SIDEBAR_WIDTH = 260  # 侧边栏宽度（像素）
+SIDEBAR_BG_COLOR = (242, 245, 249)  # 侧边栏底色（R,G,B）
+SIDEBAR_BORDER_COLOR = (150, 155, 162)  # 侧边栏与战斗场景之间的分隔线颜色
+SIDEBAR_BORDER_WIDTH = 2  # 分隔线粗细（像素）
+
+SIDEBAR_HEADER_HEIGHT = 56  # 顶部固定标题栏高度（像素，滚动时这一栏不动）
+SIDEBAR_HEADER_BG_COLOR = (224, 230, 238)  # 标题栏底色
+SIDEBAR_HEADER_TEXT = "面板"  # 标题栏左侧文字（这一栏留给以后扩展，现在只写这两个字）
+SIDEBAR_HEADER_FONT_SIZE = 24  # 标题栏文字字号
+SIDEBAR_HEADER_TEXT_COLOR = (40, 44, 50)  # 标题栏文字颜色
+SIDEBAR_HEADER_PADDING_LEFT = 18  # 标题栏文字离左侧的距离（像素）
+SIDEBAR_HEADER_BORDER_COLOR = (170, 176, 184)  # 标题栏底部横线颜色
+SIDEBAR_HEADER_BORDER_WIDTH = 2  # 标题栏底部横线粗细（像素）
+
+SIDEBAR_CONTENT_MARGIN = 12  # 内容区离侧边栏四边的留白（像素）
+SIDEBAR_SECTION_GAP = 14  # 两个阵营卡片之间的空隙（像素，就是"每个阵营之间空一行"）
+SIDEBAR_CARD_BG_COLOR = (255, 255, 255)  # 阵营卡片底色
+SIDEBAR_CARD_BORDER_COLOR = (205, 210, 216)  # 阵营卡片边框颜色
+SIDEBAR_CARD_BORDER_WIDTH = 1  # 阵营卡片边框粗细（像素）
+SIDEBAR_CARD_RADIUS = 8  # 阵营卡片圆角半径（像素）
+SIDEBAR_CARD_PADDING = 10  # 卡片内边距（像素）
+SIDEBAR_CARD_TEXT_INDENT = 16  # 卡片内文字离左边的额外缩进（给阵营颜色小圆点留位置，像素）
+SIDEBAR_ACCENT_WIDTH = 4  # 卡片左侧阵营颜色竖条宽度（像素）
+SIDEBAR_FACTION_FONT_SIZE = 18  # 阵营标题字号
+SIDEBAR_FACTION_LINE_HEIGHT = 26  # 阵营标题行高（像素）
+SIDEBAR_BLOCK_FONT_SIZE = 17  # 方块名字字号
+SIDEBAR_BLOCK_LINE_HEIGHT = 24  # 方块名字行高（像素）
+SIDEBAR_UNIT_GAP = 4  # 同一阵营里两个方块之间的空隙（像素）
+SIDEBAR_HEADER_UNIT_GAP = 6  # 阵营标题和第一个方块之间的空隙（像素）
+SIDEBAR_TEXT_COLOR = (42, 45, 50)  # 阵营标题文字颜色
+SIDEBAR_UNIT_TEXT_COLOR = (62, 66, 72)  # 方块名字文字颜色
+SIDEBAR_EMPTY_TEXT = "暂无参战方块"  # 场上一个方块都没有时显示的提示
+SIDEBAR_EMPTY_TEXT_COLOR = (135, 140, 146)  # 空提示文字颜色
+SIDEBAR_EMPTY_FONT_SIZE = 17  # 空提示文字字号
+SIDEBAR_NEUTRAL_TITLE = "无阵营单位："  # 无阵营分组标题（有阵营的写"阵营：A"这种）
+SIDEBAR_NEUTRAL_COLOR = (125, 130, 136)  # 无阵营分组的圆点/竖条颜色
+SIDEBAR_HIDDEN_FACTION_COLOR = (150, 100, 195)  # 隐藏电极阵营的圆点/竖条颜色
+
+SIDEBAR_SCROLL_STEP = 44  # 鼠标滚轮滚一格滚动的距离（像素）
+SIDEBAR_SCROLLBAR_WIDTH = 8  # 右侧滚动条宽度（像素）
+SIDEBAR_SCROLLBAR_GAP = 4  # 滚动条与内容卡片之间的空隙（像素）
+SIDEBAR_SCROLLBAR_MARGIN = 6  # 滚动条离侧边栏上下右边的距离（像素）
+SIDEBAR_SCROLLBAR_MIN_THUMB = 28  # 滚动条滑块最小高度（像素）
+SIDEBAR_SCROLLBAR_TRACK_COLOR = (214, 219, 225)  # 滚动条轨道颜色
+SIDEBAR_SCROLLBAR_THUMB_COLOR = (150, 158, 166)  # 滚动条滑块颜色
+SIDEBAR_SCROLLBAR_THUMB_HOVER_COLOR = (118, 128, 140)  # 鼠标指向滑块时的颜色
+
 # ---------- 面板："作战记录"按钮设置 ----------
 BATTLE_RECORD_BUTTON_TEXT = "记录本次作战"  # 未开始记录时的按钮文字
 BATTLE_RECORD_MARK_BUTTON_TEXT = "标记当前时刻"  # 记录中的按钮文字
