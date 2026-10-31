@@ -670,10 +670,96 @@ def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
     sys.__excepthook__(exc_type, exc_value, exc_traceback)      # Python 原本的报错处理，保持不变
 
 
+# ---------- 游戏外文件夹（玩家数据） ----------
+# 用途：每次启动时检查系统的"文档"文件夹里有没有游戏专用文件夹（名字在 config.py 的
+# GAME_DATA_DIR_NAME，默认 BlockBattle），没有就创建一个。这个文件夹以后用来存
+# 玩家数据等"游戏外文件"；现在只负责把文件夹准备好，还没有任何实际读写。
+# 路径存进这个模块变量：以后真要读写玩家数据时，直接读它，不用再算一遍。
+_GAME_DATA_DIR = ""
+
+
+def _documents_folder_path():
+    """
+    取 Windows 系统的"文档"文件夹完整路径（不是猜的，是问系统要的）。
+
+    为什么不用 os.path.expanduser("~") + "Documents" 硬拼：
+    玩家的"文档"有可能被 OneDrive 等功能挪到别的盘或别的目录，
+    硬拼出来的地址可能根本不存在。这里先调用 Windows 自带的
+    SHGetFolderPathW（CSIDL_PERSONAL = 5）问系统要真正的"文档"位置；
+    问不到时才退回"%USERPROFILE%\Documents"。
+
+    返回：文档文件夹路径（可能不存在）；都取不到时返回空文字。
+    """
+    try:
+        buffer = ctypes.create_unicode_buffer(1024)
+        # CSIDL_PERSONAL = 5 就是"我的文档"；返回 0 = 调用成功
+        result = ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer)
+        if result == 0 and buffer.value:
+            return buffer.value
+    except Exception:
+        # 极少数环境没有这个系统接口：不报错，下面用备用办法
+        pass
+    try:
+        fallback = os.path.join(os.path.expanduser("~"), "Documents")
+        return fallback if fallback else ""
+    except Exception:
+        return ""
+
+
+def ensure_game_data_folder():
+    """
+    每次启动时调用：检查"文档"里有没有游戏专用文件夹，没有就创建一个。
+
+    做的事：
+        1. 问系统要"文档"文件夹的位置（见 _documents_folder_path）；
+        2. 拼出目标文件夹 = 文档 + config.GAME_DATA_DIR_NAME（默认 BlockBattle）；
+        3. 文件夹不存在就创建（已经存在时什么都不做，不会清空里面任何东西）；
+        4. 把完整路径存进 _GAME_DATA_DIR，并写一行启动日志/控制台提示。
+
+    失败时（没有权限、磁盘满、"文档"不存在又建不出来……）只打印一句中文提示，
+    游戏照常运行，绝不因为"游戏外文件夹"建不起来就开不了游戏。
+    返回：文件夹的完整路径；失败时返回空文字。
+    """
+    global _GAME_DATA_DIR
+    try:
+        dir_name = str(config.GAME_DATA_DIR_NAME).strip()
+        if not dir_name:
+            raise ValueError("config.GAME_DATA_DIR_NAME 不能为空")
+    except (AttributeError, ValueError) as error:
+        # config.py 里这一行被删掉/写错时，给清楚的中文提示，不要直接崩在启动阶段
+        print("警告：config.py 里的\"游戏外文件夹设置\"不完整（{}），"
+              "本次不会创建游戏外文件夹。".format(error))
+        _GAME_DATA_DIR = ""
+        return ""
+    try:
+        documents = _documents_folder_path()
+        if not documents:
+            raise OSError("找不到系统的\"文档\"文件夹")
+        target = os.path.join(documents, dir_name)
+        existed = os.path.isdir(target)      # 先记下：是本来就有，还是这次新建的
+        # exist_ok=True：文件夹已经存在时什么都不做，不会动里面的文件
+        os.makedirs(target, exist_ok=True)
+    except Exception as error:
+        _GAME_DATA_DIR = ""
+        print("警告：无法创建游戏外文件夹（{}），游戏照常运行。".format(error))
+        log("游戏外文件夹创建失败：{}".format(error), "错误")
+        return ""
+    _GAME_DATA_DIR = target
+    if existed:
+        log("游戏外文件夹：已存在 {}".format(target), "启动")
+    else:
+        log("游戏外文件夹：已创建 {}".format(target), "启动")
+    # 控制台也打一行：双击启动时黑窗口会被藏起来，但用命令行/自测运行时能看到
+    print("游戏外文件夹：{}（{}）".format(target, "已存在" if existed else "已创建"))
+    return target
+
+
 # 程序一启动就开始记日志（这一行在模块加载时执行，比 main() 还早），
 # 并把"没人接住的错误"也接到日志里。
 start_run_log()
 sys.excepthook = _log_uncaught_exception
+# 每次启动都检查/创建"游戏外文件夹"（玩家数据以后的存放位置）。
+ensure_game_data_folder()
 
 
 # ---------- AI 运行日志（便捷语言 v2，给"查看项目的 AI"读） ----------
