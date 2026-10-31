@@ -517,6 +517,45 @@ STATUS_DEFS = {
     },
 }
 
+# ---------- tag 中文名（界面显示用，和 机制约定/tag与标签.md 的对照表保持一致） ----------
+# 代码里仍然只认英文 tag id；这里只负责把 id 翻成玩家看得懂的中文。
+TAG_DISPLAY_NAMES = {
+    "fire": "火焰",
+    "ice": "冰",
+    "lightning": "雷电",
+    "electric": "电",
+    "burn": "烧伤",
+    "freeze": "冰冻",
+    "damage": "伤害",
+    "control": "控制",
+    "debuff": "负面",
+    "buff": "正面强化",
+    "heal": "回复",
+    "life": "生命",
+    "defense": "防御",
+    "dodge": "闪避",
+    "immunity": "免疫",
+    "resist": "减伤",
+    "charge": "充能",
+    "summon": "生成",
+    "zone": "地面区域",
+    "projectile": "飞行物",
+    "grow": "长大",
+    "team_bonus": "阵营增益",
+    "upgrade": "升级",
+    "generator": "产能",
+    "sustain": "持续回复",
+    "defensive": "防御向",
+    "restriction": "佩戴限制",
+    "basic": "基础",
+    "training": "训练",
+    "controller": "控制型",
+    "burner": "灼烧型",
+    "summoner": "召唤型",
+    "support": "辅助",
+    "ranged": "远程",
+}
+
 # ---------- buff栏（状态图标栏）设置 ----------
 BUFFBAR_ENABLED = True  # 是否显示 buff 栏
 BUFFBAR_ROWS = 3  # 总排数（每排 BUFFBAR_COLUMNS 格）
@@ -625,7 +664,7 @@ SIDEBAR_HEADER_BORDER_WIDTH = 2  # 标题栏底部横线粗细（像素）
 SIDEBAR_CONTENT_MARGIN = 12  # 内容区离侧边栏四边的留白（像素）
 SIDEBAR_SECTION_GAP = 14  # 两个阵营卡片之间的空隙（像素，就是"每个阵营之间空一行"）
 
-# "当前方块：▼"折叠标题行（在顶部"面板"栏下面、名单卡片上面，固定不动）
+# "当前方块：▼"折叠标题行（在顶部"面板"栏下面、内容区上面，固定不动）
 SIDEBAR_TOGGLE_ROW_HEIGHT = 34  # 标题行高度（像素）
 SIDEBAR_TOGGLE_TEXT = "当前方块："  # 标题行文字（三角形单独画在它右边）
 SIDEBAR_TOGGLE_FONT_SIZE = 17  # 标题行文字字号
@@ -637,7 +676,21 @@ SIDEBAR_TOGGLE_TRIANGLE_SIZE = 7  # 三角形半宽（像素；越大三角形�
 SIDEBAR_TOGGLE_TRIANGLE_GAP = 4  # 三角形与"当前方块："文字的间距（像素）
 SIDEBAR_TOGGLE_BORDER_COLOR = (200, 206, 214)  # 标题行底部细线颜色
 SIDEBAR_TOGGLE_BORDER_WIDTH = 1  # 标题行底部细线粗细（像素）
-SIDEBAR_ROSTER_DEFAULT_EXPANDED = True  # 打开游戏/重置时名单默认展开（False = 默认收起，只显示标题行）
+SIDEBAR_DETAIL_DEFAULT_EXPANDED = True  # 打开游戏/重置时“当前方块”详情默认展开（False = 默认收起，只显示标题行）
+
+# "当前方块"详情卡片（点战场里的方块后，在折叠标题行下面显示它的状态）
+SIDEBAR_DETAIL_TITLE_FONT_SIZE = 18  # 方块名字字号
+SIDEBAR_DETAIL_FONT_SIZE = 15  # 属性/技能/buff/标签文字字号
+SIDEBAR_DETAIL_LINE_HEIGHT = 21  # 属性行行高（像素）
+SIDEBAR_DETAIL_TITLE_LINE_HEIGHT = 24  # 方块名字行高（像素）
+SIDEBAR_DETAIL_SECTION_GAP = 6  # 属性组（技能/buff/标签）之间的空隙（像素）
+SIDEBAR_DETAIL_ITEM_GAP = 4  # 同一组里每行之间的空隙（像素）
+SIDEBAR_DETAIL_HINT_TEXT = "战斗开始后点击方块查看"  # 还没选方块时的提示
+SIDEBAR_DETAIL_HINT_COLOR = (135, 140, 146)  # 提示文字颜色
+SIDEBAR_DETAIL_EMPTY_TEXT = "无"  # 技能/buff/标签为空时显示的字
+SIDEBAR_DETAIL_EMPTY_COLOR = (150, 155, 162)  # 空内容文字颜色
+SIDEBAR_SELECTED_OUTLINE_COLOR = (255, 215, 70)  # 被选中方块外圈的黄色描边颜色
+SIDEBAR_SELECTED_OUTLINE_WIDTH = 3  # 选中描边粗细（像素）
 SIDEBAR_CARD_BG_COLOR = (255, 255, 255)  # 阵营卡片底色
 SIDEBAR_CARD_BORDER_COLOR = (205, 210, 216)  # 阵营卡片边框颜色
 SIDEBAR_CARD_BORDER_WIDTH = 1  # 阵营卡片边框粗细（像素）

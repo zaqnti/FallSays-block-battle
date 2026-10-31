@@ -20,7 +20,8 @@
        和"面板：创建绳子按钮（绳子连接编辑器）设置"里调。
        窗口最右边还有一整列"侧边栏"（参战名单栏，宽在 config.SIDEBAR_WIDTH 里调）：
        最上面一栏固定显示"面板"两个字（留给以后扩展），下面按阵营分组列出参战方块；
-       名单上方有"当前方块：▼"折叠标题行，点一下收起名单（三角形变▲）、再点展开；
+       名单上方有"当前方块：▼"折叠标题行：战斗开始后点战场里的方块，
+       详情卡显示它的生命、攻击、移速、技能、buff、标签等状态；点标题行收起/展开。
        可以用鼠标滚轮或按住拖动上下滚动（细则见 机制约定/界面与显示.md）。
     2. 平台上有参战名单里的若干个初始方块（名单在 main() 里，格式见 help.md）。
     3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
@@ -5987,15 +5988,20 @@ def main():
             battle_width, 0, sidebar_width, window_size[1])
         sidebar_header_rect = pygame.Rect(
             battle_width, 0, sidebar_width, config.SIDEBAR_HEADER_HEIGHT)
-        # "当前方块：▼"折叠标题行：在"面板"标题栏下面、名单内容上面，
-        # 固定不动；点它展开/收起下面的方块名单。
+        # "当前方块：▼"折叠标题行：在"面板"标题栏下面、内容区上面，
+        # 固定不动；点它展开/收起下面"当前方块"的详情卡片。
         sidebar_toggle_rect = pygame.Rect(
             battle_width, config.SIDEBAR_HEADER_HEIGHT,
             sidebar_width, config.SIDEBAR_TOGGLE_ROW_HEIGHT)
-        # 名单当前是否展开（True = 显示方块卡片；False = 只留标题行，内容收起）。
-        # 默认值在 config.SIDEBAR_ROSTER_DEFAULT_EXPANDED 里调（默认 True = 展开，
-        # 和上一版"开局前一直能看到参战方块"的行为保持一致；写 False = 一打开就收起）。
-        sidebar_roster_expanded = config.SIDEBAR_ROSTER_DEFAULT_EXPANDED
+        # "当前方块"详情卡片当前是否展开（True = 显示选中的方块详情；
+        # False = 只留标题行，详情收起；参战名单卡片不受它影响，始终显示）。
+        sidebar_detail_expanded = config.SIDEBAR_DETAIL_DEFAULT_EXPANDED
+        # 当前被玩家选中的方块（None = 还没选）。战斗中点击战场里的方块就会选中它；
+        # 方块阵亡/被回收/重置后自动清空。
+        current_detail_ball = None
+        # 这一帧排好的详情行/高度（由 build_sidebar_detail_layout 每帧生成）。
+        sidebar_detail_lines = []
+        sidebar_detail_height = 0.0
         # 内容区的可视范围（卡片超出这个范围的部分不显示）。
         # 右侧预留出滚动条的位置；即使内容不够长也保留，避免内容变多时卡片宽度突然跳一下。
         sidebar_view_rect = pygame.Rect(
@@ -6050,21 +6056,31 @@ def main():
                 shortened = shortened[:-1]
             return shortened + suffix
 
-        def sidebar_wrap_text(text, font_size, max_width, bold=False, max_lines=2):
+        def sidebar_wrap_text(text, font_size, max_width, bold=False, max_lines=2,
+                              break_anywhere=True, use_cache=True):
             """
             把一段文字按 max_width 自动换行，最多返回 max_lines 行。
             超过 max_lines 时，最后一行截短并加"…"，保证卡片高度不会无限长。
+
+            break_anywhere=True：中文/长名字按单字折行（默认）；
+            break_anywhere=False：只按文字里预先放好的"零宽空格"折行
+            （标签列表用这个，避免把一个词从中间劈开）。
+            use_cache=False：详情卡里的数字每帧都在变，不要进缓存。
             """
             if not text:
                 return [""]
-            cache_key = (text, font_size, max_width, bold, max_lines)
-            cached_lines = sidebar_text_cache.get(cache_key)
-            if cached_lines is not None:
-                return cached_lines
+            cache_key = (text, font_size, max_width, bold, max_lines, break_anywhere)
+            if use_cache:
+                cached_lines = sidebar_text_cache.get(cache_key)
+                if cached_lines is not None:
+                    return cached_lines
             # ptext 默认只在空格/连字符处换行，中文名字没有空格、会整行冲出去。
             # 这里在每两个字符之间插入"零宽空格"（ptext 换行时当断点、绘制时自动去掉），
             # 中文和长英文名就都能按宽度折行了。
-            breakable_text = "\u200B".join(text)
+            if break_anywhere:
+                breakable_text = "\u200B".join(text)
+            else:
+                breakable_text = text
             spans = ptext.layout(
                 breakable_text, pos=(0, 0), width=max_width, fontsize=font_size,
                 bold=bold, align=0, shadow=None, owidth=None)
@@ -6084,8 +6100,309 @@ def main():
                 line_texts = line_texts[:max_lines]
                 line_texts[-1] = sidebar_ellipsize(
                     line_texts[-1], font_size, max_width, bold)
-            sidebar_text_cache[cache_key] = line_texts
+            # 详情里的生命/移速等数字每帧都可能变，键会一直增加；
+            # 缓存太多就整体清空一次，避免打一局时间长了内存一直涨。
+            # 详情卡自己用 use_cache=False，只有阵营/方块名字会进这里。
+            if use_cache:
+                if len(sidebar_text_cache) > 512:
+                    sidebar_text_cache.clear()
+                sidebar_text_cache[cache_key] = line_texts
             return line_texts
+
+        def sidebar_number(value):
+            """侧边栏数字写法：整数不带小数点，有小数最多保留两位。"""
+            if abs(value - round(value)) < 0.005:
+                return str(int(round(value)))
+            text = "{:.2f}".format(value)
+            return text.rstrip("0").rstrip(".")
+
+        def sidebar_signed_number(value):
+            """带正负号的数字（0 返回空串，正数前面补 +）。"""
+            if abs(value) < 0.005:
+                return ""
+            return ("+" if value > 0 else "") + sidebar_number(value)
+
+        def sidebar_percent(fraction):
+            """把 0.26 这类比例写成 +26%（用于百分比加成）。"""
+            percent = fraction * 100.0
+            if abs(percent - round(percent)) < 0.05:
+                return "{:+.0f}%".format(percent)
+            return "{:+.1f}%".format(percent)
+
+        def sidebar_team_text(ball):
+            """方块的阵营文字：A队 / 隐藏电极阵营名 / 无阵营。"""
+            team = ball.get("team")
+            if team is None:
+                return "无阵营"
+            if team in config.TEAM_COLORS:
+                return "{}队".format(team)
+            return (ball.get("electrode_faction_name")
+                    or str(team).split("#", 1)[0])
+
+        def sidebar_ball_color(ball):
+            """方块在侧边栏里用的阵营颜色（标题圆点、详情卡片竖条）。"""
+            if ball is None:
+                return config.SIDEBAR_NEUTRAL_COLOR
+            team = ball.get("team")
+            if team in config.TEAM_COLORS:
+                return config.TEAM_COLORS[team]
+            if team is not None:
+                return config.SIDEBAR_HIDDEN_FACTION_COLOR
+            return config.SIDEBAR_NEUTRAL_COLOR
+
+        def build_sidebar_detail_layout(ball):
+            """
+            生成"当前方块"详情卡片的每一行，并算好卡片总高度。
+
+            返回：(行列表, 总高度)。行列表里每一项要么是
+            {"type": "line", ...}（一行文字），要么是 {"type": "gap", "height": ...}
+            （一个空行/间距）。坐标、字号都是逻辑像素，画的时候再乘 superscale。
+
+            没有选中方块时只返回一句提示；选中方块时按
+            生命 / 护盾 / 攻击 / 移速 / 尺寸 / 质量 / 防御 / 技能 / buff / 标签 的顺序排。
+            """
+            text_width = (sidebar_view_rect.width
+                          - config.SIDEBAR_CARD_PADDING * 2)
+            lines = []
+
+            def add_line(text, font_size, bold=False,
+                         color=config.SIDEBAR_UNIT_TEXT_COLOR,
+                         indent=0, max_lines=2, gap_before=0.0,
+                         break_anywhere=True):
+                """把一段文字按可用宽度折行后追加到行列表里。"""
+                if gap_before > 0:
+                    lines.append({"type": "gap", "height": gap_before})
+                parts = sidebar_wrap_text(
+                    text, font_size, max(20, text_width - indent),
+                    bold=bold, max_lines=max_lines,
+                    break_anywhere=break_anywhere, use_cache=False)
+                line_height = (config.SIDEBAR_DETAIL_TITLE_LINE_HEIGHT
+                               if font_size >= config.SIDEBAR_DETAIL_TITLE_FONT_SIZE
+                               else config.SIDEBAR_DETAIL_LINE_HEIGHT)
+                for part in parts:
+                    lines.append({
+                        "type": "line",
+                        "text": part,
+                        "font_size": font_size,
+                        "bold": bold,
+                        "color": color,
+                        "indent": indent,
+                        "height": line_height,
+                    })
+
+            # ---- 还没选中方块：只显示一句提示 ----
+            if ball is None:
+                add_line(config.SIDEBAR_DETAIL_HINT_TEXT,
+                         config.SIDEBAR_DETAIL_FONT_SIZE,
+                         color=config.SIDEBAR_DETAIL_HINT_COLOR,
+                         max_lines=2)
+                height = (config.SIDEBAR_CARD_PADDING * 2
+                          + sum(item["height"] for item in lines))
+                return lines, height
+
+            data = ball.get("数据") or {}
+            # ---- 标题：方块显示名（阵营） ----
+            add_line("{}（{}）".format(
+                ball.get("display_name", "?"), sidebar_team_text(ball)),
+                config.SIDEBAR_DETAIL_TITLE_FONT_SIZE, bold=True,
+                color=config.SIDEBAR_TEXT_COLOR, max_lines=2)
+
+            # ---- 生命：当前/最大（最大生命有加成时单独一行标出来） ----
+            max_hp_bonus = ball["max_hp"] - data.get("max_hp", ball["max_hp"])
+            add_line("生命：{}/{}".format(
+                sidebar_number(ball["hp"]), sidebar_number(ball["max_hp"])),
+                config.SIDEBAR_DETAIL_FONT_SIZE)
+            if max_hp_bonus > 0.005:
+                add_line("（最大生命 +{}）".format(
+                    sidebar_number(max_hp_bonus)),
+                    config.SIDEBAR_DETAIL_FONT_SIZE, indent=6)
+
+            # ---- 护盾：没有（0）时不写 ----
+            if ball.get("shield", 0.0) > 0.005:
+                add_line("护盾：{}".format(sidebar_number(ball["shield"])),
+                         config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 攻击：最终值（基础值 × 百分比加成之和） ----
+            attack_base = ball.get("attack", data.get("attack", 0.0))
+            charge_attack = (
+                config.STATUS_DEFS["charge_boost"]["attack_bonus"]
+                if has_status(ball, "charge_boost") else 0.0)
+            attack_record = value_bonus_record(ball, "attack")
+            slow_status = get_status(ball, "ice_slow")
+            slow_attack = (slow_status["params"].get("attack_bonus", 0.0)
+                           if slow_status else 0.0)
+            attack_percent = attack_record["standard_bonus"] + slow_attack
+            attack_extra_multiplier = attack_record["extra_bonus"]
+            attack_special_multiplier = 1.0
+            for zone_multiplier in attack_record["special_zones"].values():
+                attack_special_multiplier *= zone_multiplier
+            attack_final_multiplier = attack_record["final_multiplier"]
+            attack_extra_damage = attack_record["extra_damage"]
+            attack_final = current_attack_value(ball)
+            has_attack_bonus = any((
+                abs(charge_attack) > 0.005,
+                abs(attack_percent) > 0.005,
+                abs(attack_extra_multiplier) > 0.005,
+                abs(attack_special_multiplier - 1.0) > 0.005,
+                abs(attack_final_multiplier - 1.0) > 0.005,
+                abs(attack_extra_damage) > 0.005,
+            ))
+            if has_status(ball, "frozen"):
+                add_line("攻击：0（冰冻中）",
+                         config.SIDEBAR_DETAIL_FONT_SIZE)
+            elif has_attack_bonus:
+                attack_flat = attack_base + charge_attack
+                # "吃了各种加成的基础属性"：充能加成是直接加到基础攻击上的固定值，
+                # 这里写成 (7.5+3) 这种样子，能看出加了多少。
+                if abs(charge_attack) > 0.005:
+                    attack_flat_text = "({}+{})".format(
+                        sidebar_number(attack_base),
+                        sidebar_number(charge_attack))
+                else:
+                    attack_flat_text = "({})".format(
+                        sidebar_number(attack_flat))
+                # 百分比部分：所有标准乘区加成先相加（例如 +20% 和 -20% = 1）
+                attack_formula = attack_flat_text
+                if (abs(attack_percent) > 0.005
+                        or abs(attack_extra_multiplier) > 0.005):
+                    factor_text = "1"
+                    factor_text += sidebar_signed_number(attack_extra_multiplier)
+                    factor_text += sidebar_percent(attack_percent)
+                    attack_formula = "{} × ({})".format(
+                        attack_flat_text, factor_text)
+                if abs(attack_special_multiplier - 1.0) > 0.005:
+                    attack_formula += " × {}".format(
+                        sidebar_number(attack_special_multiplier))
+                if abs(attack_final_multiplier - 1.0) > 0.005:
+                    attack_formula += " × {}".format(
+                        sidebar_number(attack_final_multiplier))
+                if abs(attack_extra_damage) > 0.005:
+                    attack_formula += " {}".format(
+                        sidebar_signed_number(attack_extra_damage))
+                if attack_formula == attack_flat_text:
+                    attack_formula = "基础 " + attack_flat_text
+                # 值单独一行、算式单独一行：侧边栏只有 260 宽，挤在一行会把
+                # 最后的反括号挤到下一行，看起来像排版错误。
+                add_line("攻击：{}".format(sidebar_number(attack_final)),
+                         config.SIDEBAR_DETAIL_FONT_SIZE)
+                add_line("（{}）".format(attack_formula),
+                         config.SIDEBAR_DETAIL_FONT_SIZE,
+                         indent=6, max_lines=2)
+            else:
+                add_line("攻击：{}".format(sidebar_number(attack_final)),
+                         config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 移速：当前实际速度（巡航速度有加成时标出来） ----
+            current_speed = math.hypot(ball.get("vx", 0.0), ball.get("vy", 0.0))
+            cruise_base = ball.get("speed", data.get("speed", 0.0))
+            dash_bonus = ball.get("speed_bonus_left", 0.0)
+            charge_speed = (
+                config.STATUS_DEFS["charge_boost"]["speed_bonus"]
+                if has_status(ball, "charge_boost") else 0.0)
+            cruise_total = cruise_base + dash_bonus + charge_speed
+            speed_bonus = cruise_total - data.get("speed", cruise_base)
+            add_line("移速：{}".format(sidebar_number(current_speed)),
+                     config.SIDEBAR_DETAIL_FONT_SIZE)
+            if (abs(speed_bonus) > 0.005
+                    or abs(current_speed - cruise_total) > 0.05):
+                speed_extra = "，+{}".format(sidebar_number(speed_bonus)) \
+                    if abs(speed_bonus) > 0.005 else ""
+                add_line("（巡航 {}{}）".format(
+                    sidebar_number(cruise_total), speed_extra),
+                    config.SIDEBAR_DETAIL_FONT_SIZE, indent=6)
+
+            # ---- 尺寸：当前边长/半径（比图鉴大/小时标出来） ----
+            size_value = ball.get("hitbox_size", data.get("size", 0.0))
+            size_bonus = size_value - data.get("size", size_value)
+            size_text = "尺寸：{}".format(sidebar_number(size_value))
+            if abs(size_bonus) > 0.005:
+                size_text += "（{}）".format(sidebar_signed_number(size_bonus))
+            add_line(size_text, config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 质量：目前只读图鉴的 mass ----
+            add_line("质量：{}".format(sidebar_number(data.get("mass", 0.0))),
+                     config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 防御：没有（0）时不写 ----
+            defense_value = ball.get("defense", 0.0)
+            if defense_value > 0.005:
+                defense_bonus = defense_value - data.get("defense", defense_value)
+                defense_text = "防御：{}".format(sidebar_number(defense_value))
+                if abs(defense_bonus) > 0.005:
+                    defense_text += "（{}）".format(
+                        sidebar_signed_number(defense_bonus))
+                add_line(defense_text, config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 技能：每个技能一行 ----
+            add_line("技能：", config.SIDEBAR_DETAIL_FONT_SIZE, bold=True,
+                     color=config.SIDEBAR_TEXT_COLOR,
+                     gap_before=config.SIDEBAR_DETAIL_SECTION_GAP)
+            skill_ids = ball.get("skill_ids") or []
+            if not skill_ids:
+                add_line("· " + config.SIDEBAR_DETAIL_EMPTY_TEXT,
+                         config.SIDEBAR_DETAIL_FONT_SIZE,
+                         color=config.SIDEBAR_DETAIL_EMPTY_COLOR,
+                         indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+            else:
+                for skill_id in skill_ids:
+                    skill = get_skill(ball, skill_id)
+                    skill_name = (skill.get("display_name")
+                                  if isinstance(skill, dict) else None) or skill_id
+                    add_line("· " + str(skill_name), config.SIDEBAR_DETAIL_FONT_SIZE,
+                             indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+
+            # ---- buff：当前状态（带剩余时间；烧伤显示等级/层数） ----
+            add_line("buff：", config.SIDEBAR_DETAIL_FONT_SIZE, bold=True,
+                     color=config.SIDEBAR_TEXT_COLOR,
+                     gap_before=config.SIDEBAR_DETAIL_SECTION_GAP)
+            statuses = ball.get("statuses") or {}
+            if not statuses:
+                add_line("· " + config.SIDEBAR_DETAIL_EMPTY_TEXT,
+                         config.SIDEBAR_DETAIL_FONT_SIZE,
+                         color=config.SIDEBAR_DETAIL_EMPTY_COLOR,
+                         indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+            else:
+                for status_id, status in statuses.items():
+                    status_name = (status.get("name")
+                                   or config.STATUS_DEFS.get(
+                                       status_id, {}).get("display_name", status_id))
+                    status_extra = ""
+                    if status_id == "burn":
+                        burn_params = status.get("params") or {}
+                        status_extra = "（等级 {}，层数 {}）".format(
+                            sidebar_number(burn_params.get("level", 0)),
+                            sidebar_number(burn_params.get("stacks", 0)))
+                    else:
+                        time_left = status.get("time_left")
+                        if time_left is not None and time_left < 1e8:
+                            status_extra = "（剩余 {} 秒）".format(
+                                sidebar_number(max(0.0, time_left)))
+                    add_line("· " + status_name + status_extra,
+                             config.SIDEBAR_DETAIL_FONT_SIZE,
+                             indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+
+            # ---- 标签：按中文名列出（查不到中文名就显示英文 id） ----
+            add_line("标签：", config.SIDEBAR_DETAIL_FONT_SIZE, bold=True,
+                     color=config.SIDEBAR_TEXT_COLOR,
+                     gap_before=config.SIDEBAR_DETAIL_SECTION_GAP)
+            tag_ids = block_tags(ball)
+            if not tag_ids:
+                add_line("· " + config.SIDEBAR_DETAIL_EMPTY_TEXT,
+                         config.SIDEBAR_DETAIL_FONT_SIZE,
+                         color=config.SIDEBAR_DETAIL_EMPTY_COLOR,
+                         indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+            else:
+                # 标签之间放"零宽空格"作为折行点，但标签内部不折行，
+                # 避免把"减伤"这种词劈成两行。
+                tag_text = "、\u200B".join(
+                    config.TAG_DISPLAY_NAMES.get(tag, tag) for tag in tag_ids)
+                add_line("· " + tag_text, config.SIDEBAR_DETAIL_FONT_SIZE,
+                         indent=6, max_lines=4, break_anywhere=False,
+                         gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+
+            height = (config.SIDEBAR_CARD_PADDING * 2
+                      + sum(item["height"] for item in lines))
+            return lines, height
 
         def build_sidebar_sections():
             """
@@ -6209,7 +6526,7 @@ def main():
                 fontsize=config.SIDEBAR_HEADER_FONT_SIZE * superscale,
                 bold=True, color=config.SIDEBAR_HEADER_TEXT_COLOR)
 
-            # ---- 2.5 "当前方块：▼"折叠标题行（固定不动，点它展开/收起名单） ----
+            # ---- 2.5 "当前方块：▼"折叠标题行（固定不动，点它展开/收起详情） ----
             toggle_hover = sidebar_toggle_rect.collidepoint(逻辑鼠标位置())
             pygame.draw.rect(
                 internal_screen,
@@ -6236,7 +6553,7 @@ def main():
             triangle_cx = (toggle_text_x + toggle_text_width
                            + config.SIDEBAR_TOGGLE_TRIANGLE_GAP + triangle_half)
             triangle_cy = sidebar_toggle_rect.centery
-            if sidebar_roster_expanded:
+            if sidebar_detail_expanded:
                 triangle_points = [
                     (triangle_cx - triangle_half, triangle_cy - triangle_half * 0.55),
                     (triangle_cx + triangle_half, triangle_cy - triangle_half * 0.55),
@@ -6267,21 +6584,69 @@ def main():
             # 背景和圆点、竖条画在画布上，用画布裁剪；文字稍后画在窗口上，
             # 画的时候单独给 queue_screen_text 传 clip，保证同样被裁掉。
             internal_screen.set_clip(view_rect_canvas)
-            if not sidebar_roster_expanded:
-                # 名单收起：内容区保持空白，不显示"暂无参战方块"，
-                # 免得看起来像场上真的没有方块。
-                pass
-            elif not sidebar_sections:
-                # 场上没有方块：在内容区顶部显示一句灰色提示。
+            # 内容从上往下排：先"当前方块"详情卡片（展开时），再阵营名单卡片。
+            # 两者共用同一个 sidebar_scroll，所以是一起滚动的。
+            card_y = sidebar_view_rect.y - sidebar_scroll
+
+            # ---- 3.1 当前方块详情卡片 ----
+            if (sidebar_detail_expanded and sidebar_detail_height > 0
+                    and card_y + sidebar_detail_height >= sidebar_view_rect.y
+                    and card_y <= sidebar_view_rect.bottom):
+                detail_rect_canvas = pygame.Rect(
+                    sidebar_view_rect.x * superscale, card_y * superscale,
+                    sidebar_view_rect.width * superscale,
+                    sidebar_detail_height * superscale)
+                # 白色圆角卡片 + 细边框（和阵营卡片同一套样式）
+                pygame.draw.rect(
+                    internal_screen, config.SIDEBAR_CARD_BG_COLOR,
+                    detail_rect_canvas,
+                    border_radius=int(round(config.SIDEBAR_CARD_RADIUS * superscale)))
+                pygame.draw.rect(
+                    internal_screen, config.SIDEBAR_CARD_BORDER_COLOR,
+                    detail_rect_canvas,
+                    width=max(1, int(round(
+                        config.SIDEBAR_CARD_BORDER_WIDTH * superscale))),
+                    border_radius=int(round(config.SIDEBAR_CARD_RADIUS * superscale)))
+                # 左侧竖条用选中方块的阵营颜色；没选方块时用灰色。
+                detail_color = sidebar_ball_color(current_detail_ball)
+                accent_w = config.SIDEBAR_ACCENT_WIDTH * superscale
+                pygame.draw.rect(
+                    internal_screen, detail_color,
+                    (detail_rect_canvas.x + 1, detail_rect_canvas.y + 1,
+                     accent_w, detail_rect_canvas.height - 2),
+                    border_radius=max(1, int(round(accent_w / 2))))
+                # 逐行画详情文字（坐标、字号仍然是画布像素）。
+                detail_text_x = (detail_rect_canvas.x
+                                 + config.SIDEBAR_CARD_PADDING * superscale)
+                detail_text_y = (detail_rect_canvas.y
+                                 + config.SIDEBAR_CARD_PADDING * superscale)
+                for item in sidebar_detail_lines:
+                    if item["type"] == "gap":
+                        detail_text_y += item["height"] * superscale
+                        continue
+                    queue_screen_text(
+                        item["text"],
+                        topleft=(detail_text_x + item["indent"] * superscale,
+                                 detail_text_y),
+                        fontsize=item["font_size"] * superscale,
+                        bold=item["bold"], color=item["color"],
+                        clip=view_rect_canvas)
+                    detail_text_y += item["height"] * superscale
+                card_y += sidebar_detail_height + config.SIDEBAR_SECTION_GAP
+
+            # ---- 3.2 阵营名单卡片 ----
+            if not sidebar_sections:
+                # 场上没有方块：在详情卡片下面（没有详情就在内容区顶部）
+                # 显示一句灰色提示。
+                hint_y = max(sidebar_view_rect.y + 18, card_y + 18)
                 queue_screen_text(
                     config.SIDEBAR_EMPTY_TEXT,
                     midtop=(sidebar_view_rect.centerx * superscale,
-                            (sidebar_view_rect.y + 18) * superscale),
+                            hint_y * superscale),
                     fontsize=config.SIDEBAR_EMPTY_FONT_SIZE * superscale,
                     bold=False, color=config.SIDEBAR_EMPTY_TEXT_COLOR,
                     clip=view_rect_canvas)
             else:
-                card_y = sidebar_view_rect.y - sidebar_scroll
                 for section in sidebar_sections:
                     card_height = section["height"]
                     # 只画和可视区有交集的卡片（完全滚出去的跳过）。
@@ -9904,7 +10269,8 @@ def main():
                 rope_editor_active, rope_mode, selected_rope_id, \
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
                 rope_warning_timer, battle_record_hint_text, battle_record_hint_timer, \
-                sidebar_scroll, sidebar_drag, sidebar_roster_expanded
+                sidebar_scroll, sidebar_drag, sidebar_detail_expanded, \
+                current_detail_ball
             # ---- 1. 双击参战名单，重新创建所有方块 ----
             # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
             battle_record_end("整局重置")
@@ -9940,10 +10306,11 @@ def main():
             drag_template = None     # 没在拖图鉴方块了
             被拖动的球 = None         # 战场上的方块也不拖了
             显示坐标的球 = None       # 右上角的坐标显示消失
-            # 侧边栏回到最上面、名单恢复默认展开状态，并结束可能还在进行的滚动拖动。
+            # 侧边栏回到最上面、详情恢复默认展开状态，并结束可能还在进行的滚动拖动。
             sidebar_scroll = 0.0
             sidebar_drag = None
-            sidebar_roster_expanded = config.SIDEBAR_ROSTER_DEFAULT_EXPANDED
+            sidebar_detail_expanded = config.SIDEBAR_DETAIL_DEFAULT_EXPANDED
+            current_detail_ball = None
             # 也退出"创建绳子"界面并清除连接状态
             rope_editor_active = False
             rope_mode = None
@@ -10178,14 +10545,22 @@ def main():
                 if battle_record_hint_timer <= 0:
                     battle_record_hint_text = ""
 
-            # --- 侧边栏：每帧重新排一次阵营名单，并更新可滚动范围 ---
-            # 这样编辑器里增删方块、按 A~D/Q 改阵营、战斗中阵亡，名单都会立刻更新。
-            # 注意要在"处理鼠标事件"之前算好：滚轮/拖动时用的就是这一帧的范围。
-            # 名单收起时直接当"没有内容"处理（不再测量文字，省一点性能）。
-            if sidebar_roster_expanded:
-                sidebar_sections, sidebar_content_height = build_sidebar_sections()
+            # --- 侧边栏：每帧重新排一次当前方块详情和阵营名单，并更新可滚动范围 ---
+            # 这样编辑器里增删方块、按 A~D/Q 改阵营、战斗中阵亡，名单都会立刻更新；
+            # 被选中的方块如果已经阵亡/被回收，详情自动清空。
+            if (current_detail_ball is not None
+                    and not any(球 is current_detail_ball for 球 in 小球列表)):
+                current_detail_ball = None
+            if sidebar_detail_expanded:
+                sidebar_detail_lines, sidebar_detail_height = \
+                    build_sidebar_detail_layout(current_detail_ball)
             else:
-                sidebar_sections, sidebar_content_height = [], 0.0
+                sidebar_detail_lines, sidebar_detail_height = [], 0.0
+            sidebar_sections, sidebar_roster_height = build_sidebar_sections()
+            sidebar_content_height = sidebar_roster_height
+            if sidebar_detail_height > 0:
+                sidebar_content_height += (sidebar_detail_height
+                                           + config.SIDEBAR_SECTION_GAP)
             sidebar_max_scroll = max(0.0,
                                      sidebar_content_height - sidebar_view_rect.height)
             sidebar_scroll = min(max(sidebar_scroll, 0.0), sidebar_max_scroll)
@@ -10265,10 +10640,10 @@ def main():
                                              sidebar_max_scroll)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     # ---- 侧边栏：先看是不是点了"当前方块：▼"折叠标题行 ----
-                    # 点标题行 = 展开/收起下面的方块名单；收起后旋转变为▲。
+                    # 点标题行 = 展开/收起下面的"当前方块"详情卡片；收起后旋转变为▲。
                     if sidebar_rect.collidepoint(event.pos):
                         if sidebar_toggle_rect.collidepoint(event.pos):
-                            sidebar_roster_expanded = not sidebar_roster_expanded
+                            sidebar_detail_expanded = not sidebar_detail_expanded
                             sidebar_scroll = 0.0
                             sidebar_drag = None
                         elif sidebar_max_scroll > 0:
@@ -10495,6 +10870,16 @@ def main():
                                     # 没有点中任何方块、并且鼠标点在"开始游戏"判定区里，
                                     # 就开始游戏：文字消失，所有方块获得随机方向开始运动。
                                     start_battle()
+                elif 已开始:
+                    # ---- 战斗开始后：点战场里的方块 = 选中它 ----
+                    # 侧边栏"当前方块"详情卡片会显示它的生命、攻击、技能、buff、标签等；
+                    # 点空地不清空，方便观战时一直盯着同一个方块看。
+                    clicked_ball = 找到被点中的球(event.pos)
+                    if clicked_ball is not None:
+                        current_detail_ball = clicked_ball
+                        sidebar_detail_expanded = True
+                        sidebar_scroll = 0.0
+                        sidebar_drag = None
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     # 松开鼠标左键：结束拖动。编辑器里会根据松手的位置
                     # 决定"生成新方块 / 回收方块 / 只是停下来"（见 handle_drag_release）。
@@ -10800,6 +11185,27 @@ def main():
                 if 球["team_ring"] is not None:
                     internal_screen.blit(球["team_ring"],
                                          (球["x"] * superscale, 球["y"] * superscale))
+                # 被玩家选中查看详情的方块：画一圈黄色外框，方便在战场上认出来。
+                # （只是显示层，不改变碰撞箱、不掉血、不影响战斗。）
+                if 球 is current_detail_ball:
+                    outline_px = max(1, int(round(
+                        config.SIDEBAR_SELECTED_OUTLINE_WIDTH * superscale)))
+                    if 球.get("hitbox_type") == "circle":
+                        circle_center = (
+                            (球["x"] + 球["hitbox_size"]) * superscale,
+                            (球["y"] + 球["hitbox_size"]) * superscale)
+                        pygame.draw.circle(
+                            internal_screen, config.SIDEBAR_SELECTED_OUTLINE_COLOR,
+                            circle_center,
+                            max(1, int(round(球["hitbox_size"] * superscale))),
+                            outline_px)
+                    else:
+                        pygame.draw.rect(
+                            internal_screen, config.SIDEBAR_SELECTED_OUTLINE_COLOR,
+                            (球["x"] * superscale, 球["y"] * superscale,
+                             球["hitbox_width"] * superscale,
+                             球["hitbox_height"] * superscale),
+                            outline_px)
                 # buff栏不在这里画：整体移到"墙壁的上面一层"单独画
                 # （见后面"画 buff栏"的部分，保证 buff 图标永远在墙壁之上）。
                 # 带着"冰冻"状态的方块：在方块上画两个小数字（只在被冻住时显示）：
