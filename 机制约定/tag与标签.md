@@ -13,6 +13,7 @@
 - 唯一入口：查询走 `has_tag(方块或 id, tag)`，批量检索走 `find_balls_with_tag(方块列表, tag)`；合并规则只在 `skill_tags()` / `block_tags()` 里写，禁止另写一套。
 - 禁止事项：tag 只能用小写英文字母、数字、下划线，必须以小写字母开头，最长 32 个字符；中文、大写、空格启动报中文错。tag 本身不产生战斗效果。触发条件用 `ttag`，不要用 `tag`；没有“带有某某 tag”的文字说明时不要写 ttag。
 - 怎么测：`runtime\python.exe 主程序.py --selftest`；想看某个方块的自动 tag，调用 `block_tags("block_fire")`。
+- 界面显示：侧边栏“当前方块”详情的“标签”一栏用 `config.TAG_DISPLAY_NAMES` 把 tag id 翻成中文；新增/删除 tag 时同步本表与这个字典。
 
 ## tag 中文名 ↔ 代码名（文字规范）
 
