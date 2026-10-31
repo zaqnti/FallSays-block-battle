@@ -624,6 +624,20 @@ SIDEBAR_HEADER_BORDER_WIDTH = 2  # 标题栏底部横线粗细（像素）
 
 SIDEBAR_CONTENT_MARGIN = 12  # 内容区离侧边栏四边的留白（像素）
 SIDEBAR_SECTION_GAP = 14  # 两个阵营卡片之间的空隙（像素，就是"每个阵营之间空一行"）
+
+# "当前方块：▼"折叠标题行（在顶部"面板"栏下面、名单卡片上面，固定不动）
+SIDEBAR_TOGGLE_ROW_HEIGHT = 34  # 标题行高度（像素）
+SIDEBAR_TOGGLE_TEXT = "当前方块："  # 标题行文字（三角形单独画在它右边）
+SIDEBAR_TOGGLE_FONT_SIZE = 17  # 标题行文字字号
+SIDEBAR_TOGGLE_TEXT_COLOR = (55, 60, 66)  # 标题行文字颜色
+SIDEBAR_TOGGLE_BG_COLOR = (236, 240, 245)  # 标题行底色
+SIDEBAR_TOGGLE_HOVER_COLOR = (225, 232, 241)  # 鼠标指上去时标题行底色
+SIDEBAR_TOGGLE_TRIANGLE_COLOR = (80, 88, 98)  # 三角形颜色
+SIDEBAR_TOGGLE_TRIANGLE_SIZE = 7  # 三角形半宽（像素；越大三角形越大）
+SIDEBAR_TOGGLE_TRIANGLE_GAP = 4  # 三角形与"当前方块："文字的间距（像素）
+SIDEBAR_TOGGLE_BORDER_COLOR = (200, 206, 214)  # 标题行底部细线颜色
+SIDEBAR_TOGGLE_BORDER_WIDTH = 1  # 标题行底部细线粗细（像素）
+SIDEBAR_ROSTER_DEFAULT_EXPANDED = True  # 打开游戏/重置时名单默认展开（False = 默认收起，只显示标题行）
 SIDEBAR_CARD_BG_COLOR = (255, 255, 255)  # 阵营卡片底色
 SIDEBAR_CARD_BORDER_COLOR = (205, 210, 216)  # 阵营卡片边框颜色
 SIDEBAR_CARD_BORDER_WIDTH = 1  # 阵营卡片边框粗细（像素）

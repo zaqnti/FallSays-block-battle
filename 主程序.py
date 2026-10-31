@@ -19,7 +19,8 @@
        "面板：创建方块按钮（图鉴编辑器）设置"、"面板：作战记录按钮设置"
        和"面板：创建绳子按钮（绳子连接编辑器）设置"里调。
        窗口最右边还有一整列"侧边栏"（参战名单栏，宽在 config.SIDEBAR_WIDTH 里调）：
-       最上面一栏固定显示"面板"两个字（留给以后扩展），下面按阵营分组列出参战方块，
+       最上面一栏固定显示"面板"两个字（留给以后扩展），下面按阵营分组列出参战方块；
+       名单上方有"当前方块：▼"折叠标题行，点一下收起名单（三角形变▲）、再点展开；
        可以用鼠标滚轮或按住拖动上下滚动（细则见 机制约定/界面与显示.md）。
     2. 平台上有参战名单里的若干个初始方块（名单在 main() 里，格式见 help.md）。
     3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
@@ -5986,22 +5987,35 @@ def main():
             battle_width, 0, sidebar_width, window_size[1])
         sidebar_header_rect = pygame.Rect(
             battle_width, 0, sidebar_width, config.SIDEBAR_HEADER_HEIGHT)
+        # "当前方块：▼"折叠标题行：在"面板"标题栏下面、名单内容上面，
+        # 固定不动；点它展开/收起下面的方块名单。
+        sidebar_toggle_rect = pygame.Rect(
+            battle_width, config.SIDEBAR_HEADER_HEIGHT,
+            sidebar_width, config.SIDEBAR_TOGGLE_ROW_HEIGHT)
+        # 名单当前是否展开（True = 显示方块卡片；False = 只留标题行，内容收起）。
+        # 默认值在 config.SIDEBAR_ROSTER_DEFAULT_EXPANDED 里调（默认 True = 展开，
+        # 和上一版"开局前一直能看到参战方块"的行为保持一致；写 False = 一打开就收起）。
+        sidebar_roster_expanded = config.SIDEBAR_ROSTER_DEFAULT_EXPANDED
         # 内容区的可视范围（卡片超出这个范围的部分不显示）。
         # 右侧预留出滚动条的位置；即使内容不够长也保留，避免内容变多时卡片宽度突然跳一下。
         sidebar_view_rect = pygame.Rect(
             battle_width + config.SIDEBAR_CONTENT_MARGIN,
-            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_CONTENT_MARGIN,
+            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_TOGGLE_ROW_HEIGHT
+            + config.SIDEBAR_CONTENT_MARGIN,
             sidebar_width - config.SIDEBAR_CONTENT_MARGIN * 2
             - config.SIDEBAR_SCROLLBAR_WIDTH - config.SIDEBAR_SCROLLBAR_GAP,
             window_size[1] - config.SIDEBAR_HEADER_HEIGHT
+            - config.SIDEBAR_TOGGLE_ROW_HEIGHT
             - config.SIDEBAR_CONTENT_MARGIN * 2)
         # 滚动条轨道（固定不动）；滑块位置每帧根据当前滚动量重算。
         sidebar_scrollbar_track_rect = pygame.Rect(
             battle_width + sidebar_width - config.SIDEBAR_SCROLLBAR_MARGIN
             - config.SIDEBAR_SCROLLBAR_WIDTH,
-            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_SCROLLBAR_MARGIN,
+            config.SIDEBAR_HEADER_HEIGHT + config.SIDEBAR_TOGGLE_ROW_HEIGHT
+            + config.SIDEBAR_SCROLLBAR_MARGIN,
             config.SIDEBAR_SCROLLBAR_WIDTH,
             window_size[1] - config.SIDEBAR_HEADER_HEIGHT
+            - config.SIDEBAR_TOGGLE_ROW_HEIGHT
             - config.SIDEBAR_SCROLLBAR_MARGIN * 2)
         sidebar_scrollbar_thumb_rect = pygame.Rect(0, 0, 0, 0)
         # 当前滚动量（像素，0 = 最上面）、可滚动的最大值、内容总高度。
@@ -6195,6 +6209,57 @@ def main():
                 fontsize=config.SIDEBAR_HEADER_FONT_SIZE * superscale,
                 bold=True, color=config.SIDEBAR_HEADER_TEXT_COLOR)
 
+            # ---- 2.5 "当前方块：▼"折叠标题行（固定不动，点它展开/收起名单） ----
+            toggle_hover = sidebar_toggle_rect.collidepoint(逻辑鼠标位置())
+            pygame.draw.rect(
+                internal_screen,
+                config.SIDEBAR_TOGGLE_HOVER_COLOR if toggle_hover
+                else config.SIDEBAR_TOGGLE_BG_COLOR,
+                (sidebar_toggle_rect.x * superscale,
+                 sidebar_toggle_rect.y * superscale,
+                 sidebar_toggle_rect.width * superscale,
+                 sidebar_toggle_rect.height * superscale))
+            toggle_text = config.SIDEBAR_TOGGLE_TEXT
+            toggle_font_size = config.SIDEBAR_TOGGLE_FONT_SIZE
+            toggle_text_width = sidebar_measure_width(
+                toggle_text, toggle_font_size, bold=True)
+            toggle_text_x = battle_width + config.SIDEBAR_HEADER_PADDING_LEFT
+            queue_screen_text(
+                toggle_text,
+                midleft=(toggle_text_x * superscale,
+                         sidebar_toggle_rect.centery * superscale),
+                fontsize=toggle_font_size * superscale,
+                bold=True, color=config.SIDEBAR_TOGGLE_TEXT_COLOR)
+            # 三角形单独用多边形画（不依赖字体里有没有 ▼/▲ 字形）：
+            # 展开时朝下（▼，表示内容在下面）；收起时朝上（▲）。
+            triangle_half = config.SIDEBAR_TOGGLE_TRIANGLE_SIZE
+            triangle_cx = (toggle_text_x + toggle_text_width
+                           + config.SIDEBAR_TOGGLE_TRIANGLE_GAP + triangle_half)
+            triangle_cy = sidebar_toggle_rect.centery
+            if sidebar_roster_expanded:
+                triangle_points = [
+                    (triangle_cx - triangle_half, triangle_cy - triangle_half * 0.55),
+                    (triangle_cx + triangle_half, triangle_cy - triangle_half * 0.55),
+                    (triangle_cx, triangle_cy + triangle_half * 0.75),
+                ]
+            else:
+                triangle_points = [
+                    (triangle_cx - triangle_half, triangle_cy + triangle_half * 0.55),
+                    (triangle_cx + triangle_half, triangle_cy + triangle_half * 0.55),
+                    (triangle_cx, triangle_cy - triangle_half * 0.75),
+                ]
+            pygame.draw.polygon(
+                internal_screen, config.SIDEBAR_TOGGLE_TRIANGLE_COLOR,
+                [(x * superscale, y * superscale) for x, y in triangle_points])
+            # 标题行底部一条细线，把标题和下面的卡片分开。
+            pygame.draw.rect(
+                internal_screen, config.SIDEBAR_TOGGLE_BORDER_COLOR,
+                (sidebar_toggle_rect.x * superscale,
+                 (sidebar_toggle_rect.bottom
+                  - config.SIDEBAR_TOGGLE_BORDER_WIDTH) * superscale,
+                 sidebar_toggle_rect.width * superscale,
+                 config.SIDEBAR_TOGGLE_BORDER_WIDTH * superscale))
+
             # ---- 3. 内容区：卡片从 sidebar_scroll 处开始往上卷 ----
             view_rect_canvas = pygame.Rect(
                 sidebar_view_rect.x * superscale, sidebar_view_rect.y * superscale,
@@ -6202,7 +6267,11 @@ def main():
             # 背景和圆点、竖条画在画布上，用画布裁剪；文字稍后画在窗口上，
             # 画的时候单独给 queue_screen_text 传 clip，保证同样被裁掉。
             internal_screen.set_clip(view_rect_canvas)
-            if not sidebar_sections:
+            if not sidebar_roster_expanded:
+                # 名单收起：内容区保持空白，不显示"暂无参战方块"，
+                # 免得看起来像场上真的没有方块。
+                pass
+            elif not sidebar_sections:
                 # 场上没有方块：在内容区顶部显示一句灰色提示。
                 queue_screen_text(
                     config.SIDEBAR_EMPTY_TEXT,
@@ -9835,7 +9904,7 @@ def main():
                 rope_editor_active, rope_mode, selected_rope_id, \
                 first_rope_ball, rope_warning_text, rope_warning_ball, \
                 rope_warning_timer, battle_record_hint_text, battle_record_hint_timer, \
-                sidebar_scroll, sidebar_drag
+                sidebar_scroll, sidebar_drag, sidebar_roster_expanded
             # ---- 1. 双击参战名单，重新创建所有方块 ----
             # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
             battle_record_end("整局重置")
@@ -9871,9 +9940,10 @@ def main():
             drag_template = None     # 没在拖图鉴方块了
             被拖动的球 = None         # 战场上的方块也不拖了
             显示坐标的球 = None       # 右上角的坐标显示消失
-            # 侧边栏回到最上面，并结束可能还在进行的滚动拖动。
+            # 侧边栏回到最上面、名单恢复默认展开状态，并结束可能还在进行的滚动拖动。
             sidebar_scroll = 0.0
             sidebar_drag = None
+            sidebar_roster_expanded = config.SIDEBAR_ROSTER_DEFAULT_EXPANDED
             # 也退出"创建绳子"界面并清除连接状态
             rope_editor_active = False
             rope_mode = None
@@ -10111,7 +10181,11 @@ def main():
             # --- 侧边栏：每帧重新排一次阵营名单，并更新可滚动范围 ---
             # 这样编辑器里增删方块、按 A~D/Q 改阵营、战斗中阵亡，名单都会立刻更新。
             # 注意要在"处理鼠标事件"之前算好：滚轮/拖动时用的就是这一帧的范围。
-            sidebar_sections, sidebar_content_height = build_sidebar_sections()
+            # 名单收起时直接当"没有内容"处理（不再测量文字，省一点性能）。
+            if sidebar_roster_expanded:
+                sidebar_sections, sidebar_content_height = build_sidebar_sections()
+            else:
+                sidebar_sections, sidebar_content_height = [], 0.0
             sidebar_max_scroll = max(0.0,
                                      sidebar_content_height - sidebar_view_rect.height)
             sidebar_scroll = min(max(sidebar_scroll, 0.0), sidebar_max_scroll)
@@ -10190,10 +10264,14 @@ def main():
                         sidebar_scroll = min(max(sidebar_scroll, 0.0),
                                              sidebar_max_scroll)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    # ---- 侧边栏：按住内容区或滚动条滑块开始拖动 ----
-                    # 点在侧边栏上时，后面的按钮/方块判定全部跳过（侧边栏不参与战斗）。
+                    # ---- 侧边栏：先看是不是点了"当前方块：▼"折叠标题行 ----
+                    # 点标题行 = 展开/收起下面的方块名单；收起后旋转变为▲。
                     if sidebar_rect.collidepoint(event.pos):
-                        if sidebar_max_scroll > 0:
+                        if sidebar_toggle_rect.collidepoint(event.pos):
+                            sidebar_roster_expanded = not sidebar_roster_expanded
+                            sidebar_scroll = 0.0
+                            sidebar_drag = None
+                        elif sidebar_max_scroll > 0:
                             if sidebar_scrollbar_thumb_rect.collidepoint(event.pos):
                                 sidebar_drag = {
                                     "mode": "thumb",
