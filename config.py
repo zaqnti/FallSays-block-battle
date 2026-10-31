@@ -671,6 +671,69 @@ FLAME_UPGRADE = [
 # ---------- 超采样倍数 ----------
 SUPERSCALE = 2  # 超采样倍数（整数）：2 = 平滑；4 = 更平滑但更吃性能；1 = 关闭
 
+# ---------- 游戏主界面（打开游戏时的第一个画面）设置 ----------
+# 打开游戏先显示一张"游戏主界面"（铺满整个窗口，包括平时的战斗场景、面板和侧边栏），
+# 上面有大标题和按钮；点最大的那个"自定义模式"按钮才进入原来的编辑/对战界面。
+# 对局中随时可以点面板左上角的"主界面"按钮回来（当前阵容保留，再点自定义模式接着玩）。
+MAIN_MENU_BG_TOP_COLOR = (34, 46, 68)  # 主界面背景渐变的上方颜色（R,G,B）
+MAIN_MENU_BG_BOTTOM_COLOR = (92, 118, 156)  # 主界面背景渐变的下方颜色（R,G,B）
+MAIN_MENU_TITLE_TEXT = "方块战斗"  # 主界面大标题文字
+MAIN_MENU_TITLE_FONT_SIZE = 92  # 大标题字号（数字越大字越大）
+MAIN_MENU_TITLE_COLOR = (255, 255, 255)  # 大标题文字颜色
+MAIN_MENU_TITLE_CENTER_Y = 250  # 大标题中心离窗口顶端的距离（像素）
+MAIN_MENU_TITLE_SHADOW = (1.5, 1.5)  # 大标题阴影偏移（相对字号）；None = 不要阴影
+MAIN_MENU_SUBTITLE_TEXT = "自动对战模拟器"  # 大标题下面的一行小字
+MAIN_MENU_SUBTITLE_FONT_SIZE = 26  # 小字字号
+MAIN_MENU_SUBTITLE_COLOR = (205, 220, 240)  # 小字颜色
+MAIN_MENU_SUBTITLE_CENTER_Y = 332  # 小字中心离窗口顶端的距离（像素）
+
+CUSTOM_MODE_BUTTON_TEXT = "自定义模式"  # 主界面正中间那个大按钮的文字
+CUSTOM_MODE_BUTTON_WIDTH = 340  # 按钮宽度（像素）
+CUSTOM_MODE_BUTTON_HEIGHT = 86  # 按钮高度（像素）
+CUSTOM_MODE_BUTTON_CENTER_Y = 500  # 按钮中心离窗口顶端的距离（像素）
+CUSTOM_MODE_BUTTON_FONT_SIZE = 38  # 按钮文字字号
+CUSTOM_MODE_BUTTON_COLOR = (245, 190, 95)  # 按钮平时底色
+CUSTOM_MODE_BUTTON_HOVER_COLOR = (255, 212, 125)  # 鼠标指到按钮上时的底色
+CUSTOM_MODE_BUTTON_BORDER_COLOR = (110, 75, 20)  # 按钮边框颜色
+CUSTOM_MODE_BUTTON_BORDER_WIDTH = 3  # 按钮边框粗细（像素）
+CUSTOM_MODE_BUTTON_TEXT_COLOR = (45, 30, 5)  # 按钮文字颜色
+CUSTOM_MODE_BUTTON_RADIUS = 14  # 按钮圆角半径（像素；0 = 直角）
+
+MAIN_MENU_TIPS_TEXT = "进入后可以自由放置方块、编辑阵容"  # 大按钮下面的一行提示
+MAIN_MENU_TIPS_FONT_SIZE = 20  # 提示文字字号
+MAIN_MENU_TIPS_COLOR = (215, 228, 245)  # 提示文字颜色
+MAIN_MENU_TIPS_CENTER_Y = 582  # 提示文字中心离窗口顶端的距离（像素）
+
+QUIT_BUTTON_TEXT = "退出游戏"  # 主界面下方"退出游戏"按钮的文字
+QUIT_BUTTON_WIDTH = 180  # 按钮宽度（像素）
+QUIT_BUTTON_HEIGHT = 48  # 按钮高度（像素）
+QUIT_BUTTON_CENTER_Y = 668  # 按钮中心离窗口顶端的距离（像素）
+QUIT_BUTTON_FONT_SIZE = 22  # 按钮文字字号
+QUIT_BUTTON_COLOR = (70, 82, 100)  # 按钮平时底色
+QUIT_BUTTON_HOVER_COLOR = (98, 114, 138)  # 鼠标指到按钮上时的底色
+QUIT_BUTTON_BORDER_COLOR = (150, 165, 185)  # 按钮边框颜色
+QUIT_BUTTON_BORDER_WIDTH = 2  # 按钮边框粗细（像素）
+QUIT_BUTTON_TEXT_COLOR = (232, 240, 250)  # 按钮文字颜色
+QUIT_BUTTON_RADIUS = 10  # 按钮圆角半径（像素；0 = 直角）
+
+MAIN_MENU_HINT_TEXT = "按 ESC 键也可以退出游戏"  # 主界面最底下一行小字
+MAIN_MENU_HINT_FONT_SIZE = 18  # 小字字号
+MAIN_MENU_HINT_COLOR = (170, 186, 208)  # 小字颜色
+MAIN_MENU_HINT_BOTTOM_MARGIN = 30  # 小字离窗口底边的距离（像素）
+
+# 面板左上角的"主界面"按钮（在暂停/返回按钮右边；点它回到游戏主界面，当前阵容保留）
+MAIN_MENU_HOME_BUTTON_TEXT = "主界面"  # 按钮文字
+MAIN_MENU_HOME_BUTTON_WIDTH = 96  # 按钮宽度（像素）
+MAIN_MENU_HOME_BUTTON_HEIGHT = 44  # 按钮高度（像素）
+MAIN_MENU_HOME_BUTTON_MARGIN = 16  # 按钮离面板上边的距离（像素，和暂停按钮对齐）
+MAIN_MENU_HOME_BUTTON_GAP = 12  # 按钮与左边暂停/返回按钮之间的空隙（像素）
+MAIN_MENU_HOME_BUTTON_FONT_SIZE = 20  # 按钮字号
+MAIN_MENU_HOME_BUTTON_COLOR = (120, 160, 210)  # 按钮平时底色
+MAIN_MENU_HOME_BUTTON_HOVER_COLOR = (100, 140, 195)  # 鼠标指到按钮上时的底色
+MAIN_MENU_HOME_BUTTON_BORDER_COLOR = (40, 55, 80)  # 按钮边框颜色
+MAIN_MENU_HOME_BUTTON_BORDER_WIDTH = 1.0  # 按钮边框粗细（像素）
+MAIN_MENU_HOME_BUTTON_TEXT_COLOR = (20, 28, 42)  # 按钮文字颜色
+
 # ---------- 面板（下方基地）设置 ----------
 PANEL_BG_COLOR = (200, 200, 200)  # 面板底色（R,G,B）
 

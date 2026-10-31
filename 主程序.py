@@ -4516,6 +4516,37 @@ def format_battle_time(total_seconds):
     return "{:02d}:{:05.2f}".format(minutes, seconds)
 
 
+def build_main_menu_background(width_px, height_px):
+    """
+    生成"游戏主界面"的背景图片：一张从上到下的渐变图（上深下浅）。
+
+    为什么单独做一张图、只生成一次：主界面每帧都要铺满整个窗口，
+    如果每帧都逐行算颜色会很浪费；渐变颜色只和窗口大小有关，
+    所以在进主循环之前生成一次，之后每帧直接贴上去就行。
+
+    参数：
+        width_px  —— 背景图宽度（画布像素，已经乘过超采样倍数）
+        height_px —— 背景图高度（画布像素，已经乘过超采样倍数）
+    返回：一张和画布同样大小的 pygame.Surface。
+    """
+    # 先只做一列（宽 1 像素）从上到下的渐变，再横向拉伸成整张图：
+    # 比逐个像素画整张图快得多，颜色过渡也很平滑。
+    column = pygame.Surface((1, max(1, height_px)))
+    top = config.MAIN_MENU_BG_TOP_COLOR
+    bottom = config.MAIN_MENU_BG_BOTTOM_COLOR
+    last_y = max(1, height_px - 1)
+    for y in range(height_px):
+        # t = 0 在最上面、t = 1 在最下面，按 t 从"上方颜色"渐变到"下方颜色"
+        t = y / last_y
+        color = (
+            int(round(top[0] + (bottom[0] - top[0]) * t)),
+            int(round(top[1] + (bottom[1] - top[1]) * t)),
+            int(round(top[2] + (bottom[2] - top[2]) * t)),
+        )
+        column.set_at((0, y), color)
+    return pygame.transform.smoothscale(column, (max(1, width_px), max(1, height_px)))
+
+
 def main():
     """
     游戏主函数：程序真正干活的地方都从这里开始。
@@ -6054,6 +6085,34 @@ def main():
         # 名单每帧重建，但名字/阵营很少变；没有缓存时每帧都要重新测量每个名字，
         # 方块一多就会明显拖慢帧率（实测 49 个方块时掉到约 15 FPS）。
         sidebar_text_cache = {}
+
+        # ---------- 第八点六八步：准备"游戏主界面"的状态 ----------
+        # 打开游戏先显示"游戏主界面"（一张铺满整个窗口的画面），
+        # 上面有"自定义模式"（进入原来的编辑/对战界面）和"退出游戏"两个按钮。
+        # 进入对局后，面板左上角的"主界面"按钮可以随时回到这里；
+        # 回去只是把对局"冻"在原地，当前阵容、位置、队伍都保留，
+        # 再点一次"自定义模式"就接着玩（不会重置这一局）。
+        main_menu_active = True
+        # 主界面上两个按钮的判定区/绘制区（窗口逻辑坐标）：
+        # 水平居中、竖直位置和大小全部读 config.py 的"游戏主界面设置"。
+        custom_mode_button_rect = pygame.Rect(
+            (window_size[0] - config.CUSTOM_MODE_BUTTON_WIDTH) // 2,
+            config.CUSTOM_MODE_BUTTON_CENTER_Y - config.CUSTOM_MODE_BUTTON_HEIGHT // 2,
+            config.CUSTOM_MODE_BUTTON_WIDTH,
+            config.CUSTOM_MODE_BUTTON_HEIGHT)
+        quit_button_rect = pygame.Rect(
+            (window_size[0] - config.QUIT_BUTTON_WIDTH) // 2,
+            config.QUIT_BUTTON_CENTER_Y - config.QUIT_BUTTON_HEIGHT // 2,
+            config.QUIT_BUTTON_WIDTH,
+            config.QUIT_BUTTON_HEIGHT)
+        # 面板左上角的"主界面"按钮：放在暂停/返回按钮的右边，高度和暂停按钮对齐。
+        # 普通界面、图鉴编辑器、绳子编辑器里都显示，点了都回主界面。
+        home_button_rect = pygame.Rect(
+            config.MAIN_MENU_HOME_BUTTON_MARGIN + config.PAUSE_BUTTON_WIDTH
+            + config.MAIN_MENU_HOME_BUTTON_GAP,
+            battle_height + config.MAIN_MENU_HOME_BUTTON_MARGIN,
+            config.MAIN_MENU_HOME_BUTTON_WIDTH,
+            config.MAIN_MENU_HOME_BUTTON_HEIGHT)
 
         def sidebar_measure_width(text, font_size, bold=False):
             """量一行文字有多宽（逻辑像素），用于判断要不要换行。"""
@@ -10605,6 +10664,127 @@ def main():
                 if screen_clip is not None:
                     screen.set_clip(None)
 
+        # ---------- 方案B：游戏主界面 ----------
+        # 主界面的背景（渐变图）只生成一次，之后每帧直接贴到画布上。
+        main_menu_background = build_main_menu_background(
+            internal_screen.get_width(), internal_screen.get_height())
+
+        def draw_main_menu():
+            """
+            把"游戏主界面"画到超采样画布上（文字照旧进队列，最后统一画到窗口）。
+
+            主界面盖住整个窗口：平时的战斗场景、面板、侧边栏在它显示期间都看不见。
+            画面内容：渐变背景 + 大标题 + 一行小字 + "自定义模式"大按钮
+            （鼠标指上去会变色）+ 一行提示 + "退出游戏"按钮 + 最底下的 ESC 提示。
+            """
+            internal_screen.blit(main_menu_background, (0, 0))
+            # 标题、小字、提示都按"整个窗口"水平居中（不是按战斗场景）。
+            menu_center_x = window_size[0] * superscale / 2
+            queue_screen_text(
+                config.MAIN_MENU_TITLE_TEXT,
+                center=(menu_center_x,
+                        config.MAIN_MENU_TITLE_CENTER_Y * superscale),
+                fontsize=config.MAIN_MENU_TITLE_FONT_SIZE * superscale,
+                bold=True, color=config.MAIN_MENU_TITLE_COLOR,
+                shadow=config.MAIN_MENU_TITLE_SHADOW, scolor=(10, 14, 22))
+            queue_screen_text(
+                config.MAIN_MENU_SUBTITLE_TEXT,
+                center=(menu_center_x,
+                        config.MAIN_MENU_SUBTITLE_CENTER_Y * superscale),
+                fontsize=config.MAIN_MENU_SUBTITLE_FONT_SIZE * superscale,
+                bold=False, color=config.MAIN_MENU_SUBTITLE_COLOR)
+            # 鼠标现在是不是指在按钮上（决定按钮用平时色还是悬停色）。
+            menu_mouse = 逻辑鼠标位置()
+            # ---- "自定义模式"大按钮（主界面上唯一的主动作） ----
+            custom_hover = custom_mode_button_rect.collidepoint(menu_mouse)
+            custom_rect_canvas = (
+                int(round(custom_mode_button_rect.x * superscale)),
+                int(round(custom_mode_button_rect.y * superscale)),
+                int(round(custom_mode_button_rect.width * superscale)),
+                int(round(custom_mode_button_rect.height * superscale)))
+            custom_radius = max(0, int(round(
+                config.CUSTOM_MODE_BUTTON_RADIUS * superscale)))
+            pygame.draw.rect(
+                internal_screen,
+                (config.CUSTOM_MODE_BUTTON_HOVER_COLOR if custom_hover
+                 else config.CUSTOM_MODE_BUTTON_COLOR),
+                custom_rect_canvas, border_radius=custom_radius)
+            pygame.draw.rect(
+                internal_screen, config.CUSTOM_MODE_BUTTON_BORDER_COLOR,
+                custom_rect_canvas,
+                max(1, int(round(config.CUSTOM_MODE_BUTTON_BORDER_WIDTH * superscale))),
+                border_radius=custom_radius)
+            queue_screen_text(
+                config.CUSTOM_MODE_BUTTON_TEXT,
+                center=(custom_rect_canvas[0] + custom_rect_canvas[2] / 2,
+                        custom_rect_canvas[1] + custom_rect_canvas[3] / 2),
+                fontsize=config.CUSTOM_MODE_BUTTON_FONT_SIZE * superscale,
+                bold=True, color=config.CUSTOM_MODE_BUTTON_TEXT_COLOR)
+            # 大按钮下面的一行提示：告诉玩家点进去之后能做什么。
+            queue_screen_text(
+                config.MAIN_MENU_TIPS_TEXT,
+                center=(menu_center_x,
+                        config.MAIN_MENU_TIPS_CENTER_Y * superscale),
+                fontsize=config.MAIN_MENU_TIPS_FONT_SIZE * superscale,
+                bold=False, color=config.MAIN_MENU_TIPS_COLOR)
+            # ---- "退出游戏"按钮 ----
+            quit_hover = quit_button_rect.collidepoint(menu_mouse)
+            quit_rect_canvas = (
+                int(round(quit_button_rect.x * superscale)),
+                int(round(quit_button_rect.y * superscale)),
+                int(round(quit_button_rect.width * superscale)),
+                int(round(quit_button_rect.height * superscale)))
+            quit_radius = max(0, int(round(config.QUIT_BUTTON_RADIUS * superscale)))
+            pygame.draw.rect(
+                internal_screen,
+                (config.QUIT_BUTTON_HOVER_COLOR if quit_hover
+                 else config.QUIT_BUTTON_COLOR),
+                quit_rect_canvas, border_radius=quit_radius)
+            pygame.draw.rect(
+                internal_screen, config.QUIT_BUTTON_BORDER_COLOR, quit_rect_canvas,
+                max(1, int(round(config.QUIT_BUTTON_BORDER_WIDTH * superscale))),
+                border_radius=quit_radius)
+            queue_screen_text(
+                config.QUIT_BUTTON_TEXT,
+                center=(quit_rect_canvas[0] + quit_rect_canvas[2] / 2,
+                        quit_rect_canvas[1] + quit_rect_canvas[3] / 2),
+                fontsize=config.QUIT_BUTTON_FONT_SIZE * superscale,
+                bold=True, color=config.QUIT_BUTTON_TEXT_COLOR)
+            # ---- 最底下的一行小字：按 ESC 也能退出 ----
+            queue_screen_text(
+                config.MAIN_MENU_HINT_TEXT,
+                midbottom=(menu_center_x,
+                           (window_size[1] - config.MAIN_MENU_HINT_BOTTOM_MARGIN)
+                           * superscale),
+                fontsize=config.MAIN_MENU_HINT_FONT_SIZE * superscale,
+                bold=False, color=config.MAIN_MENU_HINT_COLOR)
+
+        def enter_main_menu():
+            """
+            回到"游戏主界面"（对局里点面板左上角的"主界面"按钮时调用）。
+
+            只切换界面，不动这一局的任何数据：方块位置、队伍、血量、计时器
+            全都原样保留（主界面显示期间物理不跑，等于整局冻结），
+            所以再点一次"自定义模式"就能接着玩。
+            顺手结束可能还在进行的拖动，避免松开鼠标时在看不见的战场里乱动。
+            """
+            nonlocal main_menu_active, 被拖动的球, drag_template, sidebar_drag
+            main_menu_active = True
+            被拖动的球 = None
+            drag_template = None
+            sidebar_drag = None
+            log("回到游戏主界面（再点\"自定义模式\"可以接着玩）", "操作")
+            # AI 日志：E 行 MENU_ON = 回到主界面
+            ai_log("E", "MENU_ON")
+
+        def leave_main_menu():
+            """点主界面"自定义模式"：隐藏主界面，显示原来的编辑/对战界面。"""
+            nonlocal main_menu_active
+            main_menu_active = False
+            log("进入自定义模式（原来的编辑/对战界面）", "操作")
+            # AI 日志：E 行 MENU_OFF = 离开主界面
+            ai_log("E", "MENU_OFF")
+
         # ---------- 第九步：进入主循环（游戏一直在这里转圈） ----------
         # 主循环里做的事：
         #   1. 处理鼠标和关闭窗口事件
@@ -10635,9 +10815,11 @@ def main():
             程序退出前，以及运行中每 config.AI_LOG_STATE_SECONDS 秒一次。
             没开 AI 日志时 ai_log_runtime_state 自己会立刻返回，这里不用再判断。
             """
-            # 阶段（phase）：编辑器 > 绳子界面 > 已结束 > 战斗中 > 等待开始
-            # （编辑器/绳子界面只在开局前出现，所以先判断它们）
-            if editor_mode:
+            # 阶段（phase）：主界面 > 编辑器 > 绳子界面 > 已结束 > 战斗中 > 等待开始
+            # （主界面盖住整个游戏，编辑器/绳子界面只在开局前出现，所以先判断它们）
+            if main_menu_active:
+                phase = "menu"
+            elif editor_mode:
                 phase = "editor"
             elif rope_editor_active:
                 phase = "rope_editor"
@@ -10653,8 +10835,9 @@ def main():
                 小球列表, rope_list, fire_zone_list,
                 charge_ball_list, electric_ball_list)
 
-        log("进入主循环：目标 {} FPS，物理步长 {:.4f} 秒，等待玩家点\"开始游戏\"".format(
+        log("进入主循环：目标 {} FPS，物理步长 {:.4f} 秒，等待玩家在主界面点\"自定义模式\"".format(
             FPS, fixed_dt), "启动")
+        log("显示游戏主界面：点\"自定义模式\"进入编辑/对战界面，点\"退出游戏\"关闭游戏", "启动")
         # AI 日志：进主循环前先记一份"等待开始"的完整状态，
         # 这样哪怕一局很短（比如自测 1 秒就退出），日志里也能看到当时的全部数值。
         write_ai_state_snapshot()
@@ -10665,6 +10848,58 @@ def main():
             # 把本帧耗时（秒）攒进 累积时间，最多攒 0.05 秒，
             # 防止电脑卡顿一下之后，物理一口气补太多步、方块瞬间猛跳。
             frame_dt = min(frame_ms / 1000.0, max_accum)
+
+            # ---------- 游戏主界面：打开游戏后先停在这里 ----------
+            # 主界面显示期间：只处理"点按钮 / 关窗口 / ESC"三种事件，
+            # 物理、计时器、拖动、侧边栏等全部跳过（整局冻结在原地），
+            # 所以从对局里点"主界面"回去、再点"自定义模式"可以接着玩。
+            if main_menu_active:
+                log_frame_total += 1   # 主界面的帧也算进"一共画了多少帧"
+                for event in pygame.event.get():
+                    # 窗口可能是缩小显示的：鼠标坐标先乘回逻辑坐标，
+                    # 和下面正式对局的事件处理用同一套换算。
+                    if event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN,
+                                      pygame.MOUSEBUTTONUP):
+                        event.pos = (event.pos[0] * 鼠标比例x,
+                                     event.pos[1] * 鼠标比例y)
+                    if event.type == pygame.QUIT:
+                        # 点了窗口右上角的叉号：退出游戏（和在对局里一样）
+                        running = False
+                        log("玩家在主界面点了窗口右上角的叉号，准备退出", "操作")
+                        set_ai_log_quit_reason("quit")
+                        ai_log("E", "QUIT", "close")
+                    elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                        # 主界面按 ESC：退出游戏（和对局里按 ESC 一样）
+                        running = False
+                        log("玩家在主界面按了 ESC 键，准备退出", "操作")
+                        set_ai_log_quit_reason("esc")
+                        ai_log("E", "QUIT", "esc")
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        if custom_mode_button_rect.collidepoint(event.pos):
+                            # 点"自定义模式"：进入原来的编辑/对战界面
+                            leave_main_menu()
+                        elif quit_button_rect.collidepoint(event.pos):
+                            # 点"退出游戏"：关闭游戏
+                            running = False
+                            log("玩家在主界面点了\"退出游戏\"", "操作")
+                            set_ai_log_quit_reason("quit")
+                            ai_log("E", "QUIT", "close")
+                if not running:
+                    break     # 玩家要退出：跳出主循环，走下面的收尾流程
+                # 画主界面：和游戏画面一样，先画在超采样画布上再缩小到窗口，
+                # 文字最后统一画在实际窗口上（不会发虚）。
+                screen_text_queue.clear()
+                draw_main_menu()
+                pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)
+                flush_screen_text()
+                pygame.display.flip()
+                # 自动测试模式：主界面也照样跑满 1 秒自动退出
+                if IS_SELF_TEST and pygame.time.get_ticks() > 1000:
+                    running = False
+                    log("自动测试模式：已经跑满 1 秒，自动关闭窗口", "操作")
+                    ai_log("E", "TEST")
+                continue
+
             # 暂停时这一帧的时间不攒、也不走，整个游戏彻底冻结；
             # 恢复后从暂停的那一刻接着走，不会出现"暂停期间补跑"。
             if not paused:
@@ -10809,9 +11044,15 @@ def main():
                         sidebar_scroll = min(max(sidebar_scroll, 0.0),
                                              sidebar_max_scroll)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    # ---- "主界面"按钮（面板左上角、暂停/返回按钮右边）----
+                    # 普通界面、图鉴编辑器、绳子编辑器里都显示；点它回到游戏主界面。
+                    # 这一局的数据原样保留（主界面显示期间物理不跑），
+                    # 再点"自定义模式"就能接着玩。
+                    if home_button_rect.collidepoint(event.pos):
+                        enter_main_menu()
                     # ---- 侧边栏：先看是不是点了"方块属性：▼"或"存活方块：▼"标题行 ----
                     # 点"方块属性"标题行 = 展开/收起详情卡片；收起后旋转变为▲。
-                    if sidebar_rect.collidepoint(event.pos):
+                    elif sidebar_rect.collidepoint(event.pos):
                         if sidebar_toggle_rect.collidepoint(event.pos):
                             sidebar_detail_expanded = not sidebar_detail_expanded
                             sidebar_scroll = 0.0
@@ -12119,6 +12360,26 @@ def main():
                                       window_size[1] * superscale - 6 * superscale),
                            fontsize=config.EDITOR_HINT_FONT_SIZE * superscale,
                            bold=True, color=config.EDITOR_HINT_COLOR)
+            # 3.7a "主界面"按钮（面板左上角、暂停/返回按钮右边）：
+            #      普通界面、图鉴编辑器、绳子编辑器里都显示。
+            #      点它回到游戏主界面（这一局冻结在原地，再点"自定义模式"接着玩）。
+            home_hover = home_button_rect.collidepoint(逻辑鼠标位置())
+            home_bg = (config.MAIN_MENU_HOME_BUTTON_HOVER_COLOR if home_hover
+                       else config.MAIN_MENU_HOME_BUTTON_COLOR)
+            home_rect_canvas = (home_button_rect.x * superscale,
+                                home_button_rect.y * superscale,
+                                home_button_rect.width * superscale,
+                                home_button_rect.height * superscale)
+            pygame.draw.rect(internal_screen, home_bg, home_rect_canvas)
+            home_border_px = max(2, int(round(
+                config.MAIN_MENU_HOME_BUTTON_BORDER_WIDTH * superscale)))
+            pygame.draw.rect(internal_screen, config.MAIN_MENU_HOME_BUTTON_BORDER_COLOR,
+                             home_rect_canvas, home_border_px)
+            queue_screen_text(config.MAIN_MENU_HOME_BUTTON_TEXT,
+                       center=(home_rect_canvas[0] + home_rect_canvas[2] / 2,
+                               home_rect_canvas[1] + home_rect_canvas[3] / 2),
+                       fontsize=config.MAIN_MENU_HOME_BUTTON_FONT_SIZE * superscale,
+                       bold=True, color=config.MAIN_MENU_HOME_BUTTON_TEXT_COLOR)
             # 3.7b 右侧侧边栏（参战名单栏）：无论普通面板、图鉴编辑器还是绳子界面
             #      都一直显示；它是独立的一列信息，不参与战斗、也不被战斗内容覆盖。
             draw_sidebar()
