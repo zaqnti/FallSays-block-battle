@@ -36,6 +36,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值（建议与最大生命值相同）
         "attack": 30,  # 攻击力：每次碰撞让对方失去的生命值（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 20,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
         "技能": "",  # 技能 id 列表（英文逗号分隔；没有写空串）
         "特殊效果": "",  # 特殊效果 id 列表（英文逗号分隔；没有写空串）
         "tag": "basic",  # 方块额外 tag：基础方块（技能/特殊效果的 tag 会自动获得，不用重复写）
@@ -51,6 +52,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值（与最大生命值相同 = 开局满血）
         "attack": 15,  # 攻击力：普通方块 30 的一半（打得轻，靠防御磨）
         "defense": 20,  # 防御：每次受到攻击类伤害先减 20 点（最低减到 0）
+        "price": 28,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
         "技能": "",  # 技能 id 列表（没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（没有特殊效果）
         "tag": "basic",  # 方块额外 tag：基础方块（和普通方块相同）
@@ -66,6 +68,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 300000000,  # 初始生命 3 亿
         "attack": 0,  # 攻击力 0
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 300,  # 价格：靶子是高价彩蛋（远高于普通方块），只有后几场预算很高时才可能被抽到
         "技能": "",  # 技能 id 列表（靶子没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（靶子没有特殊效果）
         "tag": "training",  # 方块额外 tag：训练用靶子
@@ -81,6 +84,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 450,  # 初始生命值
         "attack": 22.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 24,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
         "技能": "apply_freeze,extend_freeze",  # 技能：冰冻撞击、冰冻延长
         "特殊效果": "immune_freeze",  # 特殊效果：冰冻免疫
         "tag": "controller",  # 方块额外 tag：控制型（冰冻/减速的 tag 由技能和特殊效果自动获得）
@@ -96,6 +100,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值
         "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 26,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
         "特殊效果": "immune_burn,immune_freeze,flame_resist",  # 特殊效果：烧伤免疫、冰冻免疫、【烈焰】火焰伤害×0.8
         "tag": "burner",  # 方块额外 tag：灼烧型（火焰/烧伤/免疫等 tag 由技能和特殊效果自动获得）
@@ -111,6 +116,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值
         "attack": 30,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 55,  # 价格：电极方块生成的一对正/负极合计大约值这么多（实际按正负极+导线+连接加成计算）
         "技能": "spawn_electrode",  # 技能：电极生成
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "summoner",  # 方块额外 tag：召唤型（生成电极的 tag 由技能自动获得）
@@ -126,6 +132,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 12,  # 价格：单独一个正极没有负极配合时，赌斗场会把它的价格压得很低
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "support",  # 方块额外 tag：辅助型（充能/回复/防御等 tag 由技能自动获得）
@@ -141,6 +148,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
+        "price": 12,  # 价格：单独一个负极没有正极配合时，赌斗场按这个基础价计算
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "ranged",  # 方块额外 tag：远程型（雷电/电球/充能等 tag 由技能自动获得）
@@ -610,6 +618,7 @@ ROPE_DEFS = {
         "toughness": 0.5,  # 韧性：最大长度 = 默认长度 × (1 + 该值)
         "pull_exponent": 1.7,  # 拉力指数：超出长度的幂次
         "will_break": 0,  # 0 = 不会断；1 = 超过最大长度会断
+        "price": 6,  # 价格：赌斗场里连一条这种绳子算多少钱
         "texture": "ropes/default_rope_0.png",  # 贴图路径
     },
     "default_rope_1": {  # 默认绳子1（会断）
@@ -618,6 +627,7 @@ ROPE_DEFS = {
         "toughness": 0.5,  # 韧性：最大长度 = 默认长度 × (1 + 该值)
         "pull_exponent": 1.1,  # 拉力指数
         "will_break": 1,  # 0 = 不会断；1 = 超过最大长度会断
+        "price": 7,  # 价格：赌斗场里连一条这种绳子算多少钱
         "texture": "ropes/default_rope_1.png",  # 贴图路径
     },
     "wire": {  # 导线（电极方块自动连接用）
@@ -626,6 +636,7 @@ ROPE_DEFS = {
         "toughness": 0.4,  # 韧性：最大长度 = 默认长度 × (1 + 该值)
         "pull_exponent": 1.5,  # 拉力指数
         "will_break": 0,  # 0 = 不会断
+        "price": 6,  # 价格：赌斗场里连一条导线算多少钱
         "texture": "ropes/wire.png",  # 贴图路径
     },
 }
@@ -699,7 +710,20 @@ CUSTOM_MODE_BUTTON_BORDER_WIDTH = 3  # 按钮边框粗细（像素）
 CUSTOM_MODE_BUTTON_TEXT_COLOR = (45, 30, 5)  # 按钮文字颜色
 CUSTOM_MODE_BUTTON_RADIUS = 14  # 按钮圆角半径（像素；0 = 直角）
 
-MAIN_MENU_TIPS_TEXT = "进入后可以自由放置方块、编辑阵容"  # 大按钮下面的一行提示
+# 主界面上"赌斗场"按钮：和"自定义模式"并排，点了进入"赌斗场入场"画面。
+ARENA_MODE_BUTTON_TEXT = "赌斗场"  # 按钮文字
+ARENA_MODE_BUTTON_WIDTH = 200  # 按钮宽度（像素）
+ARENA_MODE_BUTTON_HEIGHT = 86  # 按钮高度（像素）
+ARENA_MODE_BUTTON_GAP = 30  # 和"自定义模式"之间的空隙（像素）
+ARENA_MODE_BUTTON_FONT_SIZE = 34  # 按钮文字字号
+ARENA_MODE_BUTTON_COLOR = (190, 120, 235)  # 按钮平时底色
+ARENA_MODE_BUTTON_HOVER_COLOR = (210, 150, 250)  # 鼠标指上去时的底色
+ARENA_MODE_BUTTON_BORDER_COLOR = (75, 40, 105)  # 按钮边框颜色
+ARENA_MODE_BUTTON_BORDER_WIDTH = 3  # 按钮边框粗细（像素）
+ARENA_MODE_BUTTON_TEXT_COLOR = (32, 16, 48)  # 按钮文字颜色
+ARENA_MODE_BUTTON_RADIUS = 14  # 按钮圆角半径（像素；0 = 直角）
+
+MAIN_MENU_TIPS_TEXT = "自定义模式自由摆阵，赌斗场按价格随机组队对战"  # 两个大按钮下面的一行提示
 MAIN_MENU_TIPS_FONT_SIZE = 20  # 提示文字字号
 MAIN_MENU_TIPS_COLOR = (215, 228, 245)  # 提示文字颜色
 MAIN_MENU_TIPS_CENTER_Y = 582  # 提示文字中心离窗口顶端的距离（像素）
@@ -733,6 +757,99 @@ MAIN_MENU_HOME_BUTTON_HOVER_COLOR = (100, 140, 195)  # 鼠标指到按钮上时�
 MAIN_MENU_HOME_BUTTON_BORDER_COLOR = (40, 55, 80)  # 按钮边框颜色
 MAIN_MENU_HOME_BUTTON_BORDER_WIDTH = 1.0  # 按钮边框粗细（像素）
 MAIN_MENU_HOME_BUTTON_TEXT_COLOR = (20, 28, 42)  # 按钮文字颜色
+
+# ---------- 赌斗场入场画面设置 ----------
+# 主界面点"赌斗场"后进入这张铺满窗口的画面：中间一个"很高但不宽"的圆角按钮，
+# 按钮中间竖着写"初级场"；点它进入赌斗场战斗画面。
+ARENA_ENTRY_TITLE_TEXT = "赌斗场入场"  # 画面大标题
+ARENA_ENTRY_TITLE_FONT_SIZE = 64  # 大标题字号
+ARENA_ENTRY_TITLE_COLOR = (255, 255, 255)  # 大标题颜色
+ARENA_ENTRY_TITLE_CENTER_Y = 160  # 大标题中心离窗口顶端的距离（像素）
+ARENA_ENTRY_TITLE_SHADOW = (1.5, 1.5)  # 大标题阴影偏移（相对字号）；None = 不要阴影
+ARENA_ENTRY_SUBTITLE_TEXT = "初级场：三场随机阵容自动对战"  # 大标题下面的一行小字
+ARENA_ENTRY_SUBTITLE_FONT_SIZE = 24  # 小字字号
+ARENA_ENTRY_SUBTITLE_COLOR = (210, 222, 240)  # 小字颜色
+ARENA_ENTRY_SUBTITLE_CENTER_Y = 232  # 小字中心离窗口顶端的距离（像素）
+
+ARENA_PRIMARY_BUTTON_TEXT = "初级场"  # 中间那个竖排按钮的文字（每个字竖着排）
+ARENA_PRIMARY_BUTTON_WIDTH = 160  # 按钮宽度（像素；很高但不宽）
+ARENA_PRIMARY_BUTTON_HEIGHT = 380  # 按钮高度（像素）
+ARENA_PRIMARY_BUTTON_CENTER_Y = 470  # 按钮中心离窗口顶端的距离（像素）
+ARENA_PRIMARY_BUTTON_FONT_SIZE = 46  # 按钮文字字号
+ARENA_PRIMARY_BUTTON_CHAR_GAP = 92  # 竖排时相邻两个字的中心距离（像素）
+ARENA_PRIMARY_BUTTON_RADIUS = 26  # 按钮圆角半径（像素；0 = 直角）
+ARENA_PRIMARY_BUTTON_COLOR = (214, 120, 92)  # 按钮平时底色
+ARENA_PRIMARY_BUTTON_HOVER_COLOR = (238, 148, 116)  # 鼠标指上去时的底色
+ARENA_PRIMARY_BUTTON_BORDER_COLOR = (92, 42, 28)  # 按钮边框颜色
+ARENA_PRIMARY_BUTTON_BORDER_WIDTH = 4  # 按钮边框粗细（像素）
+ARENA_PRIMARY_BUTTON_TEXT_COLOR = (255, 246, 236)  # 按钮文字颜色
+
+ARENA_ENTRY_HINT_TEXT = "点击初级场，开始三场赌斗"  # 竖排按钮下面的提示
+ARENA_ENTRY_HINT_FONT_SIZE = 20  # 提示字号
+ARENA_ENTRY_HINT_COLOR = (205, 218, 236)  # 提示颜色
+ARENA_ENTRY_HINT_CENTER_Y = 704  # 提示中心离窗口顶端的距离（像素）
+
+ARENA_ENTRY_BACK_TEXT = "返回主界面"  # 入场画面最下面返回按钮的文字
+ARENA_ENTRY_BACK_WIDTH = 180  # 按钮宽度（像素）
+ARENA_ENTRY_BACK_HEIGHT = 48  # 按钮高度（像素）
+ARENA_ENTRY_BACK_CENTER_Y = 790  # 按钮中心离窗口顶端的距离（像素）
+ARENA_ENTRY_BACK_FONT_SIZE = 22  # 按钮字号
+ARENA_ENTRY_BACK_COLOR = (70, 82, 100)  # 按钮平时底色
+ARENA_ENTRY_BACK_HOVER_COLOR = (98, 114, 138)  # 鼠标指上去时的底色
+ARENA_ENTRY_BACK_BORDER_COLOR = (150, 165, 185)  # 按钮边框颜色
+ARENA_ENTRY_BACK_BORDER_WIDTH = 2  # 按钮边框粗细（像素）
+ARENA_ENTRY_BACK_TEXT_COLOR = (232, 240, 250)  # 按钮文字颜色
+ARENA_ENTRY_BACK_RADIUS = 10  # 按钮圆角半径（像素；0 = 直角）
+
+# ---------- 赌斗场（初级场）对战设置 ----------
+# 进入初级场后，平台中间显示"开始赌斗"；点它开始第 1/3 场。
+# 每场按"价格"随机生成左右两边各 30% 区域内的方块，打完再自动开下一场。
+ARENA_START_TEXT = "开始赌斗"  # 赌斗场里代替"开始游戏"的按钮文字
+ARENA_ROUND_COUNT = 3  # 一共打几场
+ARENA_ROUND_TEXT_FORMAT = "第{}/{}场"  # 面板中间上部显示的场次文字
+ARENA_ROUND_TEXT_FONT_SIZE = 30  # 场次文字字号
+ARENA_ROUND_TEXT_COLOR = (70, 55, 95)  # 场次文字颜色
+ARENA_ROUND_TEXT_CENTER_Y = 704  # 场次文字中心离窗口顶端的距离（像素）
+ARENA_RESULT_FONT_SIZE = 22  # 三场打完后结果文字字号
+ARENA_RESULT_COLOR = (60, 60, 60)  # 结果文字颜色
+ARENA_RESULT_CENTER_Y = 762  # 结果文字中心离窗口顶端的距离（像素）
+ARENA_NEXT_ROUND_HINT_TEXT = "下一场准备中…"  # 一场打完、等下一场时显示的文字
+ARENA_RESULT_WIN_FORMAT = "赌斗结果：{team} {wins} 胜 {losses} 负 {draws} 平"  # 有胜负时的结果文字
+ARENA_RESULT_DRAW_TEXT = "赌斗结果：平局"  # 三场打平（或无法分出胜负）时的结果文字
+ARENA_ROUND_BREAK_SECONDS = 2.0  # 一场打完后等几秒再自动开下一场
+
+# 赌斗场左上角的"返回"按钮（场次进行中一直是灰色、点不了；三场打完后才可以点）
+ARENA_BACK_BUTTON_TEXT = "返回"  # 按钮文字
+ARENA_BACK_BUTTON_DISABLED_COLOR = (185, 185, 185)  # 进行中的灰色底色
+ARENA_BACK_BUTTON_COLOR = (200, 150, 235)  # 三场打完后可点时的底色
+ARENA_BACK_BUTTON_HOVER_COLOR = (218, 175, 248)  # 鼠标指上去时的底色
+ARENA_BACK_BUTTON_BORDER_COLOR = (80, 80, 80)  # 按钮边框颜色
+ARENA_BACK_BUTTON_BORDER_WIDTH = 1.0  # 按钮边框粗细（像素）
+ARENA_BACK_BUTTON_TEXT_COLOR = (40, 40, 40)  # 按钮文字颜色
+
+# 每场都能生成的方块（靶子 bazi 是高价彩蛋，只有预算很高时才会出现）
+ARENA_BLOCK_POOL = ("block_1", "block_guard", "block_ice", "block_fire",
+                    "block_electrode", "block_positive", "block_negative",
+                    "bazi")
+# 每一场的"生成价格"范围：第 2、3 场的最低/最高/平均价格都比前一场高。
+# 第 1 场最小、第 3 场最大；靶子价格 300，只有第 3 场预算接近上限时才买得起。
+ARENA_PRICE_RANGES = (
+    (90, 200),    # 第 1 场
+    (130, 260),   # 第 2 场
+    (170, 340),   # 第 3 场
+)
+ARENA_PRICE_ERROR = 12  # 价格误差：实际总价不能低于"生成价格 - 这个数"
+ARENA_ROUND_MAX_SECONDS = 180  # 一场最多打多少秒；超时按两边剩余生命比例判胜负（防靶子彩蛋卡死）
+ARENA_MAX_BLOCKS_PER_SIDE = 14  # 每边最多生成几个方块（防止一边塞得太满）
+ARENA_MAX_ROPES_PER_SIDE = 3  # 每边最多额外连几条绳子
+ARENA_ROPE_CHANCE = 0.10  # 每一对可连的方块之间，出现一条绳子的概率（较低）
+ARENA_RANDOM_ROPE_IDS = ("default_rope_0", "default_rope_1")  # 随机连绳子时使用的绳子类型
+ARENA_SIDE_REGION_RATIO = 0.30  # 左边/右边各占战斗平台宽度的比例
+ARENA_SIDE_PADDING = 8  # 同一侧方块之间至少留出的空隙（像素）
+ARENA_GENERATE_TRIES = 6  # 某一侧价格对不上时，整场重来最多试几次
+ARENA_LONELY_POSITIVE_PRICE_FACTOR = 0.30  # 正极所在集团没有负极时，方块/导线价格打几折
+ARENA_POLE_CONNECTION_BONUS = 25  # 正极和负极连在同一个集团时额外加的价格（平均加到集团里的绳子上）
+ARENA_TEAM_NAME_PREFIX = {"A": "A方", "B": "B方"}  # 赌斗场生成方块时用的显示名前缀
 
 # ---------- 金币（货币系统）设置 ----------
 # 金币数量保存在"游戏外文件夹"（默认 文档\BlockBattle）里的 coins.txt，文件里只写一个整数。

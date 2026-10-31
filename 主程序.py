@@ -2082,6 +2082,7 @@ def battle_record_begin(balls):
             "defense": ball["defense"],
             "speed": ball["speed"],
             "mass": ball["数据"]["mass"],
+            "price": ball.get("price", 0.0),
             "hitbox": hitbox_text,
             "x": ball["x"],
             "y": ball["y"],
@@ -2180,6 +2181,7 @@ def battle_record_start():
         lines.append("- 防御：{}".format(_br_number(info["defense"])))
         lines.append("- 速度：{} 像素/秒".format(_br_number(info["speed"])))
         lines.append("- 质量：{}".format(_br_number(info["mass"])))
+        lines.append("- 价格：{}".format(_br_number(info["price"])))
         lines.append("- 碰撞箱：{}".format(info["hitbox"]))
         lines.append("- 初始位置：({}, {})".format(
             _br_number(info["x"]), _br_number(info["y"])))
@@ -3987,8 +3989,10 @@ def collect_block_stat_errors():
     """
     收集方块图鉴里数值属性的错误。
 
-    目前只检查 defense（防御）：必须有这个字段，且必须是 0 及以上的数字。
-    防御在 apply_damage_to_ball 里直接读；写成负数、文字或漏掉都会让防御悄悄失效，
+    目前检查 defense（防御）和 price（价格）：
+    · defense：必须有这个字段，且必须是 0 及以上的数字；
+    · price：必须有这个字段，且必须是 0 及以上的数字（赌斗场按它计算每边总价）。
+    这两个值在战斗/赌斗场里直接读；写成负数、文字或漏掉都会让规则悄悄失效，
     所以启动时统一报中文错误。
     """
     errors = []
@@ -4006,6 +4010,17 @@ def collect_block_stat_errors():
         elif defense < 0:
             errors.append(
                 "config.小球图鉴[{}] 的 defense（防御）不能是负数。".format(block_id))
+        if "price" not in block:
+            errors.append(
+                "config.小球图鉴[{}] 缺少“price”（价格）字段。".format(block_id))
+            continue
+        price = block["price"]
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            errors.append(
+                "config.小球图鉴[{}] 的 price（价格）必须是数字。".format(block_id))
+        elif price < 0:
+            errors.append(
+                "config.小球图鉴[{}] 的 price（价格）不能是负数。".format(block_id))
     return errors
 
 
@@ -4730,6 +4745,120 @@ def build_main_menu_background(width_px, height_px):
     return pygame.transform.smoothscale(column, (max(1, width_px), max(1, height_px)))
 
 
+def arena_block_min_price(block_id):
+    """
+    赌斗场生成阵容时，一个"图鉴方块"最低要花多少钱（用来判断预算还够不够）。
+
+    为什么要单独算"最低价"：有些方块的真实价格要等它生成出来、和别的方块连上绳子
+    之后才能确定，所以生成时先用一个绝对不会超过实际价格的估算值来挑方块，
+    这样就不会出现"生成完才发现超预算"的情况。
+
+    规则：
+        · 电极方块：会变成一对正/负极，并自动用导线连起来，所以价格 =
+          正极价 + 负极价 + 一条导线价 + 正负极连接加成；
+        · 正极方块：单独一个正极没有负极配合，按"孤独正极折扣"算；
+        · 其他方块（负极、普通、守卫、冰冻、火焰）：按图鉴基础价算。
+    """
+    data = config.小球图鉴[block_id]
+    base_price = float(data.get("price", 0.0))
+    if has_skill(block_id, "spawn_electrode"):
+        skill = get_skill(block_id, "spawn_electrode") or {}
+        positive_id = skill.get("positive_block", "block_positive")
+        negative_id = skill.get("negative_block", "block_negative")
+        positive_price = float(
+            config.小球图鉴.get(positive_id, {}).get("price", 0.0))
+        negative_price = float(
+            config.小球图鉴.get(negative_id, {}).get("price", 0.0))
+        wire_price = float(config.ROPE_DEFS.get("wire", {}).get("price", 0.0))
+        return (positive_price + negative_price + wire_price
+                + config.ARENA_POLE_CONNECTION_BONUS)
+    if is_positive_pole(block_id) and not is_negative_pole(block_id):
+        return base_price * config.ARENA_LONELY_POSITIVE_PRICE_FACTOR
+    return base_price
+
+
+def arena_effective_prices(balls, ropes):
+    """
+    算出赌斗场里一组方块/绳子的"实际价格"。返回值里的价格已经算上了特殊规则。
+
+    参数：
+        balls —— 方块列表（每个是普通的方块字典）
+        ropes —— 绳子列表（每条是普通的绳子字典）
+
+    计价规则：
+        1. 每个方块先按图鉴里的 price 算，每条绳子先按 ROPE_DEFS 里的 price 算；
+        2. 赌斗场计价时，**被同一条绳子连起来的方块算同一个"价格集团"**
+           （普通绳子和导线都算，因为赌斗场关心的是"它们有没有连在一起"）；
+        3. 一个价格集团里同时有正极和负极 → 额外加
+           config.ARENA_POLE_CONNECTION_BONUS（连起来能充能、放电球，所以更值钱）；
+           这笔钱平均加到集团里的每一条绳子上（单看绳子的 arena_price 也能看出来）；
+        4. 一个价格集团里有正极、却没有负极 → 集团里的**正极方块**和**绳子**都打
+           config.ARENA_LONELY_POSITIVE_PRICE_FACTOR 折（没有负极配合，正极很弱）；
+           集团里其它方块不跟着打折。
+
+    返回：(总价, {方块 id: 实际价格}, {绳子 id: 实际价格})
+        字典的键用 id(方块)/id(绳子)，和游戏里其它按对象编号的地方保持一致。
+    """
+    ball_ids = {id(ball) for ball in balls}
+    ball_prices = {id(ball): float(ball.get("price", 0.0)) for ball in balls}
+    rope_prices = {id(rope): float(rope.get("price", 0.0)) for rope in ropes}
+    # 先按"所有绳子"建连接表：两端都在这一组方块里的绳子才算数
+    adjacency = {id(ball): [] for ball in balls}
+    for rope in ropes:
+        ball_a = rope.get("ball_a")
+        ball_b = rope.get("ball_b")
+        if id(ball_a) not in ball_ids or id(ball_b) not in ball_ids:
+            continue
+        adjacency[id(ball_a)].append(ball_b)
+        adjacency[id(ball_b)].append(ball_a)
+    total = 0.0
+    visited = set()
+    for start_ball in balls:
+        if id(start_ball) in visited:
+            continue
+        # 广度优先找出这一个"价格集团"
+        group = [start_ball]
+        visited.add(id(start_ball))
+        queue = [start_ball]
+        while queue:
+            current = queue.pop(0)
+            for neighbor in adjacency[id(current)]:
+                if id(neighbor) in visited:
+                    continue
+                visited.add(id(neighbor))
+                group.append(neighbor)
+                queue.append(neighbor)
+        group_ids = {id(ball) for ball in group}
+        group_ropes = [
+            rope for rope in ropes
+            if id(rope.get("ball_a")) in group_ids
+            and id(rope.get("ball_b")) in group_ids
+        ]
+        has_positive = any(is_positive_pole(ball) for ball in group)
+        has_negative = any(is_negative_pole(ball) for ball in group)
+        if has_positive and has_negative:
+            # 正负极连在同一个集团里：额外价格加到"集团里的绳子"上，
+            # 这样单看每条绳子的 arena_price 也能看出这条连接值多少钱。
+            bonus = config.ARENA_POLE_CONNECTION_BONUS
+            if group_ropes:
+                share = bonus / len(group_ropes)
+                for rope in group_ropes:
+                    rope_prices[id(rope)] += share
+            else:
+                total += bonus
+        elif has_positive and not has_negative:
+            # 没有负极配合：正极本身和集团里的绳子都很便宜；
+            # 集团里其它方块（普通/守卫/冰冻/火焰）不跟着打折。
+            factor = config.ARENA_LONELY_POSITIVE_PRICE_FACTOR
+            for ball in group:
+                if is_positive_pole(ball):
+                    ball_prices[id(ball)] *= factor
+            for rope in group_ropes:
+                rope_prices[id(rope)] *= factor
+    total += sum(ball_prices.values()) + sum(rope_prices.values())
+    return total, ball_prices, rope_prices
+
+
 def main():
     """
     游戏主函数：程序真正干活的地方都从这里开始。
@@ -4922,40 +5051,59 @@ def main():
             battle_height - 墙壁厚度 * 2,
         )
 
-        # ---------- 第五步：准备"开始游戏"文字 ----------
+        # ---------- 第五步：准备"开始游戏"/"开始赌斗"文字 ----------
         # 文字用 ptext 来画：不用自己建字体、不用自己渲染图片，
         # ptext 会自动缓存同一种文字，鼠标指上去换颜色时也只重新画一次。
         # 字体在 config.py 的 FONT_NAME 里调（默认微软雅黑）。
         # 注意：画面先画在 superscale 倍大的画布上再缩小，
         # 所以字号要自己先 × superscale（和以前一样），
         # 缩小后看起来才正好是 START_TEXT_FONT_SIZE 那么大。
+        #
+        # 自定义模式显示"开始游戏"，赌斗场显示"开始赌斗"：
+        # 两段文字的宽度不同，判定区也不一样，所以这里各量一份，
+        # 主循环每帧按当前模式挑一份用（见当前开始布局）。
         开始字号 = config.START_TEXT_FONT_SIZE * superscale
-        # 先量出"开始游戏"四个字有多大（画布像素），用来算：
-        #   1. 窗口正中间的绘制位置；
-        #   2. 鼠标"判定区"的大小。
-        # 小坑：ptext.layout 要求 align/owidth/shadow 显式传，
-        # 而且必须和真正画文字时用一模一样的参数，量出来才准确。
-        开始文字测量 = ptext.layout(
-            config.START_TEXT, pos=(0, 0), align=0, owidth=None, shadow=None,
-            fontsize=开始字号, bold=True)
-        开始文字宽 = max(r.right for _, r, _ in 开始文字测量)   # 四个字的宽度（画布像素）
-        开始文字高 = max(r.bottom for _, r, _ in 开始文字测量)   # 四个字的高度（画布像素）
-        # 文字左上角放在"战斗场景"正中间（先用显示尺寸算，再乘 superscale 才是画布坐标）。
-        # 注意：这里要算战斗场景的高（battle_height），而不是整个窗口的高——
-        # 窗口下半部分的面板不放任何单位，所以"开始游戏"文字仍然
-        # 居中在战斗场景里，不会跑到面板去。
-        文字位置 = (
-            (battle_width - 开始文字宽 // superscale) // 2,
-            (battle_height - 开始文字高 // superscale) // 2,
-        )
-        文字绘制位置 = (文字位置[0] * superscale, 文字位置[1] * superscale)
-        # 判定区：一个看不见的矩形，紧紧包住文字，周围再放宽 10 像素，
-        # 这样鼠标在文字边上一点也算"指到文字"了（全部用显示尺寸计算）。
-        判定区 = pygame.Rect(
-            文字位置[0] - 10, 文字位置[1] - 10,
-            开始文字宽 // superscale + 20,
-            开始文字高 // superscale + 20,
-        )
+
+        def build_start_layout(text):
+            """
+            量出一段"开始"文字的大小、绘制位置和鼠标判定区。
+
+            参数：text —— 要显示的文字（"开始游戏"或"开始赌斗"）
+            返回：{"text": 文字, "font_size": 画布字号,
+                   "draw_pos": 画布上的左上角坐标, "rect": 逻辑坐标的判定区}
+            """
+            # 小坑：ptext.layout 要求 align/owidth/shadow 显式传，
+            # 而且必须和真正画文字时用一模一样的参数，量出来才准确。
+            measure = ptext.layout(
+                text, pos=(0, 0), align=0, owidth=None, shadow=None,
+                fontsize=开始字号, bold=True)
+            width = max(r.right for _, r, _ in measure)    # 文字宽度（画布像素）
+            height = max(r.bottom for _, r, _ in measure)  # 文字高度（画布像素）
+            # 文字左上角放在"战斗场景"正中间（先用显示尺寸算，再乘 superscale 才是画布坐标）。
+            # 注意：这里要算战斗场景的高（battle_height），而不是整个窗口的高——
+            # 窗口下半部分的面板不放任何单位。
+            position = (
+                (battle_width - width // superscale) // 2,
+                (battle_height - height // superscale) // 2,
+            )
+            # 判定区：一个看不见的矩形，紧紧包住文字，周围再放宽 10 像素，
+            # 这样鼠标在文字边上一点也算"指到文字"了（全部用显示尺寸计算）。
+            rect = pygame.Rect(
+                position[0] - 10, position[1] - 10,
+                width // superscale + 20,
+                height // superscale + 20,
+            )
+            return {
+                "text": text,
+                "font_size": 开始字号,
+                "draw_pos": (position[0] * superscale, position[1] * superscale),
+                "rect": rect,
+            }
+
+        开始布局普通 = build_start_layout(config.START_TEXT)
+        开始布局赌斗 = build_start_layout(config.ARENA_START_TEXT)
+        # 主循环每帧根据 arena_mode 重新赋值（赌斗场里用 开始布局赌斗）。
+        当前开始布局 = 开始布局普通
 
 # 参战名单：每个方块写一行 ("显示名字", (坐标), 'id')，设置说明见 help.md 的"参战名单"一节。
         参战名单 = [
@@ -5509,6 +5657,11 @@ def main():
                                              # 每次受到“攻击”类伤害时，护盾挡完剩下的
                                              # 先按这个点数 1:1 减，再算【免疫】减伤
                                              # （见 apply_damage_to_ball；0 = 没有防御）
+                # ---- 价格（赌斗场用） ----
+                # price = 图鉴里登记的基础价格；arena_price = 赌斗场生成这一场时，
+                # 算上"正负极有没有连在一起"等规则后的实际价格（不在赌斗场里就是 None）。
+                "price": float(数据.get("price", 0)),
+                "arena_price": None,
                 # ---- 数值与乘区（数值效果共用的加成记录） ----
                 # 键 = 数值 id（"attack" / "collision_damage" 等），值 = 该数值的加成记录
                 # （结构见 empty_value_bonuses）。用 add_standard_bonus /
@@ -6271,18 +6424,27 @@ def main():
 
         # ---------- 第八点六八步：准备"游戏主界面"的状态 ----------
         # 打开游戏先显示"游戏主界面"（一张铺满整个窗口的画面），
-        # 上面有"自定义模式"（进入原来的编辑/对战界面）和"退出游戏"两个按钮。
+        # 上面有"自定义模式"（进入原来的编辑/对战界面）、"赌斗场"和"退出游戏"按钮。
         # 进入对局后，面板左上角的"主界面"按钮可以随时回到这里；
         # 回去只是把对局"冻"在原地，当前阵容、位置、队伍都保留，
         # 再点一次"自定义模式"就接着玩（不会重置这一局）。
         main_menu_active = True
-        # 主界面上两个按钮的判定区/绘制区（窗口逻辑坐标）：
-        # 水平居中、竖直位置和大小全部读 config.py 的"游戏主界面设置"。
+        # 主界面上的按钮（窗口逻辑坐标）："自定义模式"和"赌斗场"并排、整体水平居中，
+        # 竖直位置和大小全部读 config.py 的"游戏主界面设置"。
+        _menu_gap = config.ARENA_MODE_BUTTON_GAP
+        _menu_total_width = (config.CUSTOM_MODE_BUTTON_WIDTH + _menu_gap
+                             + config.ARENA_MODE_BUTTON_WIDTH)
+        _menu_left = (window_size[0] - _menu_total_width) // 2
         custom_mode_button_rect = pygame.Rect(
-            (window_size[0] - config.CUSTOM_MODE_BUTTON_WIDTH) // 2,
+            _menu_left,
             config.CUSTOM_MODE_BUTTON_CENTER_Y - config.CUSTOM_MODE_BUTTON_HEIGHT // 2,
             config.CUSTOM_MODE_BUTTON_WIDTH,
             config.CUSTOM_MODE_BUTTON_HEIGHT)
+        arena_mode_button_rect = pygame.Rect(
+            _menu_left + config.CUSTOM_MODE_BUTTON_WIDTH + _menu_gap,
+            config.CUSTOM_MODE_BUTTON_CENTER_Y - config.ARENA_MODE_BUTTON_HEIGHT // 2,
+            config.ARENA_MODE_BUTTON_WIDTH,
+            config.ARENA_MODE_BUTTON_HEIGHT)
         quit_button_rect = pygame.Rect(
             (window_size[0] - config.QUIT_BUTTON_WIDTH) // 2,
             config.QUIT_BUTTON_CENTER_Y - config.QUIT_BUTTON_HEIGHT // 2,
@@ -6296,6 +6458,36 @@ def main():
             battle_height + config.MAIN_MENU_HOME_BUTTON_MARGIN,
             config.MAIN_MENU_HOME_BUTTON_WIDTH,
             config.MAIN_MENU_HOME_BUTTON_HEIGHT)
+
+        # ---------- 第八点六九步：准备"赌斗场"的状态 ----------
+        # 三条路：主界面 →（点"赌斗场"）→ 赌斗场入场 →（点"初级场"）→ 赌斗场对战。
+        # 赌斗场对战里：面板左上角是灰色"返回"（三场打完才可点），
+        # 没有"创建方块/创建绳子/重置"按钮，平台中间写"开始赌斗"。
+        arena_entry_active = False   # True = 正在"赌斗场入场"画面（铺满整个窗口）
+        arena_mode = False           # True = 正在赌斗场对战画面（用普通战场，但面板不同）
+        arena_round = 0              # 第几场（0 = 还没开始；1~config.ARENA_ROUND_COUNT）
+        arena_wins = {"A": 0, "B": 0, "draw": 0}  # 三场里 A/B/平局各赢了几场
+        arena_finished = False       # True = 三场已经打完（结果已出、返回按钮可以点）
+        arena_next_round_timer = 0.0  # > 0 = 这一场刚打完，正在等自动开下一场
+        arena_result_text = ""       # 三场打完后显示在面板里的结果文字
+        # 赌斗场入场画面的两个按钮：中间竖排"初级场"、底部"返回主界面"。
+        arena_primary_button_rect = pygame.Rect(
+            (window_size[0] - config.ARENA_PRIMARY_BUTTON_WIDTH) // 2,
+            config.ARENA_PRIMARY_BUTTON_CENTER_Y
+            - config.ARENA_PRIMARY_BUTTON_HEIGHT // 2,
+            config.ARENA_PRIMARY_BUTTON_WIDTH,
+            config.ARENA_PRIMARY_BUTTON_HEIGHT)
+        arena_entry_back_button_rect = pygame.Rect(
+            (window_size[0] - config.ARENA_ENTRY_BACK_WIDTH) // 2,
+            config.ARENA_ENTRY_BACK_CENTER_Y - config.ARENA_ENTRY_BACK_HEIGHT // 2,
+            config.ARENA_ENTRY_BACK_WIDTH,
+            config.ARENA_ENTRY_BACK_HEIGHT)
+        # 赌斗场对战里左上角的"返回"按钮：和暂停按钮同一个位置（灰色，三场后可点）。
+        arena_back_button_rect = pygame.Rect(
+            config.PAUSE_BUTTON_MARGIN,
+            battle_height + config.PAUSE_BUTTON_MARGIN,
+            config.PAUSE_BUTTON_WIDTH,
+            config.PAUSE_BUTTON_HEIGHT)
 
         def sidebar_measure_width(text, font_size, bold=False):
             """量一行文字有多宽（逻辑像素），用于判断要不要换行。"""
@@ -6607,6 +6799,17 @@ def main():
             # ---- 质量：目前只读图鉴的 mass ----
             add_line("质量：{}".format(sidebar_number(data.get("mass", 0.0))),
                      config.SIDEBAR_DETAIL_FONT_SIZE)
+
+            # ---- 价格：赌斗场里显示"这一场算出来的实际价格"，普通模式显示图鉴价 ----
+            base_price = ball.get("price", data.get("price", 0.0))
+            arena_price = ball.get("arena_price")
+            if arena_price is not None:
+                price_text = "价格：{}".format(sidebar_number(arena_price))
+                if abs(arena_price - base_price) > 0.005:
+                    price_text += "（图鉴价 {}）".format(sidebar_number(base_price))
+            else:
+                price_text = "价格：{}".format(sidebar_number(base_price))
+            add_line(price_text, config.SIDEBAR_DETAIL_FONT_SIZE)
 
             # ---- 防御：没有（0）时不写 ----
             defense_value = ball.get("defense", 0.0)
@@ -8677,6 +8880,10 @@ def main():
                 "pull_exponent": rope_def["pull_exponent"],  # 拉力指数 x（当前长度-默认长度）的次方
                 "max_length": max_length,            # 最大可拉长长度
                 "will_break": rope_def["will_break"],  # 是否会断：0/1
+                # 价格：赌斗场按价格生成阵容时，这条绳子算多少钱。
+                # arena_price = 算上"正负极连接"等规则后的实际价格（不在赌斗场里就是 None）。
+                "price": float(rope_def.get("price", 0)),
+                "arena_price": None,
                 "texture_key": rope_def["texture"],  # 贴图路径（绘制时从缓存取）
                 "stuck_time": 0.0,   # 已经僵持/转圈多少秒（用于偶尔随机换方向）
             }
@@ -10632,7 +10839,7 @@ def main():
                            "{:.0f}".format(被拖动的球["y"]))
                 被拖动的球 = None           # 普通拖动：松手就停
 
-        def reset_game():
+        def reset_game(spawn_roster=True):
             """
             点面板"重置"按钮时执行：整局回到"刚打开游戏"的状态，窗口不关闭。
             具体做这些事：
@@ -10643,6 +10850,10 @@ def main():
                 3. 所有"局"状态复位：未开始、未暂停、计时器归零、
                    没有结局倒计时、没有胜利/平局文字；
                 4. 退出图鉴编辑器、结束一切拖动（拖到一半的方块也放下）。
+
+            参数：spawn_roster —— True（默认）= 按参战名单重建普通阵容；
+                                     False = 只清空战场，不创建任何方块和绳子
+                                     （赌斗场每场开始前用它清场，再自己生成随机阵容）。
             """
             # 修改这些 main() 里的状态变量，必须用 nonlocal 声明
             #（它们都是 main() 的局部变量，嵌套函数里直接赋值默认是"新建一个"）。
@@ -10654,16 +10865,20 @@ def main():
                 rope_warning_timer, battle_record_hint_text, battle_record_hint_timer, \
                 sidebar_scroll, sidebar_drag, sidebar_detail_expanded, \
                 sidebar_roster_expanded, current_detail_ball
-            # ---- 1. 双击参战名单，重新创建所有方块 ----
+            # ---- 1. 清空战场；普通模式再按参战名单重建 ----
             # 作战记录：整局重置 = 这一场结束了，正在写的那份记录先收尾、关闭
             battle_record_end("整局重置")
             # 用 小球列表[:] = ... 原地覆盖：调用方手里的同一个列表对象
             # 直接换成新内容（和 创建球/retire_ball 的写法一致）。
             小球列表[:] = []
-            for 显示名字, 坐标, 球id in 参战名单:
-                创建球(显示名字, 坐标[0], 坐标[1], 球id)
-            # 重置队伍和绳子连接（按 rope_setup / initial_team_map 重建）
-            setup_initial_ropes_and_teams()
+            if spawn_roster:
+                for 显示名字, 坐标, 球id in 参战名单:
+                    创建球(显示名字, 坐标[0], 坐标[1], 球id)
+                # 重置队伍和绳子连接（按 rope_setup / initial_team_map 重建）
+                setup_initial_ropes_and_teams()
+            else:
+                # 赌斗场清场：不创建参战名单里的方块，绳子也一起清空。
+                rope_list[:] = []
             # ---- 2. 战场遗留物全部清空 ----
             碰撞状态.clear()          # 旧的碰撞记录全作废（方块都是新的了）
             wall_touch_state.clear()  # 旧的"有没有贴墙"记录也作废
@@ -10711,9 +10926,13 @@ def main():
             battle_record_hint_timer = 0.0
 
             # 运行日志：重置完成（上面那几行"创建方块"就是按参战名单重建出来的新阵容）
-            log("整局重置完成：重新创建了 {} 个方块，"
-                "战场遗留物（火焰区、伤害/回血数字、充能球、电球）已全部清空".format(
-                    len(小球列表)), "操作")
+            if spawn_roster:
+                log("整局重置完成：重新创建了 {} 个方块，"
+                    "战场遗留物（火焰区、伤害/回血数字、充能球、电球）已全部清空".format(
+                        len(小球列表)), "操作")
+            else:
+                log("赌斗场：战场已清空（不创建参战名单里的方块，等待生成新的随机阵容）",
+                    "操作")
             # AI 日志：E 行 RESET = 整局重置（重建后的方块数；老方块是清场消失，不算战死）
             ai_log("E", "RESET", len(小球列表))
             # AI 日志：重置后的完整状态快照（新的方块/队伍/绳子都是哪一份）
@@ -10771,6 +10990,354 @@ def main():
             update_pole_milestones()
             # AI 日志：开局那一刻的完整状态快照（随机初速度、队伍、绳子都已就位）
             write_ai_state_snapshot()
+
+        # ---------- 赌斗场：随机生成左右两边阵容 ----------
+        # 这些函数只负责"生成方块/绳子"和"切换三个画面"，具体画界面在主循环里。
+        def arena_side_region(team):
+            """
+            返回某一侧（A 或 B）允许生成方块的范围（逻辑坐标矩形）。
+
+            A 方占战斗平台左侧 config.ARENA_SIDE_REGION_RATIO（默认 30%）；
+            B 方占右侧同样的比例；中间留空，两边不会一出生就贴在一起。
+            """
+            usable_width = battle_width - 墙壁厚度 * 2
+            side_width = usable_width * config.ARENA_SIDE_REGION_RATIO
+            if team == "A":
+                left = 墙壁厚度
+            else:
+                left = battle_width - 墙壁厚度 - side_width
+            return pygame.Rect(int(round(left)), int(round(活动范围.top)),
+                               int(round(side_width)), int(round(活动范围.height)))
+
+        def arena_find_spawn_position(region, width, height, placed_rects):
+            """
+            在某一侧的范围内，随机找一个不和已有方块重叠的位置。
+
+            重要规则（用户指定）：30% 的区域约束的是**方块中心点**，
+            方块本身可以有一部分伸到 30% 区域外面，只要不超出战场边框就行。
+            所以这里先按"中心点必须在 region 里、方块必须完整落在活动范围里"
+            算出中心点的可用范围，再随机取中心点。
+
+            参数：
+                region —— arena_side_region 返回的矩形（只约束中心点）
+                width/height —— 要放的方块外接正方形宽高
+                placed_rects —— 已经放好的方块矩形（会留出 ARENA_SIDE_PADDING 的空隙；
+                                赌斗场里 A/B 两边共用同一份，避免大块靶子互相压住）
+            返回：(x, y)（碰撞箱左上角）；实在找不到就返回 None。
+            """
+            if width > 活动范围.width or height > 活动范围.height:
+                return None
+            # 中心点允许的范围 = 30% 区域 ∩ "方块放得进战场"的范围
+            center_min_x = max(region.left, 活动范围.left + width / 2.0)
+            center_max_x = min(region.right, 活动范围.right - width / 2.0)
+            center_min_y = 活动范围.top + height / 2.0
+            center_max_y = 活动范围.bottom - height / 2.0
+            if center_min_x > center_max_x or center_min_y > center_max_y:
+                return None
+            padding = config.ARENA_SIDE_PADDING
+
+            def make_rect(center_x, center_y):
+                return pygame.Rect(
+                    int(round(center_x - width / 2.0)),
+                    int(round(center_y - height / 2.0)),
+                    int(math.ceil(width)), int(math.ceil(height)))
+
+            # 先随机试一批中心点（看起来自然、不会排成整齐的格子）
+            for _ in range(120):
+                center_x = random.uniform(center_min_x, center_max_x)
+                center_y = random.uniform(center_min_y, center_max_y)
+                candidate = make_rect(center_x, center_y)
+                if not any(candidate.colliderect(rect) for rect in placed_rects):
+                    return float(candidate.x), float(candidate.y)
+            # 随机试不到就按小步长扫一遍（方块比较多、空间挤的时候兜底）
+            step = 8
+            for center_y in range(int(center_min_y), int(center_max_y) + 1, step):
+                for center_x in range(int(center_min_x), int(center_max_x) + 1, step):
+                    candidate = make_rect(center_x, center_y)
+                    if not any(candidate.colliderect(rect) for rect in placed_rects):
+                        return float(candidate.x), float(candidate.y)
+            return None
+
+        def arena_spawn_block(team, block_id, index, region, placed_rects):
+            """
+            在某一侧生成一个指定图鉴的方块（电极方块会生成一对正/负极）。
+
+            参数：
+                team —— "A" 或 "B"
+                block_id —— config.小球图鉴 里的 id
+                index —— 这一侧第几个方块（用来起显示名字）
+                region —— 这一侧的范围
+                placed_rects —— 已经放好的方块矩形（这个函数会把新方块加进去）
+            返回：新生成的方块列表（电极方块是两个）；放不下就返回 None。
+            """
+            data = config.小球图鉴.get(block_id)
+            if not isinstance(data, dict):
+                return None
+            if data["hitbox_type"] == "square":
+                width = height = data["size"]
+            else:
+                width = height = data["size"] * 2
+            position = arena_find_spawn_position(region, width, height, placed_rects)
+            if position is None:
+                return None
+            display_name = "{}{}{}".format(
+                config.ARENA_TEAM_NAME_PREFIX.get(team, team),
+                config.BLOCK_DISPLAY_NAMES.get(block_id, block_id),
+                index)
+            before_count = len(小球列表)
+            创建球(display_name, position[0], position[1], block_id)
+            new_balls = 小球列表[before_count:]
+            if not new_balls:
+                return None
+            # 电极方块生成的一对正/负极可能因为半径较大而跑到这一侧范围外面；
+            # 用户规则允许方块伸到 30% 区域外，只要不超出战场边框即可，
+            # 而 创建球() 已经会把每个方块夹回活动范围，所以这里不再按 30% 硬夹。
+            for ball in new_balls:
+                # 赌斗场里每个方块直接归本侧阵营（不走按 A~D 编队那套玩家操作）
+                apply_team_value(ball, team)
+            # 电极方块的正/负极之间自动连一条导线（沿用普通模式的行为）
+            if any(ball.get("electrode_partner") is not None for ball in new_balls):
+                connect_electrode_wires()
+            # 记下这一侧已经占用的地方（四周各留出 ARENA_SIDE_PADDING 的空隙）
+            padding = config.ARENA_SIDE_PADDING
+            for ball in new_balls:
+                placed_rects.append(pygame.Rect(
+                    int(round(ball["x"])) - padding,
+                    int(round(ball["y"])) - padding,
+                    int(math.ceil(ball["hitbox_width"])) + padding * 2,
+                    int(math.ceil(ball["hitbox_height"])) + padding * 2))
+            return new_balls
+
+        def arena_side_ropes(side_balls):
+            """找出这一侧方块之间的绳子（两边阵营不会互连，所以按方块筛一下就行）。"""
+            ball_ids = {id(ball) for ball in side_balls}
+            return [
+                rope for rope in rope_list
+                if id(rope.get("ball_a")) in ball_ids
+                and id(rope.get("ball_b")) in ball_ids
+            ]
+
+        def arena_pairs_on_side(side_balls):
+            """列出这一侧所有"还没连过绳子"的方块两两组合（用来随机连绳子）。"""
+            pairs = []
+            for index, ball_a in enumerate(side_balls):
+                for ball_b in side_balls[index + 1:]:
+                    already = False
+                    for rope in rope_list:
+                        if ((rope.get("ball_a") is ball_a and rope.get("ball_b") is ball_b)
+                                or (rope.get("ball_a") is ball_b
+                                    and rope.get("ball_b") is ball_a)):
+                            already = True
+                            break
+                    if not already:
+                        pairs.append((ball_a, ball_b))
+            return pairs
+
+        def generate_arena_side(team, round_number=1, placed_rects=None):
+            """
+            给赌斗场的一侧生成一整套方块和少量绳子，并让总价格落在预算内。
+
+            流程：
+                1. 按这一场的序号，从 config.ARENA_PRICE_RANGES 里取价格范围，
+                   再随机一个"生成价格"（总预算）；
+                2. 随机挑方块，直到总价进入 [预算 - ARENA_PRICE_ERROR, 预算]；
+                3. 以较低的概率在方块之间连绳子（绳子也算钱）；
+                4. 计算实际价格时套用"正负极连接加成 / 孤独正极打折"规则；
+                5. 如果怎么都凑不进范围，返回 None（调用方会整场重来）。
+
+            参数：
+                team —— "A" 或 "B"
+                round_number —— 第几场（1 起；决定用哪一档价格范围）
+                placed_rects —— 已经占用的矩形；A/B 两边传同一个列表，
+                                避免两边的大块（尤其靶子）生成时互相压住。
+            返回：一个字典（阵营、预算、实际总价、方块、绳子）；失败返回 None。
+            """
+            region = arena_side_region(team)
+            price_ranges = config.ARENA_PRICE_RANGES
+            range_index = max(0, min(len(price_ranges) - 1, round_number - 1))
+            budget = random.uniform(*price_ranges[range_index])
+            if placed_rects is None:
+                placed_rects = []
+            block_counter = 0
+            # 最多试几轮"补方块 / 补绳子"：正常一两轮就能凑准。
+            for _pass in range(3):
+                side_balls = [ball for ball in 小球列表 if ball.get("team") == team]
+                side_ropes = arena_side_ropes(side_balls)
+                total, _ball_prices, _rope_prices = arena_effective_prices(
+                    side_balls, side_ropes)
+                # ---- 补方块：只挑"最低价 <= 剩余预算"的方块，保证不会超预算 ----
+                while len(side_balls) < config.ARENA_MAX_BLOCKS_PER_SIDE:
+                    total, _ball_prices, _rope_prices = arena_effective_prices(
+                        side_balls, side_ropes)
+                    if total >= budget - config.ARENA_PRICE_ERROR:
+                        break
+                    remaining = budget - total
+                    candidates = [
+                        block_id for block_id in config.ARENA_BLOCK_POOL
+                        if block_id in config.小球图鉴
+                        and arena_block_min_price(block_id) <= remaining + 1e-9
+                    ]
+                    if not candidates:
+                        break
+                    random.shuffle(candidates)
+                    added = None
+                    for block_id in candidates:
+                        block_counter += 1
+                        added = arena_spawn_block(
+                            team, block_id, block_counter, region, placed_rects)
+                        if added is not None:
+                            break
+                    if added is None:
+                        break
+                    side_balls = [ball for ball in 小球列表 if ball.get("team") == team]
+                    side_ropes = arena_side_ropes(side_balls)
+                # ---- 补绳子：每一对没连过的方块都有较低概率连上 ----
+                total, _ball_prices, _rope_prices = arena_effective_prices(
+                    side_balls, side_ropes)
+                if total < budget - config.ARENA_PRICE_ERROR:
+                    pairs = arena_pairs_on_side(side_balls)
+                    random.shuffle(pairs)
+                    for ball_a, ball_b in pairs:
+                        if len(side_ropes) >= config.ARENA_MAX_ROPES_PER_SIDE:
+                            break
+                        if not config.ARENA_RANDOM_ROPE_IDS:
+                            break
+                        if random.random() >= config.ARENA_ROPE_CHANCE:
+                            continue
+                        rope_id = random.choice(config.ARENA_RANDOM_ROPE_IDS)
+                        rope_def = config.ROPE_DEFS.get(rope_id)
+                        if not isinstance(rope_def, dict):
+                            continue
+                        # 先用一条"假绳子"试算价格：连上之后如果超预算就不连。
+                        test_rope = {
+                            "id": rope_id,
+                            "ball_a": ball_a,
+                            "ball_b": ball_b,
+                            "price": float(rope_def.get("price", 0.0)),
+                        }
+                        test_total, _p1, _p2 = arena_effective_prices(
+                            side_balls, side_ropes + [test_rope])
+                        if test_total > budget + 1e-9:
+                            continue
+                        create_rope(rope_id, ball_a, ball_b)
+                        side_ropes = arena_side_ropes(side_balls)
+                    total, _ball_prices, _rope_prices = arena_effective_prices(
+                        side_balls, side_ropes)
+                if total >= budget - config.ARENA_PRICE_ERROR:
+                    break
+            # ---- 收尾：再算一次价格，确认真的落在范围内 ----
+            side_balls = [ball for ball in 小球列表 if ball.get("team") == team]
+            side_ropes = arena_side_ropes(side_balls)
+            total, ball_prices, rope_prices = arena_effective_prices(
+                side_balls, side_ropes)
+            if (not side_balls
+                    or total > budget + 1e-9
+                    or total < budget - config.ARENA_PRICE_ERROR - 1e-9):
+                return None
+            # 把这一场的实际价格记到方块/绳子上（侧边栏的"价格"会显示 arena_price）
+            for ball in side_balls:
+                ball["arena_price"] = ball_prices[id(ball)]
+            for rope in side_ropes:
+                rope["arena_price"] = rope_prices[id(rope)]
+            log("赌斗场 {} 方：生成价格 {:.0f}，实际价格 {:.0f}，方块 {} 个，绳子 {} 条".format(
+                team, budget, total, len(side_balls), len(side_ropes)), "操作")
+            return {
+                "team": team,
+                "budget": budget,
+                "total": total,
+                "balls": side_balls,
+                "ropes": side_ropes,
+            }
+
+        def start_arena_round(round_number):
+            """
+            开始赌斗场的第 round_number 场：清空战场 → 随机生成两边阵容 → 开打。
+            三场里每一场都是全新的方块和绳子，上一场的胜负/血量不会带过来。
+            """
+            nonlocal arena_round, arena_finished, arena_next_round_timer, \
+                arena_result_text, arena_mode
+            if not arena_mode:
+                return
+            info_a = None
+            info_b = None
+            # 价格凑不准时整场重来（概率很低；重试次数在 config.ARENA_GENERATE_TRIES）。
+            for _attempt in range(max(1, config.ARENA_GENERATE_TRIES)):
+                reset_game(spawn_roster=False)
+                # A/B 两边共用同一份"已占用矩形"，避免大块靶子伸到中间时互相压住。
+                shared_placed_rects = []
+                info_a = generate_arena_side("A", round_number, shared_placed_rects)
+                if info_a is None:
+                    continue
+                info_b = generate_arena_side("B", round_number, shared_placed_rects)
+                if info_b is None:
+                    continue
+                break
+            if info_a is None or info_b is None:
+                # 兜底：极端情况下价格一直凑不准，就生成一个最简单的阵容，
+                # 保证玩家不会卡在"点了开始赌斗却什么都没有"。
+                reset_game(spawn_roster=False)
+                shared_placed_rects = []
+                for team in ("A", "B"):
+                    region = arena_side_region(team)
+                    for index in range(1, 4):
+                        arena_spawn_block(
+                            team, "block_1", index, region, shared_placed_rects)
+                info_a = {"team": "A", "budget": 0.0, "total": 0.0}
+                info_b = {"team": "B", "budget": 0.0, "total": 0.0}
+                log("赌斗场：随机价格连续对不上，改用备用阵容（每边 3 个普通方块）",
+                    "错误")
+            arena_round = round_number
+            arena_finished = False
+            arena_next_round_timer = 0.0
+            arena_result_text = ""
+            log("===== 赌斗场 第 {}/{} 场开始 =====".format(
+                arena_round, config.ARENA_ROUND_COUNT), "操作")
+            start_battle()
+
+        def enter_arena_battle():
+            """从"赌斗场入场"画面点"初级场"：进入赌斗场对战，先清空战场。"""
+            nonlocal arena_mode, arena_entry_active, arena_round, arena_wins, \
+                arena_finished, arena_next_round_timer, arena_result_text
+            arena_entry_active = False
+            arena_mode = True
+            arena_round = 0
+            arena_wins = {"A": 0, "B": 0, "draw": 0}
+            arena_finished = False
+            arena_next_round_timer = 0.0
+            arena_result_text = ""
+            reset_game(spawn_roster=False)
+            log("进入赌斗场（初级场）：点平台中间的\"开始赌斗\"开始第 1 场", "操作")
+            ai_log("E", "ARENA_ON")
+
+        def exit_arena_to_entry():
+            """三场打完后点左上角"返回"：回到赌斗场入场画面，并把普通阵容恢复好。"""
+            nonlocal arena_mode, arena_entry_active, arena_round, arena_finished, \
+                arena_next_round_timer, arena_result_text
+            arena_mode = False
+            arena_entry_active = True
+            arena_round = 0
+            arena_finished = False
+            arena_next_round_timer = 0.0
+            arena_result_text = ""
+            # 恢复普通模式的默认阵容（赌斗场把战场清空过；这样回主界面再点
+            # "自定义模式"时看到的是正常阵容，而不是一片空白）。
+            reset_game(spawn_roster=True)
+            log("离开赌斗场，回到赌斗场入场画面", "操作")
+            ai_log("E", "ARENA_OFF")
+
+        def enter_arena_entry():
+            """主界面点"赌斗场"：打开"赌斗场入场"画面。"""
+            nonlocal arena_entry_active, main_menu_active
+            arena_entry_active = True
+            main_menu_active = False
+            log("进入赌斗场入场画面", "操作")
+
+        def leave_arena_entry_to_main():
+            """赌斗场入场画面点"返回主界面"。"""
+            nonlocal arena_entry_active, main_menu_active
+            arena_entry_active = False
+            main_menu_active = True
+            log("从赌斗场入场画面回到游戏主界面", "操作")
 
         # 开局前按初始阵容设置队伍和绳子（普通界面第一次打开时也执行一次）。
         setup_initial_ropes_and_teams()
@@ -10864,18 +11431,8 @@ def main():
             coin_icon_image = make_coin_fallback_icon(
                 max(1, int(round(config.COIN_ICON_SIZE * superscale))))
 
-        def draw_main_menu():
-            """
-            把"游戏主界面"画到超采样画布上（文字照旧进队列，最后统一画到窗口）。
-
-            主界面盖住整个窗口：平时的战斗场景、面板、侧边栏在它显示期间都看不见。
-            画面内容：渐变背景 + 大标题 + 一行小字 + "自定义模式"大按钮
-            （鼠标指上去会变色）+ 一行提示 + "退出游戏"按钮 + 最底下的 ESC 提示。
-            """
-            internal_screen.blit(main_menu_background, (0, 0))
-            # ---- 右上角：金币（左边数字、右边钱币图标）----
-            # 数字 = _COIN_COUNT（启动时从"游戏外文件夹"的 coins.txt 读到的数量）；
-            # 图标右边缘离窗口右边 COIN_ICON_MARGIN，数字右边缘在图标左边 COIN_TEXT_GAP。
+        def draw_coin_display():
+            """画主界面/赌斗场入场画面右上角的金币（左边数字、右边钱币图标）。"""
             coin_icon_px = coin_icon_image.get_width()
             coin_icon_x = (internal_screen.get_width()
                            - config.COIN_ICON_MARGIN * superscale - coin_icon_px)
@@ -10888,6 +11445,18 @@ def main():
                 fontsize=config.COIN_TEXT_FONT_SIZE * superscale,
                 bold=True, color=config.COIN_TEXT_COLOR,
                 shadow=(1.0, 1.0), scolor=(25, 16, 4))
+
+        def draw_main_menu():
+            """
+            把"游戏主界面"画到超采样画布上（文字照旧进队列，最后统一画到窗口）。
+
+            主界面盖住整个窗口：平时的战斗场景、面板、侧边栏在它显示期间都看不见。
+            画面内容：渐变背景 + 大标题 + 一行小字 + "自定义模式"/"赌斗场"两个大按钮
+            （鼠标指上去会变色）+ 一行提示 + "退出游戏"按钮 + 最底下的 ESC 提示。
+            """
+            internal_screen.blit(main_menu_background, (0, 0))
+            # ---- 右上角：金币（左边数字、右边钱币图标）----
+            draw_coin_display()
             # 标题、小字、提示都按"整个窗口"水平居中（不是按战斗场景）。
             menu_center_x = window_size[0] * superscale / 2
             queue_screen_text(
@@ -10930,7 +11499,32 @@ def main():
                         custom_rect_canvas[1] + custom_rect_canvas[3] / 2),
                 fontsize=config.CUSTOM_MODE_BUTTON_FONT_SIZE * superscale,
                 bold=True, color=config.CUSTOM_MODE_BUTTON_TEXT_COLOR)
-            # 大按钮下面的一行提示：告诉玩家点进去之后能做什么。
+            # ---- "赌斗场"按钮（和"自定义模式"并排）----
+            arena_hover = arena_mode_button_rect.collidepoint(menu_mouse)
+            arena_rect_canvas = (
+                int(round(arena_mode_button_rect.x * superscale)),
+                int(round(arena_mode_button_rect.y * superscale)),
+                int(round(arena_mode_button_rect.width * superscale)),
+                int(round(arena_mode_button_rect.height * superscale)))
+            arena_radius = max(0, int(round(
+                config.ARENA_MODE_BUTTON_RADIUS * superscale)))
+            pygame.draw.rect(
+                internal_screen,
+                (config.ARENA_MODE_BUTTON_HOVER_COLOR if arena_hover
+                 else config.ARENA_MODE_BUTTON_COLOR),
+                arena_rect_canvas, border_radius=arena_radius)
+            pygame.draw.rect(
+                internal_screen, config.ARENA_MODE_BUTTON_BORDER_COLOR,
+                arena_rect_canvas,
+                max(1, int(round(config.ARENA_MODE_BUTTON_BORDER_WIDTH * superscale))),
+                border_radius=arena_radius)
+            queue_screen_text(
+                config.ARENA_MODE_BUTTON_TEXT,
+                center=(arena_rect_canvas[0] + arena_rect_canvas[2] / 2,
+                        arena_rect_canvas[1] + arena_rect_canvas[3] / 2),
+                fontsize=config.ARENA_MODE_BUTTON_FONT_SIZE * superscale,
+                bold=True, color=config.ARENA_MODE_BUTTON_TEXT_COLOR)
+            # 两个大按钮下面的一行提示：告诉玩家两个模式分别能做什么。
             queue_screen_text(
                 config.MAIN_MENU_TIPS_TEXT,
                 center=(menu_center_x,
@@ -10968,6 +11562,93 @@ def main():
                            * superscale),
                 fontsize=config.MAIN_MENU_HINT_FONT_SIZE * superscale,
                 bold=False, color=config.MAIN_MENU_HINT_COLOR)
+
+        def draw_arena_entry():
+            """
+            把"赌斗场入场"画面画到超采样画布上（铺满整个窗口）。
+
+            画面内容：渐变背景 + 大标题 + 一行小字 + 中间"很高但不宽"的圆角按钮
+            （按钮中间竖着写"初级场"）+ 一行提示 + 底部"返回主界面"按钮。
+            """
+            internal_screen.blit(main_menu_background, (0, 0))
+            draw_coin_display()
+            menu_center_x = window_size[0] * superscale / 2
+            queue_screen_text(
+                config.ARENA_ENTRY_TITLE_TEXT,
+                center=(menu_center_x,
+                        config.ARENA_ENTRY_TITLE_CENTER_Y * superscale),
+                fontsize=config.ARENA_ENTRY_TITLE_FONT_SIZE * superscale,
+                bold=True, color=config.ARENA_ENTRY_TITLE_COLOR,
+                shadow=config.ARENA_ENTRY_TITLE_SHADOW, scolor=(10, 14, 22))
+            queue_screen_text(
+                config.ARENA_ENTRY_SUBTITLE_TEXT,
+                center=(menu_center_x,
+                        config.ARENA_ENTRY_SUBTITLE_CENTER_Y * superscale),
+                fontsize=config.ARENA_ENTRY_SUBTITLE_FONT_SIZE * superscale,
+                bold=False, color=config.ARENA_ENTRY_SUBTITLE_COLOR)
+            # ---- 中间那个"很高但不宽"的圆角按钮 ----
+            entry_mouse = 逻辑鼠标位置()
+            primary_hover = arena_primary_button_rect.collidepoint(entry_mouse)
+            primary_rect_canvas = (
+                int(round(arena_primary_button_rect.x * superscale)),
+                int(round(arena_primary_button_rect.y * superscale)),
+                int(round(arena_primary_button_rect.width * superscale)),
+                int(round(arena_primary_button_rect.height * superscale)))
+            primary_radius = max(0, int(round(
+                config.ARENA_PRIMARY_BUTTON_RADIUS * superscale)))
+            pygame.draw.rect(
+                internal_screen,
+                (config.ARENA_PRIMARY_BUTTON_HOVER_COLOR if primary_hover
+                 else config.ARENA_PRIMARY_BUTTON_COLOR),
+                primary_rect_canvas, border_radius=primary_radius)
+            pygame.draw.rect(
+                internal_screen, config.ARENA_PRIMARY_BUTTON_BORDER_COLOR,
+                primary_rect_canvas,
+                max(1, int(round(config.ARENA_PRIMARY_BUTTON_BORDER_WIDTH * superscale))),
+                border_radius=primary_radius)
+            # 竖排文字：一个一个字往下排，每个字都居中在按钮的竖直中线上。
+            chars = list(config.ARENA_PRIMARY_BUTTON_TEXT)
+            char_gap = config.ARENA_PRIMARY_BUTTON_CHAR_GAP * superscale
+            first_char_y = (primary_rect_canvas[1] + primary_rect_canvas[3] / 2
+                            - (len(chars) - 1) * char_gap / 2)
+            for index, char in enumerate(chars):
+                queue_screen_text(
+                    char,
+                    center=(primary_rect_canvas[0] + primary_rect_canvas[2] / 2,
+                            first_char_y + index * char_gap),
+                    fontsize=config.ARENA_PRIMARY_BUTTON_FONT_SIZE * superscale,
+                    bold=True, color=config.ARENA_PRIMARY_BUTTON_TEXT_COLOR)
+            # 竖排按钮下面的一行提示
+            queue_screen_text(
+                config.ARENA_ENTRY_HINT_TEXT,
+                center=(menu_center_x,
+                        config.ARENA_ENTRY_HINT_CENTER_Y * superscale),
+                fontsize=config.ARENA_ENTRY_HINT_FONT_SIZE * superscale,
+                bold=False, color=config.ARENA_ENTRY_HINT_COLOR)
+            # ---- 最下面"返回主界面"按钮 ----
+            back_hover = arena_entry_back_button_rect.collidepoint(entry_mouse)
+            back_rect_canvas = (
+                int(round(arena_entry_back_button_rect.x * superscale)),
+                int(round(arena_entry_back_button_rect.y * superscale)),
+                int(round(arena_entry_back_button_rect.width * superscale)),
+                int(round(arena_entry_back_button_rect.height * superscale)))
+            back_radius = max(0, int(round(config.ARENA_ENTRY_BACK_RADIUS * superscale)))
+            pygame.draw.rect(
+                internal_screen,
+                (config.ARENA_ENTRY_BACK_HOVER_COLOR if back_hover
+                 else config.ARENA_ENTRY_BACK_COLOR),
+                back_rect_canvas, border_radius=back_radius)
+            pygame.draw.rect(
+                internal_screen, config.ARENA_ENTRY_BACK_BORDER_COLOR,
+                back_rect_canvas,
+                max(1, int(round(config.ARENA_ENTRY_BACK_BORDER_WIDTH * superscale))),
+                border_radius=back_radius)
+            queue_screen_text(
+                config.ARENA_ENTRY_BACK_TEXT,
+                center=(back_rect_canvas[0] + back_rect_canvas[2] / 2,
+                        back_rect_canvas[1] + back_rect_canvas[3] / 2),
+                fontsize=config.ARENA_ENTRY_BACK_FONT_SIZE * superscale,
+                bold=True, color=config.ARENA_ENTRY_BACK_TEXT_COLOR)
 
         def enter_main_menu():
             """
@@ -11025,9 +11706,9 @@ def main():
             程序退出前，以及运行中每 config.AI_LOG_STATE_SECONDS 秒一次。
             没开 AI 日志时 ai_log_runtime_state 自己会立刻返回，这里不用再判断。
             """
-            # 阶段（phase）：主界面 > 编辑器 > 绳子界面 > 已结束 > 战斗中 > 等待开始
-            # （主界面盖住整个游戏，编辑器/绳子界面只在开局前出现，所以先判断它们）
-            if main_menu_active:
+            # 阶段（phase）：主界面/赌斗场入场 > 编辑器 > 绳子界面 > 已结束 > 战斗中 > 等待开始
+            # （主界面/赌斗场入场盖住整个游戏，编辑器/绳子界面只在开局前出现，所以先判断它们）
+            if main_menu_active or arena_entry_active:
                 phase = "menu"
             elif editor_mode:
                 phase = "editor"
@@ -11059,6 +11740,42 @@ def main():
             # 防止电脑卡顿一下之后，物理一口气补太多步、方块瞬间猛跳。
             frame_dt = min(frame_ms / 1000.0, max_accum)
 
+            # ---------- 赌斗场入场画面 ----------
+            # 主界面点"赌斗场"后进入这张铺满窗口的画面：只处理"点按钮 / 关窗口 / ESC"。
+            # 点"初级场"进入赌斗场对战；点"返回主界面"或按 ESC 回到游戏主界面。
+            if arena_entry_active:
+                log_frame_total += 1
+                for event in pygame.event.get():
+                    if event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN,
+                                      pygame.MOUSEBUTTONUP):
+                        event.pos = (event.pos[0] * 鼠标比例x,
+                                     event.pos[1] * 鼠标比例y)
+                    if event.type == pygame.QUIT:
+                        running = False
+                        log("玩家在赌斗场入场画面点了窗口右上角的叉号，准备退出", "操作")
+                        set_ai_log_quit_reason("quit")
+                        ai_log("E", "QUIT", "close")
+                    elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                        # 入场画面按 ESC：回到游戏主界面（不直接退出游戏）
+                        leave_arena_entry_to_main()
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        if arena_primary_button_rect.collidepoint(event.pos):
+                            enter_arena_battle()
+                        elif arena_entry_back_button_rect.collidepoint(event.pos):
+                            leave_arena_entry_to_main()
+                if not running:
+                    break
+                screen_text_queue.clear()
+                draw_arena_entry()
+                pygame.transform.smoothscale(internal_screen, 窗口尺寸, screen)
+                flush_screen_text()
+                pygame.display.flip()
+                if IS_SELF_TEST and pygame.time.get_ticks() > 1000:
+                    running = False
+                    log("自动测试模式：已经跑满 1 秒，自动关闭窗口", "操作")
+                    ai_log("E", "TEST")
+                continue
+
             # ---------- 游戏主界面：打开游戏后先停在这里 ----------
             # 主界面显示期间：只处理"点按钮 / 关窗口 / ESC"三种事件，
             # 物理、计时器、拖动、侧边栏等全部跳过（整局冻结在原地），
@@ -11088,6 +11805,9 @@ def main():
                         if custom_mode_button_rect.collidepoint(event.pos):
                             # 点"自定义模式"：进入原来的编辑/对战界面
                             leave_main_menu()
+                        elif arena_mode_button_rect.collidepoint(event.pos):
+                            # 点"赌斗场"：进入赌斗场入场画面
+                            enter_arena_entry()
                         elif quit_button_rect.collidepoint(event.pos):
                             # 点"退出游戏"：关闭游戏
                             running = False
@@ -11109,6 +11829,19 @@ def main():
                     log("自动测试模式：已经跑满 1 秒，自动关闭窗口", "操作")
                     ai_log("E", "TEST")
                 continue
+
+            # 当前模式用哪一套"开始"文字：自定义模式"开始游戏"、赌斗场"开始赌斗"。
+            # 事件处理、鼠标悬停、画文字都读这一个变量，避免三处各判断一次。
+            当前开始布局 = 开始布局赌斗 if arena_mode else 开始布局普通
+
+            # 赌斗场：一场打完后等 ARENA_ROUND_BREAK_SECONDS 秒，自动开下一场。
+            # 这个倒计时用真实帧时间，即使比赛已经结束（物理冻结）也照样走。
+            if arena_mode and arena_next_round_timer > 0:
+                arena_next_round_timer -= frame_dt
+                if arena_next_round_timer <= 0:
+                    arena_next_round_timer = 0.0
+                    if arena_round < config.ARENA_ROUND_COUNT:
+                        start_arena_round(arena_round + 1)
 
             # 暂停时这一帧的时间不攒、也不走，整个游戏彻底冻结；
             # 恢复后从暂停的那一刻接着走，不会出现"暂停期间补跑"。
@@ -11258,8 +11991,14 @@ def main():
                     # 普通界面、图鉴编辑器、绳子编辑器里都显示；点它回到游戏主界面。
                     # 这一局的数据原样保留（主界面显示期间物理不跑），
                     # 再点"自定义模式"就能接着玩。
-                    if home_button_rect.collidepoint(event.pos):
+                    # 赌斗场里不显示这个按钮（只留左上角那个灰色"返回"）。
+                    if not arena_mode and home_button_rect.collidepoint(event.pos):
                         enter_main_menu()
+                    # ---- 赌斗场左上角的"返回"按钮 ----
+                    # 场次进行中一直是灰色、点了没反应；三场打完后才真的回到入场画面。
+                    elif arena_mode and arena_back_button_rect.collidepoint(event.pos):
+                        if arena_finished:
+                            exit_arena_to_entry()
                     # ---- 侧边栏：先看是不是点了"方块属性：▼"或"存活方块：▼"标题行 ----
                     # 点"方块属性"标题行 = 展开/收起详情卡片；收起后旋转变为▲。
                     elif sidebar_rect.collidepoint(event.pos):
@@ -11319,14 +12058,14 @@ def main():
                     # 任何时候（没开局 / 战斗中 / 暂停中 / 已经打完）都能点：
                     # 点一下 = 整局回到"刚打开游戏"的样子，窗口不关闭。
                     # 图鉴编辑器/绳子编辑器打开时不显示这个按钮，点了也不算。
-                    elif (not editor_mode and not rope_editor_active
+                    elif (not arena_mode and not editor_mode and not rope_editor_active
                             and reset_button_rect.collidepoint(event.pos)):
                         reset_game()
                     # ---- 处理"暂停按钮" ----
                     # 只有"比赛进行中"（已点开始、还没打出结局文字）点它才有效：
                     # 点击一下 = 暂停（战场、计时器、结局倒计时、伤害数字全部冻结），
                     # 再点一下 = 恢复正常。没开局 / 已经打完时点了没反应。
-                    elif (已开始 and victory_text_image is None
+                    elif (not arena_mode and 已开始 and victory_text_image is None
                             and pause_button_rect.collidepoint(event.pos)):
                         paused = not paused
                         log("点暂停按钮：{}".format(
@@ -11360,7 +12099,12 @@ def main():
                                 battle_record_hint_timer = config.BATTLE_RECORD_HINT_SECONDS
                     elif not 已开始:
                         # ---- 还没开始游戏时的鼠标点击 ----
-                        if editor_mode:
+                        if arena_mode:
+                            # 赌斗场：平台中间只认"开始赌斗"这块判定区，
+                            # 点中了就生成第 1 场随机阵容并开打。
+                            if 当前开始布局["rect"].collidepoint(event.pos):
+                                start_arena_round(1)
+                        elif editor_mode:
                             # ---- 图鉴编辑器界面里 ----
                             # 1. 点"返回" → 关掉编辑器，面板恢复原样（暂停、计时器等）；
                             # 2. 点图鉴格子里的方块 → 按住拖进战场（松手时在落点生成新方块）；
@@ -11385,7 +12129,7 @@ def main():
                                         显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
                                         log("开始拖动方块：{}".format(
                                             点中的球["display_name"]), "操作")
-                                    elif 判定区.collidepoint(event.pos):
+                                    elif 当前开始布局["rect"].collidepoint(event.pos):
                                         # 编辑器里点"开始游戏"：直接开战（编辑器自动关掉）
                                         start_battle()
                         elif rope_editor_active:
@@ -11423,7 +12167,7 @@ def main():
                                     rope_warning_timer = 0.0
                                     log("绳子编辑器：选中绳子「{}」，接下来依次点两个方块的连接".format(
                                         rope_tile["id"]), "操作")
-                                elif 判定区.collidepoint(event.pos):
+                                elif 当前开始布局["rect"].collidepoint(event.pos):
                                     start_battle()
                             elif rope_mode == "connecting":
                                 # 连接状态：依次点击 2 个方块。
@@ -11475,7 +12219,7 @@ def main():
                                         ai_log("E", "ROPE_X", first_rope_ball.get("log_id", 0),
                                                点中的球.get("log_id", 0), "team")
                                         first_rope_ball = None
-                                elif 判定区.collidepoint(event.pos):
+                                elif 当前开始布局["rect"].collidepoint(event.pos):
                                     start_battle()
                         else:
                             # ---- 普通界面 ----
@@ -11506,7 +12250,7 @@ def main():
                                     显示坐标的球 = 点中的球  # 这个方块的坐标从此显示在右上角
                                     log("开始拖动方块：{}".format(
                                         点中的球["display_name"]), "操作")
-                                elif 判定区.collidepoint(event.pos):
+                                elif 当前开始布局["rect"].collidepoint(event.pos):
                                     # 没有点中任何方块、并且鼠标点在"开始游戏"判定区里，
                                     # 就开始游戏：文字消失，所有方块获得随机方向开始运动。
                                     start_battle()
@@ -11559,7 +12303,7 @@ def main():
             # --- 判断鼠标是否在判定区里（决定文字要不要变暗） ---
             # pygame.mouse.get_pos() 返回鼠标现在的位置 (x, y)
             if not 已开始:
-                鼠标在判定区 = 判定区.collidepoint(逻辑鼠标位置())
+                鼠标在判定区 = 当前开始布局["rect"].collidepoint(逻辑鼠标位置())
 
             # --- 判断鼠标是否指在"暂停按钮"上（决定按钮悬停变色） ---
             # 只有"比赛进行中"时按钮才有悬停效果；点开始前/打完后按钮是灰的，不需要。
@@ -11639,6 +12383,39 @@ def main():
                         "场上一个方块都不剩了（同归于尽），进入 {} 秒结局倒计时".format(
                             _br_number(config.VICTORY_DELAY)))
 
+            # --- 赌斗场：一场打太久（例如高价彩蛋"靶子"血太厚、双方都打不死）时，
+            #     按两边剩余生命比例判胜负，避免三场流程永远卡住。 ---
+            # 只在赌斗场生效，不影响自定义模式；时间上限在 config.ARENA_ROUND_MAX_SECONDS。
+            if (arena_mode and 已开始 and not game_ended and victory_countdown == -1
+                    and battle_timer >= config.ARENA_ROUND_MAX_SECONDS):
+                side_a = [球 for 球 in 小球列表 if 球.get("team") == "A"]
+                side_b = [球 for 球 in 小球列表 if 球.get("team") == "B"]
+                max_a = sum(max(0.0, 球["max_hp"]) for 球 in side_a)
+                max_b = sum(max(0.0, 球["max_hp"]) for 球 in side_b)
+                ratio_a = (sum(max(0.0, 球["hp"]) for 球 in side_a) / max_a
+                           if max_a > 0 else 0.0)
+                ratio_b = (sum(max(0.0, 球["hp"]) for 球 in side_b) / max_b
+                           if max_b > 0 else 0.0)
+                if abs(ratio_a - ratio_b) <= 1e-9:
+                    victory_side = None
+                    timeout_text = "平局"
+                elif ratio_a > ratio_b:
+                    victory_side = ("team", "A")
+                    timeout_text = "A 方胜"
+                else:
+                    victory_side = ("team", "B")
+                    timeout_text = "B 方胜"
+                victory_countdown = config.VICTORY_DELAY
+                log("赌斗场第 {} 场超时（{:.1f} 秒），按剩余生命比例判定："
+                    "A 方 {:.1%}、B 方 {:.1%} → {}".format(
+                        arena_round, battle_timer, ratio_a, ratio_b, timeout_text),
+                    "战斗")
+                ai_log("W", "CD", "{:.2f}".format(config.VICTORY_DELAY))
+                battle_record_event(
+                    "赌斗场第 {} 场超时，按剩余生命比例判定："
+                    "A 方 {:.1%}、B 方 {:.1%} → {}".format(
+                        arena_round, ratio_a, ratio_b, timeout_text))
+
             # 倒计时：每帧扣掉真实经过的时间，扣完就显示"xx胜利了！"或"平局"并冻结游戏。
             # 倒计时期间游戏照常运行：剩下来的那个方块（如果有）还能继续在场上乱跑。
             # 暂停时倒计时不走（整个游戏冻结，结局判定也一起暂停）。
@@ -11686,6 +12463,38 @@ def main():
                     else:
                         battle_record_event("**结局：平局**（比赛用时 {}）".format(
                             format_battle_time(battle_timer)))
+                    # ---- 赌斗场：记下这一场谁赢，并决定"开下一场"还是"三场打完" ----
+                    if arena_mode and arena_round > 0:
+                        if (winner_name is not None and victory_side is not None
+                                and victory_side[0] == "team"
+                                and victory_side[1] in ("A", "B")):
+                            arena_wins[victory_side[1]] += 1
+                            round_winner = victory_side[1]
+                        else:
+                            arena_wins["draw"] += 1
+                            round_winner = None
+                        if arena_round < config.ARENA_ROUND_COUNT:
+                            arena_next_round_timer = config.ARENA_ROUND_BREAK_SECONDS
+                            log("赌斗场：第 {}/{} 场结束（{}），{:.1f} 秒后自动开下一场".format(
+                                arena_round, config.ARENA_ROUND_COUNT,
+                                "{}方胜".format(round_winner) if round_winner else "平局",
+                                config.ARENA_ROUND_BREAK_SECONDS), "操作")
+                        else:
+                            arena_finished = True
+                            arena_next_round_timer = 0.0
+                            if arena_wins["A"] > arena_wins["B"]:
+                                arena_result_text = config.ARENA_RESULT_WIN_FORMAT.format(
+                                    team="A方", wins=arena_wins["A"],
+                                    losses=arena_wins["B"], draws=arena_wins["draw"])
+                            elif arena_wins["B"] > arena_wins["A"]:
+                                arena_result_text = config.ARENA_RESULT_WIN_FORMAT.format(
+                                    team="B方", wins=arena_wins["B"],
+                                    losses=arena_wins["A"], draws=arena_wins["draw"])
+                            else:
+                                arena_result_text = config.ARENA_RESULT_DRAW_TEXT
+                            log("赌斗场三场打完：{}（A 方 {} 胜，B 方 {} 胜，平局 {} 场）".format(
+                                arena_result_text, arena_wins["A"],
+                                arena_wins["B"], arena_wins["draw"]), "操作")
                     # AI 日志：结局那一刻的完整状态快照（谁还活着、剩多少血、什么状态）
                     write_ai_state_snapshot()
 
@@ -12283,38 +13092,73 @@ def main():
             #     图鉴编辑器/绳子编辑器打开时这三样全部隐藏，换成"返回"按钮 +
             #     对应格子 + 底部操作提示（见下面的 editor_mode/rope_editor_active 分支）。
             if not editor_mode and not rope_editor_active:
-                # ---- 暂停按钮 ----
-                # 按钮状态：
-                #   · 没点"开始游戏"或已经打完（胜负文字已出现）→ 灰色不可点，
-                #     显示"暂停"字样但点了没反应；
-                #   · 战斗中且没暂停 → 浅绿显示"暂停"，点击后把整局冻结；
-                #   · 已暂停 → 浅黄显示"继续"，点击后恢复正常。
-                # 颜色、文字、尺寸全部在 config.py 的"面板：暂停按钮设置"里调。
-                button_enabled = 已开始 and victory_text_image is None
-                if not button_enabled:
-                    button_bg = config.PAUSE_BUTTON_DISABLED_COLOR
-                    button_label = config.PAUSE_BUTTON_TEXT
-                elif paused:
-                    button_bg = (config.PAUSE_BUTTON_PAUSED_HOVER_COLOR if pause_hover
-                                 else config.PAUSE_BUTTON_PAUSED_COLOR)
-                    button_label = config.RESUME_BUTTON_TEXT
+                if arena_mode:
+                    # ---- 赌斗场左上角"返回"按钮 ----
+                    # 场次进行中一直是灰色、点了没反应；三场打完后才变成可点的紫色，
+                    # 点它回到"赌斗场入场"画面（见事件处理里的 exit_arena_to_entry）。
+                    arena_back_hover = (arena_finished
+                                        and arena_back_button_rect.collidepoint(
+                                            逻辑鼠标位置()))
+                    if not arena_finished:
+                        arena_back_bg = config.ARENA_BACK_BUTTON_DISABLED_COLOR
+                    elif arena_back_hover:
+                        arena_back_bg = config.ARENA_BACK_BUTTON_HOVER_COLOR
+                    else:
+                        arena_back_bg = config.ARENA_BACK_BUTTON_COLOR
+                    arena_back_rect_canvas = (
+                        arena_back_button_rect.x * superscale,
+                        arena_back_button_rect.y * superscale,
+                        arena_back_button_rect.width * superscale,
+                        arena_back_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, arena_back_bg,
+                                     arena_back_rect_canvas)
+                    arena_back_border_px = max(2, int(round(
+                        config.ARENA_BACK_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen,
+                                     config.ARENA_BACK_BUTTON_BORDER_COLOR,
+                                     arena_back_rect_canvas, arena_back_border_px)
+                    queue_screen_text(
+                        config.ARENA_BACK_BUTTON_TEXT,
+                        center=(arena_back_rect_canvas[0]
+                                + arena_back_rect_canvas[2] / 2,
+                                arena_back_rect_canvas[1]
+                                + arena_back_rect_canvas[3] / 2),
+                        fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
+                        bold=True, color=config.ARENA_BACK_BUTTON_TEXT_COLOR)
                 else:
-                    button_bg = (config.PAUSE_BUTTON_HOVER_COLOR if pause_hover
-                                 else config.PAUSE_BUTTON_NORMAL_COLOR)
-                    button_label = config.PAUSE_BUTTON_TEXT
-                button_rect_canvas = (pause_button_rect.x * superscale,
-                                      pause_button_rect.y * superscale,
-                                      pause_button_rect.width * superscale,
-                                      pause_button_rect.height * superscale)
-                pygame.draw.rect(internal_screen, button_bg, button_rect_canvas)
-                border_px = max(2, int(round(config.PAUSE_BUTTON_BORDER_WIDTH * superscale)))
-                pygame.draw.rect(internal_screen, config.PAUSE_BUTTON_BORDER_COLOR,
-                                 button_rect_canvas, border_px)
-                queue_screen_text(button_label,
-                           center=(button_rect_canvas[0] + button_rect_canvas[2] / 2,
-                                   button_rect_canvas[1] + button_rect_canvas[3] / 2),
-                           fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
-                           bold=True, color=config.PAUSE_BUTTON_TEXT_COLOR)
+                    # ---- 暂停按钮 ----
+                    # 按钮状态：
+                    #   · 没点"开始游戏"或已经打完（胜负文字已出现）→ 灰色不可点，
+                    #     显示"暂停"字样但点了没反应；
+                    #   · 战斗中且没暂停 → 浅绿显示"暂停"，点击后把整局冻结；
+                    #   · 已暂停 → 浅黄显示"继续"，点击后恢复正常。
+                    # 颜色、文字、尺寸全部在 config.py 的"面板：暂停按钮设置"里调。
+                    button_enabled = 已开始 and victory_text_image is None
+                    if not button_enabled:
+                        button_bg = config.PAUSE_BUTTON_DISABLED_COLOR
+                        button_label = config.PAUSE_BUTTON_TEXT
+                    elif paused:
+                        button_bg = (config.PAUSE_BUTTON_PAUSED_HOVER_COLOR if pause_hover
+                                     else config.PAUSE_BUTTON_PAUSED_COLOR)
+                        button_label = config.RESUME_BUTTON_TEXT
+                    else:
+                        button_bg = (config.PAUSE_BUTTON_HOVER_COLOR if pause_hover
+                                     else config.PAUSE_BUTTON_NORMAL_COLOR)
+                        button_label = config.PAUSE_BUTTON_TEXT
+                    button_rect_canvas = (pause_button_rect.x * superscale,
+                                          pause_button_rect.y * superscale,
+                                          pause_button_rect.width * superscale,
+                                          pause_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, button_bg, button_rect_canvas)
+                    border_px = max(2, int(round(
+                        config.PAUSE_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen, config.PAUSE_BUTTON_BORDER_COLOR,
+                                     button_rect_canvas, border_px)
+                    queue_screen_text(button_label,
+                               center=(button_rect_canvas[0] + button_rect_canvas[2] / 2,
+                                       button_rect_canvas[1] + button_rect_canvas[3] / 2),
+                               fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
+                               bold=True, color=config.PAUSE_BUTTON_TEXT_COLOR)
                 # ---- 比赛计时器 ----
                 # 显示从"开始游戏"到现在总共过了多久（分:秒），秒精确到 0.01 秒，
                 # 格式 00:00.00。还没开始时就是 00:00.00，暂停时停住，
@@ -12342,81 +13186,82 @@ def main():
                                     timer_box_y + timer_gap_px),
                            fontsize=config.TIMER_FONT_SIZE * superscale,
                            bold=True, color=config.TIMER_TEXT_COLOR)
-                # ---- 创建绳子按钮（面板左下角，"创建方块"上方） ----
-                # 还没点"开始游戏"时可以点：进入绳子选择/连接界面。
-                rope_create_enabled = not 已开始
-                rope_create_hover = (rope_create_enabled
-                                     and rope_create_button_rect.collidepoint(逻辑鼠标位置()))
-                if not rope_create_enabled:
-                    rope_create_bg = config.ROPE_OPEN_BUTTON_DISABLED_COLOR
-                elif rope_create_hover:
-                    rope_create_bg = config.ROPE_OPEN_BUTTON_HOVER_COLOR
-                else:
-                    rope_create_bg = config.ROPE_OPEN_BUTTON_COLOR
-                rope_create_rect_canvas = (rope_create_button_rect.x * superscale,
-                                           rope_create_button_rect.y * superscale,
-                                           rope_create_button_rect.width * superscale,
-                                           rope_create_button_rect.height * superscale)
-                pygame.draw.rect(internal_screen, rope_create_bg, rope_create_rect_canvas)
-                rope_create_border_px = max(2, int(round(
-                    config.ROPE_OPEN_BUTTON_BORDER_WIDTH * superscale)))
-                pygame.draw.rect(internal_screen, config.ROPE_OPEN_BUTTON_BORDER_COLOR,
-                                 rope_create_rect_canvas, rope_create_border_px)
-                queue_screen_text(config.ROPE_OPEN_BUTTON_TEXT,
-                           center=(rope_create_rect_canvas[0] + rope_create_rect_canvas[2] / 2,
-                                   rope_create_rect_canvas[1] + rope_create_rect_canvas[3] / 2),
-                           fontsize=config.ROPE_OPEN_BUTTON_FONT_SIZE * superscale,
-                           bold=True, color=config.ROPE_OPEN_BUTTON_TEXT_COLOR)
-                # ---- 创建方块按钮（面板左下角） ----
-                # 还没点"开始游戏"时可以点：进入图鉴编辑器（见 editor_mode 的说明）。
-                # 开局后按钮变灰、点了没反应（场上已经开打了，不能再改阵容）。
-                create_enabled = not 已开始
-                create_hover = (create_enabled
-                                and create_button_rect.collidepoint(逻辑鼠标位置()))
-                if not create_enabled:
-                    create_bg = config.EDITOR_OPEN_BUTTON_DISABLED_COLOR
-                elif create_hover:
-                    create_bg = config.EDITOR_OPEN_BUTTON_HOVER_COLOR
-                else:
-                    create_bg = config.EDITOR_OPEN_BUTTON_COLOR
-                create_rect_canvas = (create_button_rect.x * superscale,
-                                      create_button_rect.y * superscale,
-                                      create_button_rect.width * superscale,
-                                      create_button_rect.height * superscale)
-                pygame.draw.rect(internal_screen, create_bg, create_rect_canvas)
-                create_border_px = max(2, int(round(
-                    config.EDITOR_OPEN_BUTTON_BORDER_WIDTH * superscale)))
-                pygame.draw.rect(internal_screen, config.EDITOR_OPEN_BUTTON_BORDER_COLOR,
-                                 create_rect_canvas, create_border_px)
-                queue_screen_text(config.EDITOR_OPEN_BUTTON_TEXT,
-                           center=(create_rect_canvas[0] + create_rect_canvas[2] / 2,
-                                   create_rect_canvas[1] + create_rect_canvas[3] / 2),
-                           fontsize=config.EDITOR_OPEN_BUTTON_FONT_SIZE * superscale,
-                           bold=True, color=config.EDITOR_OPEN_BUTTON_TEXT_COLOR)
-                # ---- 重置按钮（面板右下角） ----
-                # 任何时候都能点（没开局 / 战斗中 / 暂停中 / 已经打完）：
-                # 点了整局回到"刚打开游戏"的样子——方块回到初始位置、
-                # 队伍/状态/升级全部清空、地面火焰和数字消失、
-                # 回到"还没开始"的等待状态（详见 reset_game）。
-                # 颜色、文字、尺寸全部在 config.py 的"面板：重置按钮设置"里调。
-                reset_hover = (not editor_mode and
-                               reset_button_rect.collidepoint(逻辑鼠标位置()))
-                reset_bg = (config.RESET_BUTTON_HOVER_COLOR if reset_hover
-                            else config.RESET_BUTTON_COLOR)
-                reset_rect_canvas = (reset_button_rect.x * superscale,
-                                     reset_button_rect.y * superscale,
-                                     reset_button_rect.width * superscale,
-                                     reset_button_rect.height * superscale)
-                pygame.draw.rect(internal_screen, reset_bg, reset_rect_canvas)
-                reset_border_px = max(2, int(round(
-                    config.RESET_BUTTON_BORDER_WIDTH * superscale)))
-                pygame.draw.rect(internal_screen, config.RESET_BUTTON_BORDER_COLOR,
-                                 reset_rect_canvas, reset_border_px)
-                queue_screen_text(config.RESET_BUTTON_TEXT,
-                           center=(reset_rect_canvas[0] + reset_rect_canvas[2] / 2,
-                                   reset_rect_canvas[1] + reset_rect_canvas[3] / 2),
-                           fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
-                           bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
+                if not arena_mode:
+                    # ---- 创建绳子按钮（面板左下角，"创建方块"上方） ----
+                    # 还没点"开始游戏"时可以点：进入绳子选择/连接界面。
+                    rope_create_enabled = not 已开始
+                    rope_create_hover = (rope_create_enabled
+                                         and rope_create_button_rect.collidepoint(逻辑鼠标位置()))
+                    if not rope_create_enabled:
+                        rope_create_bg = config.ROPE_OPEN_BUTTON_DISABLED_COLOR
+                    elif rope_create_hover:
+                        rope_create_bg = config.ROPE_OPEN_BUTTON_HOVER_COLOR
+                    else:
+                        rope_create_bg = config.ROPE_OPEN_BUTTON_COLOR
+                    rope_create_rect_canvas = (rope_create_button_rect.x * superscale,
+                                               rope_create_button_rect.y * superscale,
+                                               rope_create_button_rect.width * superscale,
+                                               rope_create_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, rope_create_bg, rope_create_rect_canvas)
+                    rope_create_border_px = max(2, int(round(
+                        config.ROPE_OPEN_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen, config.ROPE_OPEN_BUTTON_BORDER_COLOR,
+                                     rope_create_rect_canvas, rope_create_border_px)
+                    queue_screen_text(config.ROPE_OPEN_BUTTON_TEXT,
+                               center=(rope_create_rect_canvas[0] + rope_create_rect_canvas[2] / 2,
+                                       rope_create_rect_canvas[1] + rope_create_rect_canvas[3] / 2),
+                               fontsize=config.ROPE_OPEN_BUTTON_FONT_SIZE * superscale,
+                               bold=True, color=config.ROPE_OPEN_BUTTON_TEXT_COLOR)
+                    # ---- 创建方块按钮（面板左下角） ----
+                    # 还没点"开始游戏"时可以点：进入图鉴编辑器（见 editor_mode 的说明）。
+                    # 开局后按钮变灰、点了没反应（场上已经开打了，不能再改阵容）。
+                    create_enabled = not 已开始
+                    create_hover = (create_enabled
+                                    and create_button_rect.collidepoint(逻辑鼠标位置()))
+                    if not create_enabled:
+                        create_bg = config.EDITOR_OPEN_BUTTON_DISABLED_COLOR
+                    elif create_hover:
+                        create_bg = config.EDITOR_OPEN_BUTTON_HOVER_COLOR
+                    else:
+                        create_bg = config.EDITOR_OPEN_BUTTON_COLOR
+                    create_rect_canvas = (create_button_rect.x * superscale,
+                                          create_button_rect.y * superscale,
+                                          create_button_rect.width * superscale,
+                                          create_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, create_bg, create_rect_canvas)
+                    create_border_px = max(2, int(round(
+                        config.EDITOR_OPEN_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen, config.EDITOR_OPEN_BUTTON_BORDER_COLOR,
+                                     create_rect_canvas, create_border_px)
+                    queue_screen_text(config.EDITOR_OPEN_BUTTON_TEXT,
+                               center=(create_rect_canvas[0] + create_rect_canvas[2] / 2,
+                                       create_rect_canvas[1] + create_rect_canvas[3] / 2),
+                               fontsize=config.EDITOR_OPEN_BUTTON_FONT_SIZE * superscale,
+                               bold=True, color=config.EDITOR_OPEN_BUTTON_TEXT_COLOR)
+                    # ---- 重置按钮（面板右下角） ----
+                    # 任何时候都能点（没开局 / 战斗中 / 暂停中 / 已经打完）：
+                    # 点了整局回到"刚打开游戏"的样子——方块回到初始位置、
+                    # 队伍/状态/升级全部清空、地面火焰和数字消失、
+                    # 回到"还没开始"的等待状态（详见 reset_game）。
+                    # 颜色、文字、尺寸全部在 config.py 的"面板：重置按钮设置"里调。
+                    reset_hover = (not editor_mode and
+                                   reset_button_rect.collidepoint(逻辑鼠标位置()))
+                    reset_bg = (config.RESET_BUTTON_HOVER_COLOR if reset_hover
+                                else config.RESET_BUTTON_COLOR)
+                    reset_rect_canvas = (reset_button_rect.x * superscale,
+                                         reset_button_rect.y * superscale,
+                                         reset_button_rect.width * superscale,
+                                         reset_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, reset_bg, reset_rect_canvas)
+                    reset_border_px = max(2, int(round(
+                        config.RESET_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen, config.RESET_BUTTON_BORDER_COLOR,
+                                     reset_rect_canvas, reset_border_px)
+                    queue_screen_text(config.RESET_BUTTON_TEXT,
+                               center=(reset_rect_canvas[0] + reset_rect_canvas[2] / 2,
+                                       reset_rect_canvas[1] + reset_rect_canvas[3] / 2),
+                               fontsize=config.RESET_BUTTON_FONT_SIZE * superscale,
+                               bold=True, color=config.RESET_BUTTON_TEXT_COLOR)
                 # ---- "作战记录"按钮（面板正中间，战斗开始后才出现） ----
                 # 还没记录 → 浅橙的"记录本次作战"；已经开始记录 → 浅绿的"标记当前时刻"。
                 # 每按一次"标记当前时刻"，按钮右边会显示几秒钟"已经完成标记"。
@@ -12455,6 +13300,31 @@ def main():
                                      record_rect_canvas[1] + record_rect_canvas[3] / 2),
                             fontsize=config.BATTLE_RECORD_HINT_FONT_SIZE * superscale,
                             bold=True, color=config.BATTLE_RECORD_HINT_COLOR)
+                # ---- 赌斗场：面板中间上部的"第 x/3 场" ----
+                # 点"开始赌斗"之后才显示；三场打完后在它下面显示最终结果。
+                if arena_mode and arena_round > 0:
+                    queue_screen_text(
+                        config.ARENA_ROUND_TEXT_FORMAT.format(
+                            arena_round, config.ARENA_ROUND_COUNT),
+                        center=(battle_width * superscale / 2,
+                                config.ARENA_ROUND_TEXT_CENTER_Y * superscale),
+                        fontsize=config.ARENA_ROUND_TEXT_FONT_SIZE * superscale,
+                        bold=True, color=config.ARENA_ROUND_TEXT_COLOR)
+                    if (arena_next_round_timer > 0
+                            and arena_round < config.ARENA_ROUND_COUNT):
+                        queue_screen_text(
+                            config.ARENA_NEXT_ROUND_HINT_TEXT,
+                            center=(battle_width * superscale / 2,
+                                    config.ARENA_RESULT_CENTER_Y * superscale),
+                            fontsize=config.ARENA_RESULT_FONT_SIZE * superscale,
+                            bold=False, color=config.ARENA_RESULT_COLOR)
+                    if arena_finished and arena_result_text:
+                        queue_screen_text(
+                            arena_result_text,
+                            center=(battle_width * superscale / 2,
+                                    config.ARENA_RESULT_CENTER_Y * superscale),
+                            fontsize=config.ARENA_RESULT_FONT_SIZE * superscale,
+                            bold=True, color=config.ARENA_RESULT_COLOR)
             elif rope_editor_active:
                 # ---- 绳子选择/连接界面 ----
                 # 连接状态下把整个面板刷成浅绿色，作为明显的“颜色变化”提示。
@@ -12573,23 +13443,26 @@ def main():
             # 3.7a "主界面"按钮（面板左上角、暂停/返回按钮右边）：
             #      普通界面、图鉴编辑器、绳子编辑器里都显示。
             #      点它回到游戏主界面（这一局冻结在原地，再点"自定义模式"接着玩）。
-            home_hover = home_button_rect.collidepoint(逻辑鼠标位置())
-            home_bg = (config.MAIN_MENU_HOME_BUTTON_HOVER_COLOR if home_hover
-                       else config.MAIN_MENU_HOME_BUTTON_COLOR)
-            home_rect_canvas = (home_button_rect.x * superscale,
-                                home_button_rect.y * superscale,
-                                home_button_rect.width * superscale,
-                                home_button_rect.height * superscale)
-            pygame.draw.rect(internal_screen, home_bg, home_rect_canvas)
-            home_border_px = max(2, int(round(
-                config.MAIN_MENU_HOME_BUTTON_BORDER_WIDTH * superscale)))
-            pygame.draw.rect(internal_screen, config.MAIN_MENU_HOME_BUTTON_BORDER_COLOR,
-                             home_rect_canvas, home_border_px)
-            queue_screen_text(config.MAIN_MENU_HOME_BUTTON_TEXT,
-                       center=(home_rect_canvas[0] + home_rect_canvas[2] / 2,
-                               home_rect_canvas[1] + home_rect_canvas[3] / 2),
-                       fontsize=config.MAIN_MENU_HOME_BUTTON_FONT_SIZE * superscale,
-                       bold=True, color=config.MAIN_MENU_HOME_BUTTON_TEXT_COLOR)
+            #      赌斗场里不显示（只留左上角那个灰色"返回"）。
+            if not arena_mode:
+                home_hover = home_button_rect.collidepoint(逻辑鼠标位置())
+                home_bg = (config.MAIN_MENU_HOME_BUTTON_HOVER_COLOR if home_hover
+                           else config.MAIN_MENU_HOME_BUTTON_COLOR)
+                home_rect_canvas = (home_button_rect.x * superscale,
+                                    home_button_rect.y * superscale,
+                                    home_button_rect.width * superscale,
+                                    home_button_rect.height * superscale)
+                pygame.draw.rect(internal_screen, home_bg, home_rect_canvas)
+                home_border_px = max(2, int(round(
+                    config.MAIN_MENU_HOME_BUTTON_BORDER_WIDTH * superscale)))
+                pygame.draw.rect(internal_screen,
+                                 config.MAIN_MENU_HOME_BUTTON_BORDER_COLOR,
+                                 home_rect_canvas, home_border_px)
+                queue_screen_text(config.MAIN_MENU_HOME_BUTTON_TEXT,
+                           center=(home_rect_canvas[0] + home_rect_canvas[2] / 2,
+                                   home_rect_canvas[1] + home_rect_canvas[3] / 2),
+                           fontsize=config.MAIN_MENU_HOME_BUTTON_FONT_SIZE * superscale,
+                           bold=True, color=config.MAIN_MENU_HOME_BUTTON_TEXT_COLOR)
             # 3.7b 右侧侧边栏（参战名单栏）：无论普通面板、图鉴编辑器还是绳子界面
             #      都一直显示；它是独立的一列信息，不参与战斗、也不被战斗内容覆盖。
             draw_sidebar()
@@ -12601,16 +13474,17 @@ def main():
                 internal_screen.blit(tex, (
                     鼠标x * superscale - tex.get_width() / 2,
                     鼠标y * superscale - tex.get_height() / 2))
-            # 4. 画"开始游戏"文字（还没点击时才会显示，位置 × superscale）。
+            # 4. 画"开始游戏"/"开始赌斗"文字（还没点击时才会显示，位置 × superscale）。
+            #    当前用哪套文字/位置/判定区由 当前开始布局 决定。
             #    鼠标指到判定区就换"变暗"的颜色（ptext 会自动缓存两个颜色版本）；
             #    阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
             if not 已开始:
-                queue_screen_text(config.START_TEXT,
-                            pos=文字绘制位置,
-                            fontsize=开始字号, bold=True,
+                queue_screen_text(当前开始布局["text"],
+                            pos=当前开始布局["draw_pos"],
+                            fontsize=当前开始布局["font_size"], bold=True,
                             color=config.START_TEXT_HOVER_COLOR if 鼠标在判定区
                             else config.START_TEXT_COLOR,
-                            # 阴影只在鼠标指到"开始游戏"上时显示（提示可以点击），
+                            # 阴影只在鼠标指到"开始"文字上时显示（提示可以点击），
                             # 平时不显示，界面更干净。
                             shadow=config.START_TEXT_SHADOW if 鼠标在判定区 else None,
                             scolor=(0, 0, 0))
