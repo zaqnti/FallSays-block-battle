@@ -10870,16 +10870,16 @@ def main():
                                     # 没有点中任何方块、并且鼠标点在"开始游戏"判定区里，
                                     # 就开始游戏：文字消失，所有方块获得随机方向开始运动。
                                     start_battle()
-                elif 已开始:
-                    # ---- 战斗开始后：点战场里的方块 = 选中它 ----
-                    # 侧边栏"当前方块"详情卡片会显示它的生命、攻击、技能、buff、标签等；
-                    # 点空地不清空，方便观战时一直盯着同一个方块看。
-                    clicked_ball = 找到被点中的球(event.pos)
-                    if clicked_ball is not None:
-                        current_detail_ball = clicked_ball
-                        sidebar_detail_expanded = True
-                        sidebar_scroll = 0.0
-                        sidebar_drag = None
+                    elif 已开始:
+                        # ---- 战斗开始后：点战场里的方块 = 选中它 ----
+                        # 侧边栏"当前方块"详情卡片会显示它的生命、攻击、技能、buff、标签等；
+                        # 点空地不清空，方便观战时一直盯着同一个方块看。
+                        clicked_ball = 找到被点中的球(event.pos)
+                        if clicked_ball is not None:
+                            current_detail_ball = clicked_ball
+                            sidebar_detail_expanded = True
+                            sidebar_scroll = 0.0
+                            sidebar_drag = None
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     # 松开鼠标左键：结束拖动。编辑器里会根据松手的位置
                     # 决定"生成新方块 / 回收方块 / 只是停下来"（见 handle_drag_release）。
