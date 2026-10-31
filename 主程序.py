@@ -1911,6 +1911,7 @@ def battle_record_begin(balls):
             "hp": ball["hp"],
             "max_hp": ball["max_hp"],
             "attack": ball["attack"],
+            "defense": ball["defense"],
             "speed": ball["speed"],
             "mass": ball["数据"]["mass"],
             "hitbox": hitbox_text,
@@ -2008,6 +2009,7 @@ def battle_record_start():
         lines.append("- 初始生命：{}/{}".format(
             _br_number(info["hp"]), _br_number(info["max_hp"])))
         lines.append("- 攻击力：{}".format(_br_number(info["attack"])))
+        lines.append("- 防御：{}".format(_br_number(info["defense"])))
         lines.append("- 速度：{} 像素/秒".format(_br_number(info["speed"])))
         lines.append("- 质量：{}".format(_br_number(info["mass"])))
         lines.append("- 碰撞箱：{}".format(info["hitbox"]))
@@ -2758,16 +2760,19 @@ def apply_damage_to_ball(ball, damage, source, balls,
            （见 grant_charge_shield）；
         2. **充能护盾**：只有“攻击”类伤害才先扣护盾；“失去生命 / 生命减少”直接扣生命
            （特殊效果写明可以挡的除外，见 shield_blocks_damage）；
-        3. **特殊效果模板【免疫】**（受到的 xx 最终伤害降至 yy 倍）：护盾挡完剩下的
+        3. **防御（defense）**：护盾挡完剩下的伤害，先按目标方块的 defense 点数 1:1
+           减掉（只对“攻击”类生效），减完再进【免疫】乘区；护盾和方块的防御各自独立，
+           方块防御不会回头去减护盾（护盾那一段在步骤 2 已经结算完）；
+        4. **特殊效果模板【免疫】**（受到的 xx 最终伤害降至 yy 倍）：防御减完剩下的
            伤害再乘一次倍率（用户要求 2026-10-27：先扣护盾、再减伤）；
            这个倍率属于“最终伤害乘区”，所以**只乘“最终伤害部分”，额外伤害在它之后
            才加、不参与减伤**（用户提醒 2026-10-27：最终伤害乘区后面还跟着额外伤害）；
            只对“攻击”类伤害生效，见 damage_reduction_multiplier；
-        4. 护盾扣完、减伤算完、额外伤害加完还剩的伤害，才**扣生命**（hp）；
-        5. 扣完生命后，按这次伤害的“类型 / 子类型 / 区分 / 来源”通知对应的触发条件
+        5. 护盾扣完、防御减完、减伤算完、额外伤害加完还剩的伤害，才**扣生命**（hp）；
+        6. 扣完生命后，按这次伤害的“类型 / 子类型 / 区分 / 来源”通知对应的触发条件
            （被攻击 / 失去生命 / 生命减少，见 _notify_damage_triggers）。
 
-    为什么必须统一走这里：不然"护盾优先扣、溢出的才扣血"这条规则要在
+    为什么必须统一走这里：不然"护盾优先扣、防御先减、溢出的才扣血"这条规则要在
     碰撞（含冰冻加成）/ 电球 / 烧伤 / 解冻 每一处各写一遍，很容易漏；
     伤害类型、伤害区分、伤害来源也要在每一处各写一遍，同样容易漏。
 
@@ -2785,7 +2790,7 @@ def apply_damage_to_ball(ball, damage, source, balls,
                          按“数值与乘区”公式它排在最终伤害乘区后面，
                          所以不参与【免疫】减伤，减完伤再原样加上。
     返回：(这次真正从 hp 里扣掉多少, 这次是不是被"充能闪避"躲掉的)
-          · 第一项 0 = 一点血都没掉（闪避成功 / 护盾全吃掉 / 伤害本来就是 0）；
+          · 第一项 0 = 一点血都没掉（闪避成功 / 护盾全吃掉 / 防御全减光 / 伤害本来就是 0）；
           · 第二项 True 只表示**闪避**成功（护盾吸收、或本来就没伤害都不算）。
             碰撞那边用它决定"这次要不要顺带放对方的技能"——用户要求：
             **闪避了就"不会触发别人的技能"**（火焰的烧伤/种火、冰冻的减速/冻住都不生效）；
@@ -2845,7 +2850,29 @@ def apply_damage_to_ball(ball, damage, source, balls,
     base_left = base_part - absorbed_from_base
     extra_left = extra_part - max(0.0, absorbed - absorbed_from_base)
     remaining = base_left + extra_left
-    # 4. 特殊效果模板【免疫】：剩下的“最终伤害部分”乘一次倍率，再把额外伤害加回去。
+    # 4. 防御（defense）：只减“攻击”类伤害，按防御点数 1:1 从这次伤害里扣。
+    #    位置固定在“护盾挡完之后、【免疫】乘区之前”：先减防御、再算减伤。
+    #    扣的时候先扣“最终伤害部分”，防御比它大、还有剩余的才继续扣额外伤害。
+    #    护盾和方块各用各的防御：这里轮到方块，只读 ball["defense"]；
+    #    护盾那一段在步骤 2 已经结算完，方块防御不会回头去减护盾。
+    if damage_kind == DAMAGE_KIND_ATTACK and remaining > 0:
+        defense = ball.get("defense", 0.0)
+        if isinstance(defense, bool) or not isinstance(defense, (int, float)):
+            defense = 0.0
+        defense = max(0.0, float(defense))
+        if defense > 0:
+            base_after_defense = max(0.0, base_left - defense)
+            total_after_defense = max(0.0, remaining - defense)
+            extra_after_defense = total_after_defense - base_after_defense
+            battle_record_event(
+                "{} 的**防御 {}** 把这次攻击从 {} 减到 {}"
+                "（护盾挡完剩下的伤害才吃防御，减完再算【免疫】减伤）".format(
+                    ball["display_name"], _br_number(defense),
+                    _br_number(remaining), _br_number(total_after_defense)))
+            base_left = base_after_defense
+            extra_left = extra_after_defense
+            remaining = total_after_defense
+    # 5. 特殊效果模板【免疫】：剩下的“最终伤害部分”乘一次倍率，再把额外伤害加回去。
     #    顺序按用户要求（2026-10-27）：先扣护盾、再减伤；只作用于“攻击”类伤害。
     if remaining > 0:
         reductions = damage_reduction_effects(
@@ -2864,10 +2891,10 @@ def apply_damage_to_ball(ball, damage, source, balls,
                         effect_names_text([effect_id for effect_id, _ in reductions]),
                         damage_type, _br_number(remaining), _br_number(reduced)))
             remaining = reduced
-    # 5. 护盾扣完、减伤算完的伤害才扣生命
+    # 6. 护盾扣完、防御减完、减伤算完的伤害才扣生命
     if remaining > 0:
         ball["hp"] -= remaining
-    # 6. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
+    # 7. 掉血时触发：按“这次伤害怎么算”通知目标身上的通用技能。
     #    被攻击看“来源=方块 + 区分=攻击”；被护盾全挡下也算被攻击。
     #    失去生命 / 生命减少必须生命值真的下降（护盾全挡住就不算）。
     hp_lost = max(0, hp_before - ball["hp"])
@@ -3788,6 +3815,32 @@ def validate_effect_settings():
         raise ValueError("\n".join(errors))
 
 
+def collect_block_stat_errors():
+    """
+    收集方块图鉴里数值属性的错误。
+
+    目前只检查 defense（防御）：必须有这个字段，且必须是 0 及以上的数字。
+    防御在 apply_damage_to_ball 里直接读；写成负数、文字或漏掉都会让防御悄悄失效，
+    所以启动时统一报中文错误。
+    """
+    errors = []
+    for block_id, block in config.小球图鉴.items():
+        if not isinstance(block, dict):
+            continue
+        if "defense" not in block:
+            errors.append(
+                "config.小球图鉴[{}] 缺少“defense”（防御）字段。".format(block_id))
+            continue
+        defense = block["defense"]
+        if isinstance(defense, bool) or not isinstance(defense, (int, float)):
+            errors.append(
+                "config.小球图鉴[{}] 的 defense（防御）必须是数字。".format(block_id))
+        elif defense < 0:
+            errors.append(
+                "config.小球图鉴[{}] 的 defense（防御）不能是负数。".format(block_id))
+    return errors
+
+
 def collect_config_errors():
     """
     启动前收集 **全部** config 错误（不遇到第一个就停）。
@@ -3805,6 +3858,7 @@ def collect_config_errors():
         collect_implementation_errors,
         collect_skill_binding_errors,
         collect_cross_field_errors,
+        collect_block_stat_errors,
     )
     for collector in collectors:
         try:
@@ -5223,6 +5277,10 @@ def main():
                                              # 开局 = 图鉴 speed；烈焰升级第 1 次会 +50
                 "attack": 数据["attack"],    # 本局基础攻击力：开局 = 图鉴 attack；
                                              # 烈焰升级第 2 次会 +5（碰撞掉血、伤害结算都读它）
+                "defense": 数据["defense"],  # 防御：开局 = 图鉴 defense；
+                                             # 每次受到“攻击”类伤害时，护盾挡完剩下的
+                                             # 先按这个点数 1:1 减，再算【免疫】减伤
+                                             # （见 apply_damage_to_ball；0 = 没有防御）
                 # ---- 数值与乘区（数值效果共用的加成记录） ----
                 # 键 = 数值 id（"attack" / "collision_damage" 等），值 = 该数值的加成记录
                 # （结构见 empty_value_bonuses）。用 add_standard_bonus /

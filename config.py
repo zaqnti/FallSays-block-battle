@@ -15,8 +15,10 @@ COORD_TEXT_FONT_SIZE = 24  # 拖动时坐标显示字号
 VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）；None = 无阴影
 
 # ---------- 方块图鉴 ----------
-# 图鉴字段顺序固定：speed → size → mass → hitbox_type → texture → max_hp → hp → attack → 技能 → 特殊效果 → tag
-# speed 像素/秒；size 像素；mass 质量；max_hp/hp/attack 点数；技能/特殊效果 填英文逗号分隔的 id
+# 图鉴字段顺序固定：speed → size → mass → hitbox_type → texture → max_hp → hp → attack → defense → 技能 → 特殊效果 → tag
+# speed 像素/秒；size 像素；mass 质量；max_hp/hp/attack/defense 点数；技能/特殊效果 填英文逗号分隔的 id
+# defense（防御）是方块的数值属性：每次受到“攻击”类伤害时先按 1:1 减掉防御点数（最低减到 0），
+# 减完再算【免疫】等减伤；护盾先挡，护盾挡完剩下的才吃方块防御，方块防御不影响护盾。0 = 没有防御。
 # hitbox_type 写 square/circle；texture 写 textures 目录下的相对路径
 # tag = 方块自己的“额外 tag”（英文逗号分隔的小写英文 id；没有就写空串）。
 # 技能和特殊效果里带的 tag 会在创建方块时自动汇总，不用在这里重复写；规则见 机制约定/tag与标签.md。
@@ -32,6 +34,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
         "hp": 600,  # 初始生命值（建议与最大生命值相同）
         "attack": 30,  # 攻击力：每次碰撞让对方失去的生命值（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "",  # 技能 id 列表（英文逗号分隔；没有写空串）
         "特殊效果": "",  # 特殊效果 id 列表（英文逗号分隔；没有写空串）
         "tag": "basic",  # 方块额外 tag：基础方块（技能/特殊效果的 tag 会自动获得，不用重复写）
@@ -46,6 +49,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 300000000,  # 最大生命 3 亿（几乎打不死）
         "hp": 300000000,  # 初始生命 3 亿
         "attack": 0,  # 攻击力 0
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "",  # 技能 id 列表（靶子没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（靶子没有特殊效果）
         "tag": "training",  # 方块额外 tag：训练用靶子
@@ -60,6 +64,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 450,  # 最大生命值（已按生命倍率 ×3 调整）
         "hp": 450,  # 初始生命值
         "attack": 22.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "apply_freeze,extend_freeze",  # 技能：冰冻撞击、冰冻延长
         "特殊效果": "immune_freeze",  # 特殊效果：冰冻免疫
         "tag": "controller",  # 方块额外 tag：控制型（冰冻/减速的 tag 由技能和特殊效果自动获得）
@@ -74,6 +79,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
         "hp": 600,  # 初始生命值
         "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
         "特殊效果": "immune_burn,immune_freeze,flame_resist",  # 特殊效果：烧伤免疫、冰冻免疫、【烈焰】火焰伤害×0.8
         "tag": "burner",  # 方块额外 tag：灼烧型（火焰/烧伤/免疫等 tag 由技能和特殊效果自动获得）
@@ -88,6 +94,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 600,  # 最大生命值（已按生命倍率 ×3 调整）
         "hp": 600,  # 初始生命值
         "attack": 30,  # 攻击力（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "spawn_electrode",  # 技能：电极生成
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "summoner",  # 方块额外 tag：召唤型（生成电极的 tag 由技能自动获得）
@@ -102,6 +109,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 390,  # 生命上限 390（已按生命倍率 ×3 调整）
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "support",  # 方块额外 tag：辅助型（充能/回复/防御等 tag 由技能自动获得）
@@ -116,6 +124,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "max_hp": 390,  # 生命上限 390（已按生命倍率 ×3 调整）
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
+        "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "ranged",  # 方块额外 tag：远程型（雷电/电球/充能等 tag 由技能自动获得）
