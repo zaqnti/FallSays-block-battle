@@ -6461,8 +6461,8 @@ def main():
 
         # ---------- 第八点六九步：准备"赌斗场"的状态 ----------
         # 三条路：主界面 →（点"赌斗场"）→ 赌斗场入场 →（点"初级场"）→ 赌斗场对战。
-        # 赌斗场对战里：面板左上角是灰色"返回"（三场打完才可点），
-        # 没有"创建方块/创建绳子/重置"按钮，平台中间写"开始赌斗"。
+        # 赌斗场每场：先随机生成两边方块（不开打）→ 押注阶段（x 金币 + 左右"就你了" +
+        # 顶部红线倒计时）→ 自动开打或玩家点"开始对赌"→ 正常战斗（保留暂停）。
         arena_entry_active = False   # True = 正在"赌斗场入场"画面（铺满整个窗口）
         arena_mode = False           # True = 正在赌斗场对战画面（用普通战场，但面板不同）
         arena_round = 0              # 第几场（0 = 还没开始；1~config.ARENA_ROUND_COUNT）
@@ -6470,6 +6470,14 @@ def main():
         arena_finished = False       # True = 三场已经打完（结果已出、返回按钮可以点）
         arena_next_round_timer = 0.0  # > 0 = 这一场刚打完，正在等自动开下一场
         arena_result_text = ""       # 三场打完后显示在面板里的结果文字
+        # ---- 生成完、还没开打的"押注阶段" ----
+        # prebattle_active = True：两边方块已经生成、停在原地，面板按钮全部隐藏，
+        # 玩家可以先看阵容、选 A/B、点击"开始对赌"；没选的话等红线走完自动开打。
+        arena_prebattle_active = False
+        arena_prebattle_timer = 0.0   # 红线剩余秒数（没选队伍时每帧减少）
+        arena_prebattle_total = 0.0   # 这一场红线的总秒数（算红线长度用）
+        arena_bet_amount = 0          # 这一场显示的金币数（100/120/150）
+        arena_selected_side = None    # 玩家选的队伍："A"/"B"；None = 还没选
         # 赌斗场入场画面的两个按钮：中间竖排"初级场"、底部"返回主界面"。
         arena_primary_button_rect = pygame.Rect(
             (window_size[0] - config.ARENA_PRIMARY_BUTTON_WIDTH) // 2,
@@ -6488,6 +6496,30 @@ def main():
             battle_height + config.PAUSE_BUTTON_MARGIN,
             config.PAUSE_BUTTON_WIDTH,
             config.PAUSE_BUTTON_HEIGHT)
+        # 赌斗场战斗阶段保留"暂停"：放在返回按钮右边（原"主界面"按钮的位置）。
+        arena_pause_button_rect = pygame.Rect(
+            config.PAUSE_BUTTON_MARGIN + config.PAUSE_BUTTON_WIDTH
+            + config.MAIN_MENU_HOME_BUTTON_GAP,
+            battle_height + config.PAUSE_BUTTON_MARGIN,
+            config.PAUSE_BUTTON_WIDTH,
+            config.PAUSE_BUTTON_HEIGHT)
+        # 押注阶段的左右两个"就你了"按钮：左边 A、右边 B。
+        _bet_row_top = (config.ARENA_BET_ROW_CENTER_Y
+                        - config.ARENA_BET_BUTTON_HEIGHT // 2)
+        arena_bet_a_button_rect = pygame.Rect(
+            config.ARENA_BET_BUTTON_MARGIN, _bet_row_top,
+            config.ARENA_BET_BUTTON_WIDTH, config.ARENA_BET_BUTTON_HEIGHT)
+        arena_bet_b_button_rect = pygame.Rect(
+            battle_width - config.ARENA_BET_BUTTON_MARGIN
+            - config.ARENA_BET_BUTTON_WIDTH, _bet_row_top,
+            config.ARENA_BET_BUTTON_WIDTH, config.ARENA_BET_BUTTON_HEIGHT)
+        # 选好队伍后，战斗平台中间出现的"开始对赌"按钮。
+        arena_start_fight_button_rect = pygame.Rect(
+            (battle_width - config.ARENA_START_FIGHT_BUTTON_WIDTH) // 2,
+            config.ARENA_START_FIGHT_BUTTON_CENTER_Y
+            - config.ARENA_START_FIGHT_BUTTON_HEIGHT // 2,
+            config.ARENA_START_FIGHT_BUTTON_WIDTH,
+            config.ARENA_START_FIGHT_BUTTON_HEIGHT)
 
         def sidebar_measure_width(text, font_size, bold=False):
             """量一行文字有多宽（逻辑像素），用于判断要不要换行。"""
@@ -11251,11 +11283,14 @@ def main():
 
         def start_arena_round(round_number):
             """
-            开始赌斗场的第 round_number 场：清空战场 → 随机生成两边阵容 → 开打。
-            三场里每一场都是全新的方块和绳子，上一场的胜负/血量不会带过来。
+            开始赌斗场的第 round_number 场：清空战场 → 随机生成两边阵容 →
+            进入押注阶段（不直接开打）。三场里每一场都是全新的方块和绳子，
+            上一场的胜负/血量不会带过来。
             """
             nonlocal arena_round, arena_finished, arena_next_round_timer, \
-                arena_result_text, arena_mode
+                arena_result_text, arena_mode, arena_prebattle_active, \
+                arena_prebattle_timer, arena_prebattle_total, arena_bet_amount, \
+                arena_selected_side
             if not arena_mode:
                 return
             info_a = None
@@ -11290,14 +11325,68 @@ def main():
             arena_finished = False
             arena_next_round_timer = 0.0
             arena_result_text = ""
-            log("===== 赌斗场 第 {}/{} 场开始 =====".format(
-                arena_round, config.ARENA_ROUND_COUNT), "操作")
+            # ---- 生成完不直接开打：先进入"押注阶段" ----
+            # x 金币（100/120/150）和红线总秒数（8/10/11）都按场次取。
+            bet_index = max(0, min(len(config.ARENA_BET_COINS) - 1, round_number - 1))
+            seconds_index = max(0, min(len(config.ARENA_BET_SECONDS) - 1,
+                                       round_number - 1))
+            arena_bet_amount = int(config.ARENA_BET_COINS[bet_index])
+            arena_prebattle_total = float(config.ARENA_BET_SECONDS[seconds_index])
+            arena_prebattle_timer = arena_prebattle_total
+            arena_prebattle_active = True
+            arena_selected_side = None
+            log("===== 赌斗场 第 {}/{} 场：阵容已生成，押注 {} 金币；"
+                "不选队伍时 {:.0f} 秒后自动开打 =====".format(
+                    arena_round, config.ARENA_ROUND_COUNT, arena_bet_amount,
+                    arena_prebattle_total), "操作")
+
+        def start_arena_fight(auto=False):
+            """
+            押注阶段结束：真正让方块动起来。
+
+            auto=True  = 红线走完、玩家没选队伍，自动开打；
+            auto=False = 玩家选了队伍后点了"开始对赌"。
+            """
+            nonlocal arena_prebattle_active, arena_prebattle_timer, arena_selected_side
+            if not (arena_mode and arena_prebattle_active):
+                return
+            selected = arena_selected_side
+            if not auto and selected is None:
+                return      # 没选队伍时不能手动点"开始对赌"
+            arena_prebattle_active = False
+            arena_prebattle_timer = 0.0
+            arena_selected_side = None
+            if auto:
+                log("赌斗场第 {} 场：红线走完，玩家没选队伍，自动开始对赌".format(
+                    arena_round), "操作")
+            else:
+                log("赌斗场第 {} 场：玩家选择 {} 方（押注 {} 金币），"
+                    "点\"开始对赌\"开打".format(arena_round, selected or "?",
+                                                arena_bet_amount), "操作")
             start_battle()
+
+        def select_arena_side(side):
+            """
+            押注阶段点"就你了"：记下玩家选的队伍。
+            选完之后红线停住、另一队按钮变暗，等玩家点"开始对赌"才开打。
+            """
+            nonlocal arena_selected_side
+            if not (arena_mode and arena_prebattle_active):
+                return
+            if arena_selected_side is not None:
+                return
+            if side not in ("A", "B"):
+                return
+            arena_selected_side = side
+            log("赌斗场第 {} 场：玩家选择 {} 方（押注 {} 金币），红线停住，"
+                "请点\"开始对赌\"".format(arena_round, side, arena_bet_amount), "操作")
 
         def enter_arena_battle():
             """从"赌斗场入场"画面点"初级场"：进入赌斗场对战，先清空战场。"""
             nonlocal arena_mode, arena_entry_active, arena_round, arena_wins, \
-                arena_finished, arena_next_round_timer, arena_result_text
+                arena_finished, arena_next_round_timer, arena_result_text, \
+                arena_prebattle_active, arena_prebattle_timer, arena_prebattle_total, \
+                arena_bet_amount, arena_selected_side
             arena_entry_active = False
             arena_mode = True
             arena_round = 0
@@ -11305,6 +11394,11 @@ def main():
             arena_finished = False
             arena_next_round_timer = 0.0
             arena_result_text = ""
+            arena_prebattle_active = False
+            arena_prebattle_timer = 0.0
+            arena_prebattle_total = 0.0
+            arena_bet_amount = 0
+            arena_selected_side = None
             reset_game(spawn_roster=False)
             log("进入赌斗场（初级场）：点平台中间的\"开始赌斗\"开始第 1 场", "操作")
             ai_log("E", "ARENA_ON")
@@ -11312,13 +11406,20 @@ def main():
         def exit_arena_to_entry():
             """三场打完后点左上角"返回"：回到赌斗场入场画面，并把普通阵容恢复好。"""
             nonlocal arena_mode, arena_entry_active, arena_round, arena_finished, \
-                arena_next_round_timer, arena_result_text
+                arena_next_round_timer, arena_result_text, arena_prebattle_active, \
+                arena_prebattle_timer, arena_prebattle_total, arena_bet_amount, \
+                arena_selected_side
             arena_mode = False
             arena_entry_active = True
             arena_round = 0
             arena_finished = False
             arena_next_round_timer = 0.0
             arena_result_text = ""
+            arena_prebattle_active = False
+            arena_prebattle_timer = 0.0
+            arena_prebattle_total = 0.0
+            arena_bet_amount = 0
+            arena_selected_side = None
             # 恢复普通模式的默认阵容（赌斗场把战场清空过；这样回主界面再点
             # "自定义模式"时看到的是正常阵容，而不是一片空白）。
             reset_game(spawn_roster=True)
@@ -11650,6 +11751,126 @@ def main():
                 fontsize=config.ARENA_ENTRY_BACK_FONT_SIZE * superscale,
                 bold=True, color=config.ARENA_ENTRY_BACK_TEXT_COLOR)
 
+        def draw_arena_prebattle_panel():
+            """
+            画赌斗场"押注阶段"的面板内容和平台中间的"开始对赌"按钮。
+
+            面板里：面板按钮全部隐藏，只有
+                · 顶部一条红色横线（从右往左缩短，表示自动开打倒计时）；
+                · "第 x/3 场"文字；
+                · 中间"x 金币"（数字 + 金币图标）；
+                · 左右两个"就你了"按钮（左 A、右 B）。
+            选好队伍后，再在战斗平台中间画"开始对赌"按钮。
+            """
+            # ---- 1. 面板顶部红线：剩余时间越少，线越短（从右往左消失）----
+            if arena_prebattle_total > 0:
+                ratio = max(0.0, min(1.0, arena_prebattle_timer / arena_prebattle_total))
+            else:
+                ratio = 0.0
+            line_width = int(round(battle_width * superscale * ratio))
+            if line_width > 0:
+                pygame.draw.rect(
+                    internal_screen, config.ARENA_BET_LINE_COLOR,
+                    (0, battle_height * superscale, line_width,
+                     max(1, int(round(config.ARENA_BET_LINE_HEIGHT * superscale)))))
+            # ---- 2. 场次文字（押注阶段放在靠上位置，不和金币/按钮挤）----
+            queue_screen_text(
+                config.ARENA_ROUND_TEXT_FORMAT.format(
+                    arena_round, config.ARENA_ROUND_COUNT),
+                center=(battle_width * superscale / 2,
+                        config.ARENA_PREBATTLE_ROUND_TEXT_CENTER_Y * superscale),
+                fontsize=config.ARENA_ROUND_TEXT_FONT_SIZE * superscale,
+                bold=True, color=config.ARENA_ROUND_TEXT_COLOR)
+            # ---- 3. 中间 "x 金币"：数字 + 金币图标，整体水平居中 ----
+            row_y = config.ARENA_BET_ROW_CENTER_Y * superscale
+            coin_text = str(arena_bet_amount)
+            coin_measure = ptext.layout(
+                coin_text, pos=(0, 0), align=0, owidth=None, shadow=None,
+                fontsize=config.ARENA_BET_COIN_FONT_SIZE * superscale, bold=True)
+            coin_text_width = max(r.right for _, r, _ in coin_measure)
+            coin_icon_width = coin_icon_image.get_width()
+            coin_gap = config.ARENA_BET_COIN_GAP * superscale
+            coin_total_width = coin_text_width + coin_gap + coin_icon_width
+            coin_left = battle_width * superscale / 2 - coin_total_width / 2
+            queue_screen_text(
+                coin_text,
+                midleft=(coin_left, row_y),
+                fontsize=config.ARENA_BET_COIN_FONT_SIZE * superscale,
+                bold=True, color=config.ARENA_BET_COIN_TEXT_COLOR)
+            internal_screen.blit(
+                coin_icon_image,
+                (coin_left + coin_text_width + coin_gap,
+                 row_y - coin_icon_width / 2))
+            # ---- 4. 左右两个"就你了"按钮 + 上方队伍标签 ----
+            mouse = 逻辑鼠标位置()
+            for side, rect, color, hover_color, border_color, text_color in (
+                    ("A", arena_bet_a_button_rect,
+                     config.ARENA_BET_A_COLOR, config.ARENA_BET_A_HOVER_COLOR,
+                     config.ARENA_BET_A_BORDER_COLOR, config.ARENA_BET_A_TEXT_COLOR),
+                    ("B", arena_bet_b_button_rect,
+                     config.ARENA_BET_B_COLOR, config.ARENA_BET_B_HOVER_COLOR,
+                     config.ARENA_BET_B_BORDER_COLOR, config.ARENA_BET_B_TEXT_COLOR)):
+                selected = arena_selected_side == side
+                disabled = arena_selected_side is not None and not selected
+                hover = (not disabled and arena_selected_side is None
+                         and rect.collidepoint(mouse))
+                if disabled:
+                    bg = config.ARENA_BET_BUTTON_DISABLED_COLOR
+                    fg = config.ARENA_BET_BUTTON_DISABLED_TEXT_COLOR
+                else:
+                    bg = hover_color if hover else color
+                    fg = text_color
+                rect_canvas = (rect.x * superscale, rect.y * superscale,
+                               rect.width * superscale, rect.height * superscale)
+                radius = max(0, int(round(
+                    config.ARENA_BET_BUTTON_RADIUS * superscale)))
+                pygame.draw.rect(internal_screen, bg, rect_canvas,
+                                 border_radius=radius)
+                pygame.draw.rect(
+                    internal_screen, border_color, rect_canvas,
+                    max(1, int(round(2 * superscale))), border_radius=radius)
+                queue_screen_text(
+                    config.ARENA_BET_BUTTON_TEXT,
+                    center=(rect_canvas[0] + rect_canvas[2] / 2,
+                            rect_canvas[1] + rect_canvas[3] / 2),
+                    fontsize=config.ARENA_BET_BUTTON_FONT_SIZE * superscale,
+                    bold=True, color=fg)
+                label_color = (config.TEAM_COLORS[side] if not disabled
+                               else config.ARENA_BET_BUTTON_DISABLED_TEXT_COLOR)
+                queue_screen_text(
+                    config.ARENA_BET_TEAM_LABEL_FORMAT.format(side),
+                    center=(rect_canvas[0] + rect_canvas[2] / 2,
+                            config.ARENA_BET_TEAM_LABEL_CENTER_Y * superscale),
+                    fontsize=config.ARENA_BET_TEAM_LABEL_FONT_SIZE * superscale,
+                    bold=True, color=label_color)
+            # ---- 5. 选好队伍后：战斗平台中间出现"开始对赌" ----
+            if arena_selected_side is not None:
+                start_rect = arena_start_fight_button_rect
+                start_hover = start_rect.collidepoint(mouse)
+                start_rect_canvas = (
+                    start_rect.x * superscale, start_rect.y * superscale,
+                    start_rect.width * superscale, start_rect.height * superscale)
+                start_radius = max(0, int(round(
+                    config.ARENA_START_FIGHT_BUTTON_RADIUS * superscale)))
+                pygame.draw.rect(
+                    internal_screen,
+                    (config.ARENA_START_FIGHT_BUTTON_HOVER_COLOR if start_hover
+                     else config.ARENA_START_FIGHT_BUTTON_COLOR),
+                    start_rect_canvas, border_radius=start_radius)
+                pygame.draw.rect(
+                    internal_screen, config.ARENA_START_FIGHT_BUTTON_BORDER_COLOR,
+                    start_rect_canvas,
+                    max(1, int(round(
+                        config.ARENA_START_FIGHT_BUTTON_BORDER_WIDTH * superscale))),
+                    border_radius=start_radius)
+                queue_screen_text(
+                    config.ARENA_START_FIGHT_BUTTON_TEXT,
+                    center=(start_rect_canvas[0] + start_rect_canvas[2] / 2,
+                            start_rect_canvas[1] + start_rect_canvas[3] / 2),
+                    fontsize=config.ARENA_START_FIGHT_BUTTON_FONT_SIZE * superscale,
+                    bold=True,
+                    color=config.ARENA_START_FIGHT_BUTTON_TEXT_COLOR)
+
         def enter_main_menu():
             """
             回到"游戏主界面"（对局里点面板左上角的"主界面"按钮时调用）。
@@ -11842,6 +12063,15 @@ def main():
                     arena_next_round_timer = 0.0
                     if arena_round < config.ARENA_ROUND_COUNT:
                         start_arena_round(arena_round + 1)
+
+            # 赌斗场押注阶段：没选队伍时红线一直缩短，走完就自动开打；
+            # 一旦选了队伍（arena_selected_side 不是 None），红线停住，等玩家点"开始对赌"。
+            if (arena_mode and arena_prebattle_active
+                    and arena_selected_side is None):
+                arena_prebattle_timer -= frame_dt
+                if arena_prebattle_timer <= 0:
+                    arena_prebattle_timer = 0.0
+                    start_arena_fight(auto=True)
 
             # 暂停时这一帧的时间不攒、也不走，整个游戏彻底冻结；
             # 恢复后从暂停的那一刻接着走，不会出现"暂停期间补跑"。
@@ -12075,6 +12305,16 @@ def main():
                         ai_log("E", "PAUSE" if paused else "RESUME")
                         # AI 日志：暂停/继续那一刻的完整状态快照（paused 列会跟着变）
                         write_ai_state_snapshot()
+                    # ---- 赌斗场战斗阶段的"暂停"按钮（在返回按钮右边）----
+                    # 押注阶段没有这个按钮；开打之后和普通模式一样可以暂停/继续。
+                    elif (arena_mode and 已开始 and victory_text_image is None
+                            and arena_pause_button_rect.collidepoint(event.pos)):
+                        paused = not paused
+                        log("点暂停按钮：{}".format(
+                            "比赛暂停（战场、计时器、结局倒计时全部冻结）"
+                            if paused else "比赛继续"), "操作")
+                        ai_log("E", "PAUSE" if paused else "RESUME")
+                        write_ai_state_snapshot()
                     # ---- 处理"作战记录"按钮（面板正中间，战斗开始后才出现）----
                     # 还没开始记录 → 建一份 .md 作战记录（把比赛开始以来的过程先补写出来）；
                     # 已经开始记录 → 在当前时刻插一条"第 x 次标记"，旁边弹出提示（按钮不消失）。
@@ -12100,10 +12340,34 @@ def main():
                     elif not 已开始:
                         # ---- 还没开始游戏时的鼠标点击 ----
                         if arena_mode:
-                            # 赌斗场：平台中间只认"开始赌斗"这块判定区，
-                            # 点中了就生成第 1 场随机阵容并开打。
-                            if 当前开始布局["rect"].collidepoint(event.pos):
-                                start_arena_round(1)
+                            if arena_prebattle_active:
+                                # ---- 押注阶段：左右"就你了" + 选完后的"开始对赌" ----
+                                if (arena_selected_side is None
+                                        and arena_bet_a_button_rect.collidepoint(
+                                            event.pos)):
+                                    select_arena_side("A")
+                                elif (arena_selected_side is None
+                                      and arena_bet_b_button_rect.collidepoint(
+                                          event.pos)):
+                                    select_arena_side("B")
+                                elif (arena_selected_side is not None
+                                      and arena_start_fight_button_rect.collidepoint(
+                                          event.pos)):
+                                    start_arena_fight()
+                                else:
+                                    # 点战场里的方块：只查看属性，不拖动（押注阶段方块不动）
+                                    clicked_ball = 找到被点中的球(event.pos)
+                                    if clicked_ball is not None:
+                                        if clicked_ball is not current_detail_ball:
+                                            expanded_detail_keys.clear()
+                                        current_detail_ball = clicked_ball
+                                        sidebar_detail_expanded = True
+                                        sidebar_scroll = 0.0
+                                        sidebar_drag = None
+                            else:
+                                # 第 1 场还没生成：点平台中间的"开始赌斗"生成阵容
+                                if 当前开始布局["rect"].collidepoint(event.pos):
+                                    start_arena_round(1)
                         elif editor_mode:
                             # ---- 图鉴编辑器界面里 ----
                             # 1. 点"返回" → 关掉编辑器，面板恢复原样（暂停、计时器等）；
@@ -12301,9 +12565,11 @@ def main():
                          自由模式=editor_mode)
 
             # --- 判断鼠标是否在判定区里（决定文字要不要变暗） ---
-            # pygame.mouse.get_pos() 返回鼠标现在的位置 (x, y)
-            if not 已开始:
+            # 押注阶段不显示"开始赌斗"，所以也不做这个判定。
+            if not 已开始 and not (arena_mode and arena_prebattle_active):
                 鼠标在判定区 = 当前开始布局["rect"].collidepoint(逻辑鼠标位置())
+            else:
+                鼠标在判定区 = False
 
             # --- 判断鼠标是否指在"暂停按钮"上（决定按钮悬停变色） ---
             # 只有"比赛进行中"时按钮才有悬停效果；点开始前/打完后按钮是灰的，不需要。
@@ -13091,7 +13357,10 @@ def main():
             #               + "创建方块"按钮（左下角）；
             #     图鉴编辑器/绳子编辑器打开时这三样全部隐藏，换成"返回"按钮 +
             #     对应格子 + 底部操作提示（见下面的 editor_mode/rope_editor_active 分支）。
-            if not editor_mode and not rope_editor_active:
+            # 赌斗场"押注阶段"单独一套面板（没有旧按钮，只有红线/金币/左右"就你了"）。
+            if arena_mode and arena_prebattle_active:
+                draw_arena_prebattle_panel()
+            elif not editor_mode and not rope_editor_active:
                 if arena_mode:
                     # ---- 赌斗场左上角"返回"按钮 ----
                     # 场次进行中一直是灰色、点了没反应；三场打完后才变成可点的紫色，
@@ -13125,6 +13394,46 @@ def main():
                                 + arena_back_rect_canvas[3] / 2),
                         fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
                         bold=True, color=config.ARENA_BACK_BUTTON_TEXT_COLOR)
+                    # ---- 赌斗场战斗阶段的"暂停"按钮（返回按钮右边）----
+                    # 押注阶段不画它；开打后和普通模式一样可以暂停/继续。
+                    arena_pause_enabled = 已开始 and victory_text_image is None
+                    arena_pause_hover = (
+                        arena_pause_enabled
+                        and arena_pause_button_rect.collidepoint(逻辑鼠标位置()))
+                    if not arena_pause_enabled:
+                        arena_pause_bg = config.PAUSE_BUTTON_DISABLED_COLOR
+                        arena_pause_label = config.PAUSE_BUTTON_TEXT
+                    elif paused:
+                        arena_pause_bg = (config.PAUSE_BUTTON_PAUSED_HOVER_COLOR
+                                          if arena_pause_hover
+                                          else config.PAUSE_BUTTON_PAUSED_COLOR)
+                        arena_pause_label = config.RESUME_BUTTON_TEXT
+                    else:
+                        arena_pause_bg = (config.PAUSE_BUTTON_HOVER_COLOR
+                                          if arena_pause_hover
+                                          else config.PAUSE_BUTTON_NORMAL_COLOR)
+                        arena_pause_label = config.PAUSE_BUTTON_TEXT
+                    arena_pause_rect_canvas = (
+                        arena_pause_button_rect.x * superscale,
+                        arena_pause_button_rect.y * superscale,
+                        arena_pause_button_rect.width * superscale,
+                        arena_pause_button_rect.height * superscale)
+                    pygame.draw.rect(internal_screen, arena_pause_bg,
+                                     arena_pause_rect_canvas)
+                    arena_pause_border_px = max(2, int(round(
+                        config.PAUSE_BUTTON_BORDER_WIDTH * superscale)))
+                    pygame.draw.rect(internal_screen,
+                                     config.PAUSE_BUTTON_BORDER_COLOR,
+                                     arena_pause_rect_canvas,
+                                     arena_pause_border_px)
+                    queue_screen_text(
+                        arena_pause_label,
+                        center=(arena_pause_rect_canvas[0]
+                                + arena_pause_rect_canvas[2] / 2,
+                                arena_pause_rect_canvas[1]
+                                + arena_pause_rect_canvas[3] / 2),
+                        fontsize=config.PAUSE_BUTTON_FONT_SIZE * superscale,
+                        bold=True, color=config.PAUSE_BUTTON_TEXT_COLOR)
                 else:
                     # ---- 暂停按钮 ----
                     # 按钮状态：
@@ -13475,10 +13784,10 @@ def main():
                     鼠标x * superscale - tex.get_width() / 2,
                     鼠标y * superscale - tex.get_height() / 2))
             # 4. 画"开始游戏"/"开始赌斗"文字（还没点击时才会显示，位置 × superscale）。
-            #    当前用哪套文字/位置/判定区由 当前开始布局 决定。
+            #    当前用哪套文字/位置/判定区由 当前开始布局 决定；押注阶段不显示。
             #    鼠标指到判定区就换"变暗"的颜色（ptext 会自动缓存两个颜色版本）；
             #    阴影让文字在任何背景上都看得清（偏移量在 config.py 里调）。
-            if not 已开始:
+            if not 已开始 and not (arena_mode and arena_prebattle_active):
                 queue_screen_text(当前开始布局["text"],
                             pos=当前开始布局["draw_pos"],
                             fontsize=当前开始布局["font_size"], bold=True,

@@ -36,7 +36,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值（建议与最大生命值相同）
         "attack": 30,  # 攻击力：每次碰撞让对方失去的生命值（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 20,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
+        "price": 40,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上；已按 2 倍调整）
         "技能": "",  # 技能 id 列表（英文逗号分隔；没有写空串）
         "特殊效果": "",  # 特殊效果 id 列表（英文逗号分隔；没有写空串）
         "tag": "basic",  # 方块额外 tag：基础方块（技能/特殊效果的 tag 会自动获得，不用重复写）
@@ -52,7 +52,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值（与最大生命值相同 = 开局满血）
         "attack": 15,  # 攻击力：普通方块 30 的一半（打得轻，靠防御磨）
         "defense": 20,  # 防御：每次受到攻击类伤害先减 20 点（最低减到 0）
-        "price": 28,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
+        "price": 56,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上；已按 2 倍调整）
         "技能": "",  # 技能 id 列表（没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（没有特殊效果）
         "tag": "basic",  # 方块额外 tag：基础方块（和普通方块相同）
@@ -68,7 +68,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 300000000,  # 初始生命 3 亿
         "attack": 0,  # 攻击力 0
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 300,  # 价格：靶子是高价彩蛋（远高于普通方块），只有后几场预算很高时才可能被抽到
+        "price": 600,  # 价格：靶子是高价彩蛋（普通方块 2 倍后约 40~110），只有第 3 场预算很高时才可能被抽到
         "技能": "",  # 技能 id 列表（靶子没有技能）
         "特殊效果": "",  # 特殊效果 id 列表（靶子没有特殊效果）
         "tag": "training",  # 方块额外 tag：训练用靶子
@@ -84,7 +84,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 450,  # 初始生命值
         "attack": 22.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 24,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
+        "price": 48,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上；已按 2 倍调整）
         "技能": "apply_freeze,extend_freeze",  # 技能：冰冻撞击、冰冻延长
         "特殊效果": "immune_freeze",  # 特殊效果：冰冻免疫
         "tag": "controller",  # 方块额外 tag：控制型（冰冻/减速的 tag 由技能和特殊效果自动获得）
@@ -100,7 +100,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值
         "attack": 7.5,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 26,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上）
+        "price": 52,  # 价格：赌斗场按价格生成阵容时，这个方块算多少钱（0 及以上；已按 2 倍调整）
         "技能": "apply_burn,plant_fire,flame_upgrade",  # 技能：火焰撞击、种火、烈焰升级
         "特殊效果": "immune_burn,immune_freeze,flame_resist",  # 特殊效果：烧伤免疫、冰冻免疫、【烈焰】火焰伤害×0.8
         "tag": "burner",  # 方块额外 tag：灼烧型（火焰/烧伤/免疫等 tag 由技能和特殊效果自动获得）
@@ -116,7 +116,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 600,  # 初始生命值
         "attack": 30,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 55,  # 价格：电极方块生成的一对正/负极合计大约值这么多（实际按正负极+导线+连接加成计算）
+        "price": 110,  # 价格：电极方块生成的一对正/负极合计大约值这么多（已按 2 倍调整；实际按正负极+导线+连接加成计算）
         "技能": "spawn_electrode",  # 技能：电极生成
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "summoner",  # 方块额外 tag：召唤型（生成电极的 tag 由技能自动获得）
@@ -132,7 +132,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 12,  # 价格：单独一个正极没有负极配合时，赌斗场会把它的价格压得很低
+        "price": 24,  # 价格：单独一个正极没有负极配合时，赌斗场会把它的价格压得很低（已按 2 倍调整）
         "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "support",  # 方块额外 tag：辅助型（充能/回复/防御等 tag 由技能自动获得）
@@ -148,7 +148,7 @@ VICTORY_TEXT_SHADOW = (1.2, 1.2)  # 结局文字阴影偏移（相对字号）�
         "hp": 390,  # 初始生命 390（与上限相同 = 开局满血）
         "attack": 15,  # 攻击力（已按攻击倍率 ×1.5 调整）
         "defense": 0,  # 防御：每次受到攻击类伤害先减这么多点（0 = 没有防御）
-        "price": 12,  # 价格：单独一个负极没有正极配合时，赌斗场按这个基础价计算
+        "price": 24,  # 价格：单独一个负极没有正极配合时，赌斗场按这个基础价计算（已按 2 倍调整）
         "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",  # 技能 id 列表
         "特殊效果": "",  # 特殊效果 id 列表（没有写空串）
         "tag": "ranged",  # 方块额外 tag：远程型（雷电/电球/充能等 tag 由技能自动获得）
@@ -831,12 +831,12 @@ ARENA_BACK_BUTTON_TEXT_COLOR = (40, 40, 40)  # 按钮文字颜色
 ARENA_BLOCK_POOL = ("block_1", "block_guard", "block_ice", "block_fire",
                     "block_electrode", "block_positive", "block_negative",
                     "bazi")
-# 每一场的"生成价格"范围：第 2、3 场的最低/最高/平均价格都比前一场高。
-# 第 1 场最小、第 3 场最大；靶子价格 300，只有第 3 场预算接近上限时才买得起。
+# 每一场的"生成价格"范围：所有方块价格已经 ×2，这里把范围也整体抬高一些。
+# 第 1 场最小、第 3 场最大；靶子价格 600，只有第 3 场预算接近上限时才买得起。
 ARENA_PRICE_RANGES = (
-    (90, 200),    # 第 1 场
-    (130, 260),   # 第 2 场
-    (170, 340),   # 第 3 场
+    (140, 300),   # 第 1 场
+    (190, 420),   # 第 2 场
+    (260, 620),   # 第 3 场
 )
 ARENA_PRICE_ERROR = 12  # 价格误差：实际总价不能低于"生成价格 - 这个数"
 ARENA_ROUND_MAX_SECONDS = 180  # 一场最多打多少秒；超时按两边剩余生命比例判胜负（防靶子彩蛋卡死）
@@ -850,6 +850,50 @@ ARENA_GENERATE_TRIES = 6  # 某一侧价格对不上时，整场重来最多试�
 ARENA_LONELY_POSITIVE_PRICE_FACTOR = 0.30  # 正极所在集团没有负极时，方块/导线价格打几折
 ARENA_POLE_CONNECTION_BONUS = 25  # 正极和负极连在同一个集团时额外加的价格（平均加到集团里的绳子上）
 ARENA_TEAM_NAME_PREFIX = {"A": "A方", "B": "B方"}  # 赌斗场生成方块时用的显示名前缀
+
+# ---------- 赌斗场开战前：押注 / 倒计时 / 开始对赌 ----------
+# 生成完两边方块后不直接开打：面板按钮全部消失，中间显示 x 金币和左右两个"就你了"，
+# 面板顶部一条红线从右往左缩短；没选队伍时 y 秒后自动开打，
+# 选了队伍则红线停住、另一队按钮变暗，平台中间出现"开始对赌"由玩家点。
+ARENA_BET_COINS = (100, 120, 150)  # 第 1/2/3 场显示的金币数（现在只显示，不扣金币）
+ARENA_BET_SECONDS = (8.0, 10.0, 11.0)  # 第 1/2/3 场红线完全消失的时间（秒）
+ARENA_BET_LINE_COLOR = (220, 45, 45)  # 面板顶部红线颜色
+ARENA_BET_LINE_HEIGHT = 8  # 红线粗细（像素）
+ARENA_BET_ROW_CENTER_Y = 780  # 金币 + 左右"就你了"按钮这一行的中心离窗口顶端（像素）
+ARENA_BET_COIN_FONT_SIZE = 38  # 金币数字字号
+ARENA_BET_COIN_TEXT_COLOR = (95, 65, 20)  # 金币数字颜色
+ARENA_BET_COIN_GAP = 12  # 数字与金币图标之间的空隙（像素）
+ARENA_BET_BUTTON_TEXT = "就你了"  # 左右两个押注按钮的文字
+ARENA_BET_BUTTON_WIDTH = 220  # 按钮宽度（像素）
+ARENA_BET_BUTTON_HEIGHT = 64  # 按钮高度（像素）
+ARENA_BET_BUTTON_MARGIN = 50  # 按钮离面板左右边的距离（像素）
+ARENA_BET_BUTTON_FONT_SIZE = 26  # 按钮文字字号
+ARENA_BET_BUTTON_RADIUS = 12  # 按钮圆角半径（像素）
+ARENA_BET_A_COLOR = (235, 120, 120)  # A 队（左侧）按钮平时底色
+ARENA_BET_A_HOVER_COLOR = (250, 150, 150)  # A 队按钮悬停底色
+ARENA_BET_A_BORDER_COLOR = (110, 45, 45)  # A 队按钮边框颜色
+ARENA_BET_A_TEXT_COLOR = (60, 20, 20)  # A 队按钮文字颜色
+ARENA_BET_B_COLOR = (120, 150, 235)  # B 队（右侧）按钮平时底色
+ARENA_BET_B_HOVER_COLOR = (150, 180, 250)  # B 队按钮悬停底色
+ARENA_BET_B_BORDER_COLOR = (40, 55, 110)  # B 队按钮边框颜色
+ARENA_BET_B_TEXT_COLOR = (20, 30, 65)  # B 队按钮文字颜色
+ARENA_BET_BUTTON_DISABLED_COLOR = (175, 175, 175)  # 已选边后另一队按钮变暗的底色
+ARENA_BET_BUTTON_DISABLED_TEXT_COLOR = (100, 100, 100)  # 变暗按钮的文字颜色
+ARENA_BET_TEAM_LABEL_FORMAT = "{}队"  # 按钮上方的队伍标签（A队 / B队）
+ARENA_BET_TEAM_LABEL_FONT_SIZE = 20  # 队伍标签字号
+ARENA_BET_TEAM_LABEL_CENTER_Y = 726  # 队伍标签中心离窗口顶端（像素）
+ARENA_PREBATTLE_ROUND_TEXT_CENTER_Y = 648  # 押注阶段"第 x/3 场"文字中心（像素）
+ARENA_START_FIGHT_BUTTON_TEXT = "开始对赌"  # 选好队伍后平台中间出现的按钮
+ARENA_START_FIGHT_BUTTON_WIDTH = 260  # 按钮宽度（像素）
+ARENA_START_FIGHT_BUTTON_HEIGHT = 80  # 按钮高度（像素）
+ARENA_START_FIGHT_BUTTON_CENTER_Y = 300  # 按钮中心离窗口顶端（像素；战斗平台中间）
+ARENA_START_FIGHT_BUTTON_FONT_SIZE = 34  # 按钮文字字号
+ARENA_START_FIGHT_BUTTON_RADIUS = 16  # 按钮圆角半径（像素）
+ARENA_START_FIGHT_BUTTON_COLOR = (245, 200, 95)  # 按钮平时底色
+ARENA_START_FIGHT_BUTTON_HOVER_COLOR = (255, 220, 130)  # 按钮悬停底色
+ARENA_START_FIGHT_BUTTON_BORDER_COLOR = (110, 75, 20)  # 按钮边框颜色
+ARENA_START_FIGHT_BUTTON_BORDER_WIDTH = 3  # 按钮边框粗细（像素）
+ARENA_START_FIGHT_BUTTON_TEXT_COLOR = (45, 30, 5)  # 按钮文字颜色
 
 # ---------- 金币（货币系统）设置 ----------
 # 金币数量保存在"游戏外文件夹"（默认 文档\BlockBattle）里的 coins.txt，文件里只写一个整数。
