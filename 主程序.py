@@ -827,6 +827,89 @@ def load_coin_count():
     return _COIN_COUNT
 
 
+def save_coin_count(new_count):
+    """
+    把金币数量写回"游戏外文件夹"里的 coins.txt（赌斗场三场结算时调用）。
+
+    规则：
+        · 金币是负数时按 0 写（游戏里金币不能是负数）；
+        · 金币文件路径不可用 / 写入失败 → 返回 False，_COIN_COUNT 保持不变，
+          并打印中文警告、写日志；不抛异常，不影响游戏继续运行；
+        · 写入成功 → 同时更新模块变量 _COIN_COUNT（主界面右上角下一帧就会变）。
+    返回：True = 已写入文件并更新内存；False = 没有保存成功。
+    """
+    global _COIN_COUNT
+    try:
+        new_count = int(new_count)
+    except (TypeError, ValueError):
+        print("警告：金币结算数量不是整数（{!r}），本次不保存。".format(new_count))
+        return False
+    if new_count < 0:
+        new_count = 0
+    if not _COIN_FILE_PATH:
+        print("警告：金币文件路径不可用，本次金币结算没有保存。")
+        log("金币结算保存失败：金币文件路径不可用", "错误")
+        return False
+    try:
+        with open(_COIN_FILE_PATH, "w", encoding="utf-8") as coin_file:
+            coin_file.write(str(new_count) + "\n")
+    except Exception as error:
+        print("警告：金币结算保存失败（{}），本次金币数量没有写进文件。".format(error))
+        log("金币结算保存失败：{}".format(error), "错误")
+        return False
+    _COIN_COUNT = new_count
+    print("金币结算：现在 {}（{}）".format(new_count, _COIN_FILE_PATH))
+    log("金币结算：现在 {} 金币（{}）".format(new_count, _COIN_FILE_PATH), "操作")
+    return True
+
+
+def settle_arena_rewards(total):
+    """
+    赌斗场三场打完后统一结算金币，并处理初级场的"初级保护"。
+
+    参数：total —— 三场累计的金币（正数 = 赢，负数 = 输，0 = 不输不赢）。
+    返回：(新金币余额, 要显示在面板上的结算文字, 是否触发了初级保护)。
+
+    初级保护规则：
+        · total >= 0：正常加钱，不触发保护；
+        · total < 0 且当前金币 <= 0：显示"初级保护：金币不足，本次不扣除"，不扣钱；
+        · total < 0 且当前金币 > 0、但扣完会小于 0：显示"初级保护：金币扣到 0"，只扣到 0；
+        · total < 0 且扣完仍 >= 0：正常扣钱，不触发保护。
+    """
+    balance = int(_COIN_COUNT)
+    total = int(total)
+    if total >= 0:
+        new_balance = balance + total
+        saved = save_coin_count(new_balance)
+        if total == 0:
+            text = config.ARENA_SETTLEMENT_ZERO_TEXT
+        else:
+            text = config.ARENA_SETTLEMENT_POSITIVE_FORMAT.format(
+                amount=total, balance=new_balance)
+        if not saved:
+            text += config.ARENA_SETTLEMENT_SAVE_FAILED_SUFFIX
+        return new_balance, text, False
+    loss = -total
+    if balance <= 0:
+        # 金币本来就 <=0：初级保护，一分都不扣，也不写文件（余额没变）。
+        return balance, config.ARENA_PROTECT_NO_DEDUCT_TEXT, True
+    if balance - loss < 0:
+        # 会扣成负数：只扣到 0。
+        saved = save_coin_count(0)
+        text = config.ARENA_PROTECT_CLAMP_TEXT.format(balance=balance, loss=loss)
+        if not saved:
+            text += config.ARENA_SETTLEMENT_SAVE_FAILED_SUFFIX
+        return 0, text, True
+    # 扣完仍然 >=0：正常扣钱。
+    new_balance = balance - loss
+    saved = save_coin_count(new_balance)
+    text = config.ARENA_SETTLEMENT_NEGATIVE_FORMAT.format(
+        loss=loss, balance=new_balance)
+    if not saved:
+        text += config.ARENA_SETTLEMENT_SAVE_FAILED_SUFFIX
+    return new_balance, text, False
+
+
 # 程序一启动就开始记日志（这一行在模块加载时执行，比 main() 还早），
 # 并把"没人接住的错误"也接到日志里。
 start_run_log()
@@ -6476,8 +6559,12 @@ def main():
         arena_prebattle_active = False
         arena_prebattle_timer = 0.0   # 红线剩余秒数（没选队伍时每帧减少）
         arena_prebattle_total = 0.0   # 这一场红线的总秒数（算红线长度用）
-        arena_bet_amount = 0          # 这一场显示的金币数（100/120/150）
+        arena_bet_amount = 0          # 这一场显示的金币数（50/60/75，也是单场奖励）
         arena_selected_side = None    # 玩家选的队伍："A"/"B"；None = 还没选
+        arena_round_bet_side = None   # 这一场真正开打时锁定的押注队伍（自动开打时也保留）
+        arena_reward_total = 0        # 三场累计金币（正 = 赢，负 = 输；三场后统一结算）
+        arena_settlement_text = ""    # 三场打完后显示的结算/初级保护文字
+        arena_protected = False       # 本次结算是否触发了初级保护
         # 赌斗场入场画面的两个按钮：中间竖排"初级场"、底部"返回主界面"。
         arena_primary_button_rect = pygame.Rect(
             (window_size[0] - config.ARENA_PRIMARY_BUTTON_WIDTH) // 2,
@@ -11290,7 +11377,8 @@ def main():
             nonlocal arena_round, arena_finished, arena_next_round_timer, \
                 arena_result_text, arena_mode, arena_prebattle_active, \
                 arena_prebattle_timer, arena_prebattle_total, arena_bet_amount, \
-                arena_selected_side
+                arena_selected_side, arena_round_bet_side, arena_settlement_text, \
+                arena_protected
             if not arena_mode:
                 return
             info_a = None
@@ -11326,7 +11414,7 @@ def main():
             arena_next_round_timer = 0.0
             arena_result_text = ""
             # ---- 生成完不直接开打：先进入"押注阶段" ----
-            # x 金币（100/120/150）和红线总秒数（8/10/11）都按场次取。
+            # x 金币（50/60/75，也就是单场奖励）和红线总秒数（8/10/11）都按场次取。
             bet_index = max(0, min(len(config.ARENA_BET_COINS) - 1, round_number - 1))
             seconds_index = max(0, min(len(config.ARENA_BET_SECONDS) - 1,
                                        round_number - 1))
@@ -11335,8 +11423,11 @@ def main():
             arena_prebattle_timer = arena_prebattle_total
             arena_prebattle_active = True
             arena_selected_side = None
-            log("===== 赌斗场 第 {}/{} 场：阵容已生成，押注 {} 金币；"
-                "不选队伍时 {:.0f} 秒后自动开打 =====".format(
+            arena_round_bet_side = None
+            arena_settlement_text = ""
+            arena_protected = False
+            log("===== 赌斗场 第 {}/{} 场：阵容已生成，本场奖励 {} 金币；"
+                "{:.0f} 秒后自动开打 =====".format(
                     arena_round, config.ARENA_ROUND_COUNT, arena_bet_amount,
                     arena_prebattle_total), "操作")
 
@@ -11344,31 +11435,40 @@ def main():
             """
             押注阶段结束：真正让方块动起来。
 
-            auto=True  = 红线走完、玩家没选队伍，自动开打；
-            auto=False = 玩家选了队伍后点了"开始对赌"。
+            auto=True  = 红线走完，自动开打（玩家选过边就按选的那边算奖励）；
+            auto=False = 玩家点了"开始对赌"，提前开打。
             """
-            nonlocal arena_prebattle_active, arena_prebattle_timer, arena_selected_side
+            nonlocal arena_prebattle_active, arena_prebattle_timer, \
+                arena_selected_side, arena_round_bet_side
             if not (arena_mode and arena_prebattle_active):
                 return
             selected = arena_selected_side
             if not auto and selected is None:
                 return      # 没选队伍时不能手动点"开始对赌"
+            # 把这一场真正押注的队伍锁下来：自动开打时也保留，结算奖励时要用。
+            arena_round_bet_side = selected
             arena_prebattle_active = False
             arena_prebattle_timer = 0.0
             arena_selected_side = None
             if auto:
-                log("赌斗场第 {} 场：红线走完，玩家没选队伍，自动开始对赌".format(
-                    arena_round), "操作")
+                if selected is None:
+                    log("赌斗场第 {} 场：红线走完，玩家没选队伍，自动开始对赌".format(
+                        arena_round), "操作")
+                else:
+                    log("赌斗场第 {} 场：红线走完，自动开始对赌（玩家选了 {} 方，"
+                        "本场奖励 {} 金币）".format(arena_round, selected,
+                                                    arena_bet_amount), "操作")
             else:
-                log("赌斗场第 {} 场：玩家选择 {} 方（押注 {} 金币），"
-                    "点\"开始对赌\"开打".format(arena_round, selected or "?",
-                                                arena_bet_amount), "操作")
+                log("赌斗场第 {} 场：玩家选择 {} 方（本场奖励 {} 金币），"
+                    "点\"开始对赌\"提前开打".format(arena_round, selected or "?",
+                                                    arena_bet_amount), "操作")
             start_battle()
 
         def select_arena_side(side):
             """
             押注阶段点"就你了"：记下玩家选的队伍。
-            选完之后红线停住、另一队按钮变暗，等玩家点"开始对赌"才开打。
+            选完之后另一队按钮变暗，但红线**继续走**；到点会自动开打，
+            玩家也可以点"开始对赌"提前开打。
             """
             nonlocal arena_selected_side
             if not (arena_mode and arena_prebattle_active):
@@ -11378,15 +11478,17 @@ def main():
             if side not in ("A", "B"):
                 return
             arena_selected_side = side
-            log("赌斗场第 {} 场：玩家选择 {} 方（押注 {} 金币），红线停住，"
-                "请点\"开始对赌\"".format(arena_round, side, arena_bet_amount), "操作")
+            log("赌斗场第 {} 场：玩家选择 {} 方（本场奖励 {} 金币），"
+                "红线继续走，可以点\"开始对赌\"提前开打".format(
+                    arena_round, side, arena_bet_amount), "操作")
 
         def enter_arena_battle():
             """从"赌斗场入场"画面点"初级场"：进入赌斗场对战，先清空战场。"""
             nonlocal arena_mode, arena_entry_active, arena_round, arena_wins, \
                 arena_finished, arena_next_round_timer, arena_result_text, \
                 arena_prebattle_active, arena_prebattle_timer, arena_prebattle_total, \
-                arena_bet_amount, arena_selected_side
+                arena_bet_amount, arena_selected_side, arena_round_bet_side, \
+                arena_reward_total, arena_settlement_text, arena_protected
             arena_entry_active = False
             arena_mode = True
             arena_round = 0
@@ -11399,6 +11501,10 @@ def main():
             arena_prebattle_total = 0.0
             arena_bet_amount = 0
             arena_selected_side = None
+            arena_round_bet_side = None
+            arena_reward_total = 0
+            arena_settlement_text = ""
+            arena_protected = False
             reset_game(spawn_roster=False)
             log("进入赌斗场（初级场）：点平台中间的\"开始赌斗\"开始第 1 场", "操作")
             ai_log("E", "ARENA_ON")
@@ -11408,7 +11514,8 @@ def main():
             nonlocal arena_mode, arena_entry_active, arena_round, arena_finished, \
                 arena_next_round_timer, arena_result_text, arena_prebattle_active, \
                 arena_prebattle_timer, arena_prebattle_total, arena_bet_amount, \
-                arena_selected_side
+                arena_selected_side, arena_round_bet_side, arena_reward_total, \
+                arena_settlement_text, arena_protected
             arena_mode = False
             arena_entry_active = True
             arena_round = 0
@@ -11420,6 +11527,10 @@ def main():
             arena_prebattle_total = 0.0
             arena_bet_amount = 0
             arena_selected_side = None
+            arena_round_bet_side = None
+            arena_reward_total = 0
+            arena_settlement_text = ""
+            arena_protected = False
             # 恢复普通模式的默认阵容（赌斗场把战场清空过；这样回主界面再点
             # "自定义模式"时看到的是正常阵容，而不是一片空白）。
             reset_game(spawn_roster=True)
@@ -11870,6 +11981,38 @@ def main():
                     fontsize=config.ARENA_START_FIGHT_BUTTON_FONT_SIZE * superscale,
                     bold=True,
                     color=config.ARENA_START_FIGHT_BUTTON_TEXT_COLOR)
+            # 面板底部一直显示"当前已积累金币"
+            draw_arena_accumulated_coins()
+
+        def draw_arena_accumulated_coins():
+            """
+            画面板底部的"当前已积累金币"（三场累计，正数绿色/负数红色），
+            以及三场打完后那行结算/初级保护文字。
+            """
+            value = int(arena_reward_total)
+            if value > 0:
+                value_color = config.ARENA_ACCUMULATED_POSITIVE_COLOR
+            elif value < 0:
+                value_color = config.ARENA_ACCUMULATED_NEGATIVE_COLOR
+            else:
+                value_color = config.ARENA_ACCUMULATED_TEXT_COLOR
+            value_text = "{:+d}".format(value) if value else "0"
+            queue_screen_text(
+                config.ARENA_ACCUMULATED_TEXT + value_text,
+                center=(battle_width * superscale / 2,
+                        config.ARENA_ACCUMULATED_CENTER_Y * superscale),
+                fontsize=config.ARENA_ACCUMULATED_FONT_SIZE * superscale,
+                bold=True, color=value_color)
+            if arena_finished and arena_settlement_text:
+                queue_screen_text(
+                    arena_settlement_text,
+                    center=(battle_width * superscale / 2,
+                            config.ARENA_SETTLEMENT_CENTER_Y * superscale),
+                    fontsize=config.ARENA_SETTLEMENT_FONT_SIZE * superscale,
+                    bold=False,
+                    color=(config.ARENA_SETTLEMENT_PROTECT_COLOR
+                           if arena_protected
+                           else config.ARENA_SETTLEMENT_TEXT_COLOR))
 
         def enter_main_menu():
             """
@@ -12064,10 +12207,9 @@ def main():
                     if arena_round < config.ARENA_ROUND_COUNT:
                         start_arena_round(arena_round + 1)
 
-            # 赌斗场押注阶段：没选队伍时红线一直缩短，走完就自动开打；
-            # 一旦选了队伍（arena_selected_side 不是 None），红线停住，等玩家点"开始对赌"。
-            if (arena_mode and arena_prebattle_active
-                    and arena_selected_side is None):
+            # 赌斗场押注阶段：红线一直缩短，走完就自动开打；
+            # 玩家选边后红线仍然继续走，只是多一个"开始对赌"可以提前开打。
+            if arena_mode and arena_prebattle_active:
                 arena_prebattle_timer -= frame_dt
                 if arena_prebattle_timer <= 0:
                     arena_prebattle_timer = 0.0
@@ -12739,6 +12881,31 @@ def main():
                         else:
                             arena_wins["draw"] += 1
                             round_winner = None
+                        # ---- 本场奖励：x 金币本身；押对 +x、押错 -x、平局/没选边 0 ----
+                        reward_index = max(0, min(len(config.ARENA_BET_COINS) - 1,
+                                                  arena_round - 1))
+                        round_reward = int(config.ARENA_BET_COINS[reward_index])
+                        if arena_round_bet_side is None:
+                            round_delta = 0
+                            reward_note = "没选边"
+                        elif round_winner is None:
+                            round_delta = 0
+                            reward_note = "平局"
+                        elif arena_round_bet_side == round_winner:
+                            round_delta = round_reward
+                            reward_note = "押对"
+                        else:
+                            round_delta = -round_reward
+                            reward_note = "押错"
+                        arena_reward_total += round_delta
+                        log("赌斗场第 {} 场：押注 {} 方，结果 {}，{}（{} 金币），"
+                            "当前已积累 {} 金币".format(
+                                arena_round, arena_round_bet_side or "未选",
+                                "{}方胜".format(round_winner) if round_winner else "平局",
+                                reward_note,
+                                "{:+d}".format(round_delta) if round_delta else "0",
+                                "{:+d}".format(arena_reward_total)
+                                if arena_reward_total else "0"), "操作")
                         if arena_round < config.ARENA_ROUND_COUNT:
                             arena_next_round_timer = config.ARENA_ROUND_BREAK_SECONDS
                             log("赌斗场：第 {}/{} 场结束（{}），{:.1f} 秒后自动开下一场".format(
@@ -12761,6 +12928,14 @@ def main():
                             log("赌斗场三场打完：{}（A 方 {} 胜，B 方 {} 胜，平局 {} 场）".format(
                                 arena_result_text, arena_wins["A"],
                                 arena_wins["B"], arena_wins["draw"]), "操作")
+                            # ---- 三场结束：统一结算金币（含初级保护）----
+                            settlement_balance, arena_settlement_text, arena_protected = \
+                                settle_arena_rewards(arena_reward_total)
+                            log("赌斗场三场结算：累计 {} 金币，现在 {} 金币{}".format(
+                                "{:+d}".format(arena_reward_total)
+                                if arena_reward_total else "0",
+                                settlement_balance,
+                                "（初级保护）" if arena_protected else ""), "操作")
                     # AI 日志：结局那一刻的完整状态快照（谁还活着、剩多少血、什么状态）
                     write_ai_state_snapshot()
 
@@ -13634,6 +13809,9 @@ def main():
                                     config.ARENA_RESULT_CENTER_Y * superscale),
                             fontsize=config.ARENA_RESULT_FONT_SIZE * superscale,
                             bold=True, color=config.ARENA_RESULT_COLOR)
+                # 赌斗场战斗/结算阶段底部一直显示"当前已积累金币"
+                if arena_mode:
+                    draw_arena_accumulated_coins()
             elif rope_editor_active:
                 # ---- 绳子选择/连接界面 ----
                 # 连接状态下把整个面板刷成浅绿色，作为明显的“颜色变化”提示。

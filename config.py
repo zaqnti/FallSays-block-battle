@@ -855,7 +855,7 @@ ARENA_TEAM_NAME_PREFIX = {"A": "A方", "B": "B方"}  # 赌斗场生成方块时�
 # 生成完两边方块后不直接开打：面板按钮全部消失，中间显示 x 金币和左右两个"就你了"，
 # 面板顶部一条红线从右往左缩短；没选队伍时 y 秒后自动开打，
 # 选了队伍则红线停住、另一队按钮变暗，平台中间出现"开始对赌"由玩家点。
-ARENA_BET_COINS = (100, 120, 150)  # 第 1/2/3 场显示的金币数（现在只显示，不扣金币）
+ARENA_BET_COINS = (50, 60, 75)  # 第 1/2/3 场显示的金币数；这个数本身就是单场奖励（押对 +、押错 -）
 ARENA_BET_SECONDS = (8.0, 10.0, 11.0)  # 第 1/2/3 场红线完全消失的时间（秒）
 ARENA_BET_LINE_COLOR = (220, 45, 45)  # 面板顶部红线颜色
 ARENA_BET_LINE_HEIGHT = 8  # 红线粗细（像素）
@@ -894,6 +894,26 @@ ARENA_START_FIGHT_BUTTON_HOVER_COLOR = (255, 220, 130)  # 按钮悬停底色
 ARENA_START_FIGHT_BUTTON_BORDER_COLOR = (110, 75, 20)  # 按钮边框颜色
 ARENA_START_FIGHT_BUTTON_BORDER_WIDTH = 3  # 按钮边框粗细（像素）
 ARENA_START_FIGHT_BUTTON_TEXT_COLOR = (45, 30, 5)  # 按钮文字颜色
+
+# ---------- 赌斗场奖励 / 三场结算 / 初级保护 ----------
+# x 金币本身就是单场奖励（第 1/2/3 场 50/60/75，已经减半）。
+# 押对 = +x；押错 = -x；平局或没选边 = 0。三场结束后统一加到 coins.txt。
+ARENA_ACCUMULATED_TEXT = "当前已积累金币："  # 面板底部那行字的开头
+ARENA_ACCUMULATED_FONT_SIZE = 22  # 字号
+ARENA_ACCUMULATED_TEXT_COLOR = (70, 70, 70)  # 累计为 0 时的颜色
+ARENA_ACCUMULATED_POSITIVE_COLOR = (30, 140, 60)  # 累计为正数时的颜色（绿色）
+ARENA_ACCUMULATED_NEGATIVE_COLOR = (200, 50, 50)  # 累计为负数时的颜色（红色）
+ARENA_ACCUMULATED_CENTER_Y = 850  # 这行字中心离窗口顶端（像素）
+ARENA_SETTLEMENT_FONT_SIZE = 20  # 结算/初级保护文字字号
+ARENA_SETTLEMENT_TEXT_COLOR = (70, 70, 70)  # 正常结算文字颜色
+ARENA_SETTLEMENT_PROTECT_COLOR = (200, 40, 40)  # 初级保护文字颜色
+ARENA_SETTLEMENT_CENTER_Y = 880  # 结算文字中心离窗口顶端（像素）
+ARENA_PROTECT_NO_DEDUCT_TEXT = "初级保护：金币不足，本次不扣除"  # 金币 ≤0 时的提示
+ARENA_PROTECT_CLAMP_TEXT = "初级保护：金币扣到 0（原本 {balance}，应扣 {loss}）"  # 会扣成负数时的提示
+ARENA_SETTLEMENT_POSITIVE_FORMAT = "结算：+{amount} 金币，现在 {balance} 金币"  # 赢钱时的结算文字
+ARENA_SETTLEMENT_NEGATIVE_FORMAT = "结算：-{loss} 金币，现在 {balance} 金币"  # 正常输钱时的结算文字
+ARENA_SETTLEMENT_ZERO_TEXT = "结算：0 金币"  # 不输不赢时的结算文字
+ARENA_SETTLEMENT_SAVE_FAILED_SUFFIX = "（金币文件保存失败）"  # 写 coins.txt 失败时追加
 
 # ---------- 金币（货币系统）设置 ----------
 # 金币数量保存在"游戏外文件夹"（默认 文档\BlockBattle）里的 coins.txt，文件里只写一个整数。
