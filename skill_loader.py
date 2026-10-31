@@ -4,6 +4,7 @@
 
 这个文件只做“把人类写的技能文本翻译成 config.SKILL_DEFS 里的字典”，
 不参与战斗逻辑。格式示例见项目根目录的 技能配置.txt。
+另外还负责读取 技能说明配置.txt（技能/特殊效果的中文说明）。
 
 写法要点：
     skill: rehealth, {
@@ -35,6 +36,7 @@ tag 的写法与合并规则见 tag_system.py。
 """
 
 import os
+import re
 
 import parameter_types
 import tag_system
@@ -824,3 +826,86 @@ def load_skill_file(path):
             return parse_skills(handle.read())
     except Exception as exc:
         return {}, {}, ["读取技能配置文件失败：{}".format(exc)]
+
+
+_DESCRIPTION_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def load_description_file(path):
+    """
+    读取“技能说明配置.txt”。
+
+    格式：
+        [技能]
+        apply_freeze = 撞到非队友时施加冰-减速……
+        [特殊效果]
+        immune_burn = 免疫烧伤伤害……
+
+    - 每行 `英文id = 中文描述`，等号只取第一个；
+    - 空行和以 # 开头的整行注释会跳过；
+    - 返回 (技能说明字典, 特殊效果说明字典, 中文错误列表)；
+    - 文件不存在或读不动时返回中文错误，游戏启动阶段会显示出来。
+    """
+    if not path or not os.path.exists(path):
+        return {}, {}, ["找不到技能说明配置文件：{}".format(path)]
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            raw_lines = handle.readlines()
+    except Exception as exc:
+        return {}, {}, ["读取技能说明配置文件失败：{}".format(exc)]
+
+    skill_descriptions = {}
+    effect_descriptions = {}
+    errors = []
+    section = None
+    for line_number, raw_line in enumerate(raw_lines, 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section_name = line[1:-1].strip()
+            if section_name == "技能":
+                section = "skill"
+            elif section_name == "特殊效果":
+                section = "effect"
+            else:
+                errors.append(
+                    "技能说明配置.txt 第 {} 行：不认识的分组“{}”（只能写 [技能] 或 [特殊效果]）。".format(
+                        line_number, section_name))
+                section = None
+            continue
+        separator = "=" if "=" in line else ("＝" if "＝" in line else None)
+        if separator is None:
+            errors.append(
+                "技能说明配置.txt 第 {} 行：缺少等号，应写成“英文id = 中文描述”。".format(
+                    line_number))
+            continue
+        key, description = line.split(separator, 1)
+        key = key.strip()
+        description = description.strip()
+        if not _DESCRIPTION_ID_PATTERN.match(key):
+            errors.append(
+                "技能说明配置.txt 第 {} 行：id“{}”不合法（只能用小写英文字母、数字、下划线）。".format(
+                    line_number, key))
+            continue
+        if not description:
+            errors.append(
+                "技能说明配置.txt 第 {} 行：技能“{}”的描述是空的。".format(
+                    line_number, key))
+            continue
+        if section == "skill":
+            target = skill_descriptions
+        elif section == "effect":
+            target = effect_descriptions
+        else:
+            errors.append(
+                "技能说明配置.txt 第 {} 行：这一行不在 [技能] 或 [特殊效果] 分组里。".format(
+                    line_number))
+            continue
+        if key in target:
+            errors.append(
+                "技能说明配置.txt 第 {} 行：id“{}”重复写了（同一个分组里只能写一次）。".format(
+                    line_number, key))
+            continue
+        target[key] = description
+    return skill_descriptions, effect_descriptions, errors

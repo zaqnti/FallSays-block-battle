@@ -22,7 +22,7 @@
        最上面一栏固定显示"面板"两个字（留给以后扩展），下面按阵营分组列出参战方块；
        名单上方有"方块属性：▼"和"存活方块：▼"两条折叠标题行：
        战斗开始后点战场里的方块，方块属性卡显示它的生命、攻击、移速、技能、buff、标签等状态；
-       两条标题行可以各自收起/展开。
+       点技能名还会展开中文说明（内容在 技能说明配置.txt），两条标题行可以各自收起/展开。
        可以用鼠标滚轮或按住拖动上下滚动（细则见 机制约定/界面与显示.md）。
     2. 平台上有参战名单里的若干个初始方块（名单在 main() 里，格式见 help.md）。
     3. 平台正中间显示"开始游戏"四个字，文字周围有一个看不见的"判定区"。
@@ -3855,6 +3855,7 @@ def collect_config_errors():
     任何一项收集器自己崩了，也会变成一条错误，不会挡住后面的收集器。
     """
     errors = list(getattr(config, "SKILL_CONFIG_ERRORS", []))
+    errors.extend(getattr(config, "DESCRIPTION_ERRORS", []))
     collectors = (
         collect_polarity_errors,
         collect_skill_errors,
@@ -6010,6 +6011,12 @@ def main():
         # 这一帧排好的详情行/高度（由 build_sidebar_detail_layout 每帧生成）。
         sidebar_detail_lines = []
         sidebar_detail_height = 0.0
+        # 详情卡里每个技能名占的行（技能 id、相对卡片顶部的 y、行高），
+        # 以及换算成窗口坐标后的点击矩形；点技能名时用来判断点中了哪个技能。
+        sidebar_skill_rows = []
+        sidebar_skill_hitboxes = []
+        # 当前展开了说明框的技能 id 集合；再点同一个技能就从集合里移除（折叠）。
+        expanded_skill_ids = set()
         # 内容区的可视范围（卡片超出这个范围的部分不显示）。
         # 右侧预留出滚动条的位置；即使内容不够长也保留，避免内容变多时卡片宽度突然跳一下。
         sidebar_view_rect = pygame.Rect(
@@ -6162,9 +6169,11 @@ def main():
             """
             生成"方块属性"详情卡片的每一行，并算好卡片总高度。
 
-            返回：(行列表, 总高度)。行列表里每一项要么是
+            返回：(行列表, 总高度, 技能行列表)。行列表里每一项要么是
             {"type": "line", ...}（一行文字），要么是 {"type": "gap", "height": ...}
-            （一个空行/间距）。坐标、字号都是逻辑像素，画的时候再乘 superscale。
+            （一个空行/间距），要么是 {"type": "skill_desc", ...}（技能说明框）。
+            技能行列表里每个元素是 (技能 id, 相对卡片顶部的 y, 行高)。
+            坐标、字号都是逻辑像素，画的时候再乘 superscale。
 
             没有选中方块时只返回一句提示；选中方块时按
             生命 / 护盾 / 攻击 / 移速 / 尺寸 / 质量 / 防御 / 技能 / buff / 标签 的顺序排。
@@ -6176,7 +6185,7 @@ def main():
             def add_line(text, font_size, bold=False,
                          color=config.SIDEBAR_UNIT_TEXT_COLOR,
                          indent=0, max_lines=2, gap_before=0.0,
-                         break_anywhere=True):
+                         break_anywhere=True, skill_id=None):
                 """把一段文字按可用宽度折行后追加到行列表里。"""
                 if gap_before > 0:
                     lines.append({"type": "gap", "height": gap_before})
@@ -6196,6 +6205,7 @@ def main():
                         "color": color,
                         "indent": indent,
                         "height": line_height,
+                        "skill_id": skill_id,
                     })
 
             # ---- 还没选中方块：只显示一句提示 ----
@@ -6206,7 +6216,7 @@ def main():
                          max_lines=2)
                 height = (config.SIDEBAR_CARD_PADDING * 2
                           + sum(item["height"] for item in lines))
-                return lines, height
+                return lines, height, []
 
             data = ball.get("数据") or {}
             # ---- 标题：方块显示名（阵营） ----
@@ -6356,8 +6366,35 @@ def main():
                     skill = get_skill(ball, skill_id)
                     skill_name = (skill.get("display_name")
                                   if isinstance(skill, dict) else None) or skill_id
+                    # 技能名这一行带上 skill_id，画的时候记下它的位置，
+                    # 鼠标点这一行就切换说明框（文字颜色/背景不变）。
                     add_line("· " + str(skill_name), config.SIDEBAR_DETAIL_FONT_SIZE,
-                             indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP)
+                             indent=6, gap_before=config.SIDEBAR_DETAIL_ITEM_GAP,
+                             skill_id=skill_id)
+                    if skill_id in expanded_skill_ids:
+                        # 展开：技能名下面插入一个说明框，文字来自
+                        # 技能说明配置.txt（加载时已经写进 skill["description"]）。
+                        description = ""
+                        if isinstance(skill, dict):
+                            description = skill.get("description") or ""
+                        description = description.strip() or config.SIDEBAR_SKILL_DESC_MISSING_TEXT
+                        desc_width = max(
+                            20, text_width - 6
+                            - config.SIDEBAR_SKILL_DESC_PADDING * 2)
+                        desc_lines = sidebar_wrap_text(
+                            description, config.SIDEBAR_SKILL_DESC_FONT_SIZE,
+                            desc_width, max_lines=10, use_cache=False)
+                        box_height = (
+                            len(desc_lines) * config.SIDEBAR_SKILL_DESC_LINE_HEIGHT
+                            + config.SIDEBAR_SKILL_DESC_PADDING * 2)
+                        lines.append({"type": "gap",
+                                      "height": config.SIDEBAR_SKILL_DESC_GAP})
+                        lines.append({
+                            "type": "skill_desc",
+                            "text_lines": desc_lines,
+                            "indent": 6,
+                            "height": box_height,
+                        })
 
             # ---- buff：当前状态（带剩余时间；烧伤显示等级/层数） ----
             add_line("buff：", config.SIDEBAR_DETAIL_FONT_SIZE, bold=True,
@@ -6410,7 +6447,18 @@ def main():
 
             height = (config.SIDEBAR_CARD_PADDING * 2
                       + sum(item["height"] for item in lines))
-            return lines, height
+            # 记下每个技能名行在卡片里的相对 y（从卡片顶部算），
+            # 供主循环换算成点击矩形；说明框不参与点击。
+            skill_rows = []
+            cursor_y = config.SIDEBAR_CARD_PADDING
+            for item in lines:
+                if item["type"] == "gap":
+                    cursor_y += item["height"]
+                    continue
+                if item.get("skill_id"):
+                    skill_rows.append((item["skill_id"], cursor_y, item["height"]))
+                cursor_y += item["height"]
+            return lines, height, skill_rows
 
         def build_sidebar_sections():
             """
@@ -6631,6 +6679,44 @@ def main():
                                  + config.SIDEBAR_CARD_PADDING * superscale)
                 for item in sidebar_detail_lines:
                     if item["type"] == "gap":
+                        detail_text_y += item["height"] * superscale
+                        continue
+                    if item["type"] == "skill_desc":
+                        # 技能说明框：浅色圆角底 + 边框，里面是中文描述。
+                        # 它只出现在技能名下面，技能名本身的样式不变。
+                        box_x = detail_text_x + item["indent"] * superscale
+                        box_w = ((sidebar_view_rect.width
+                                  - config.SIDEBAR_CARD_PADDING * 2
+                                  - item["indent"]) * superscale)
+                        box_rect_canvas = pygame.Rect(
+                            box_x, detail_text_y, box_w,
+                            item["height"] * superscale)
+                        pygame.draw.rect(
+                            internal_screen, config.SIDEBAR_SKILL_DESC_BG_COLOR,
+                            box_rect_canvas,
+                            border_radius=int(round(
+                                config.SIDEBAR_SKILL_DESC_RADIUS * superscale)))
+                        pygame.draw.rect(
+                            internal_screen, config.SIDEBAR_SKILL_DESC_BORDER_COLOR,
+                            box_rect_canvas,
+                            width=max(1, int(round(
+                                config.SIDEBAR_SKILL_DESC_BORDER_WIDTH * superscale))),
+                            border_radius=int(round(
+                                config.SIDEBAR_SKILL_DESC_RADIUS * superscale)))
+                        desc_text_x = (box_x
+                                       + config.SIDEBAR_SKILL_DESC_PADDING * superscale)
+                        desc_text_y = (detail_text_y
+                                       + config.SIDEBAR_SKILL_DESC_PADDING * superscale)
+                        for desc_line in item["text_lines"]:
+                            queue_screen_text(
+                                desc_line,
+                                topleft=(desc_text_x, desc_text_y),
+                                fontsize=config.SIDEBAR_SKILL_DESC_FONT_SIZE * superscale,
+                                bold=False,
+                                color=config.SIDEBAR_SKILL_DESC_TEXT_COLOR,
+                                clip=view_rect_canvas)
+                            desc_text_y += (config.SIDEBAR_SKILL_DESC_LINE_HEIGHT
+                                            * superscale)
                         detail_text_y += item["height"] * superscale
                         continue
                     queue_screen_text(
@@ -10333,6 +10419,7 @@ def main():
             sidebar_detail_expanded = config.SIDEBAR_DETAIL_DEFAULT_EXPANDED
             sidebar_roster_expanded = config.SIDEBAR_ROSTER_DEFAULT_EXPANDED
             current_detail_ball = None
+            expanded_skill_ids.clear()
             # 也退出"创建绳子"界面并清除连接状态
             rope_editor_active = False
             rope_mode = None
@@ -10573,11 +10660,12 @@ def main():
             if (current_detail_ball is not None
                     and not any(球 is current_detail_ball for 球 in 小球列表)):
                 current_detail_ball = None
+                expanded_skill_ids.clear()
             if sidebar_detail_expanded:
-                sidebar_detail_lines, sidebar_detail_height = \
+                sidebar_detail_lines, sidebar_detail_height, sidebar_skill_rows = \
                     build_sidebar_detail_layout(current_detail_ball)
             else:
-                sidebar_detail_lines, sidebar_detail_height = [], 0.0
+                sidebar_detail_lines, sidebar_detail_height, sidebar_skill_rows = [], 0.0, []
             sidebar_sections, sidebar_roster_height = build_sidebar_sections()
             # 内容高度 = "存活方块"标题行（始终有）+ 名单卡片（展开时）+ 详情卡片（展开时）。
             sidebar_content_height = config.SIDEBAR_TOGGLE_ROW_HEIGHT
@@ -10590,6 +10678,19 @@ def main():
             sidebar_max_scroll = max(0.0,
                                      sidebar_content_height - sidebar_view_rect.height)
             sidebar_scroll = min(max(sidebar_scroll, 0.0), sidebar_max_scroll)
+            # 技能名行的点击矩形：详情卡固定在内容区最上面，所以卡片顶部
+            # = 内容区顶端 − 滚动量；行内记录的 relative_y 已经含卡片内边距。
+            sidebar_skill_hitboxes = []
+            if sidebar_detail_expanded and current_detail_ball is not None:
+                detail_card_top = sidebar_view_rect.y - sidebar_scroll
+                skill_rect_x = sidebar_view_rect.x + config.SIDEBAR_CARD_PADDING
+                skill_rect_width = (sidebar_view_rect.width
+                                    - config.SIDEBAR_CARD_PADDING * 2)
+                for skill_id, relative_y, line_height in sidebar_skill_rows:
+                    sidebar_skill_hitboxes.append((
+                        skill_id,
+                        pygame.Rect(skill_rect_x, detail_card_top + relative_y,
+                                    skill_rect_width, line_height)))
             # "存活方块"标题行在滚动内容里的位置（和 draw_sidebar 的排法一致）：
             # 有详情卡时它在详情卡下面，没有详情卡时它在内容区最上面。
             sidebar_roster_header_y = sidebar_view_rect.y - sidebar_scroll
@@ -10686,6 +10787,19 @@ def main():
                             # 点"存活方块"标题行：只收起/展开名单卡片，
                             # 上面的"方块属性"详情不受影响。
                             sidebar_roster_expanded = not sidebar_roster_expanded
+                            sidebar_drag = None
+                        elif (sidebar_view_rect.collidepoint(event.pos)
+                              and any(hit_rect.collidepoint(event.pos)
+                                      for _skill_id, hit_rect in sidebar_skill_hitboxes)):
+                            # 点技能名：展开/收起它的说明框。
+                            # 技能名本身的颜色、背景不改，只在下面多/少一个框。
+                            for skill_id, hit_rect in sidebar_skill_hitboxes:
+                                if hit_rect.collidepoint(event.pos):
+                                    if skill_id in expanded_skill_ids:
+                                        expanded_skill_ids.discard(skill_id)
+                                    else:
+                                        expanded_skill_ids.add(skill_id)
+                                    break
                             sidebar_drag = None
                         elif sidebar_max_scroll > 0:
                             if sidebar_scrollbar_thumb_rect.collidepoint(event.pos):
@@ -10917,6 +11031,9 @@ def main():
                         # 点空地不清空，方便观战时一直盯着同一个方块看。
                         clicked_ball = 找到被点中的球(event.pos)
                         if clicked_ball is not None:
+                            if clicked_ball is not current_detail_ball:
+                                # 换了一个方块：上一个方块展开的技能说明全部收起。
+                                expanded_skill_ids.clear()
                             current_detail_ball = clicked_ball
                             sidebar_detail_expanded = True
                             sidebar_scroll = 0.0

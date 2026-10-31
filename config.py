@@ -399,6 +399,28 @@ EFFECT_DEFS = {
     },
 }
 
+# ---------- 技能说明配置（技能说明配置.txt） ----------
+# 这里集中写所有技能 / 特殊效果的中文描述；侧边栏“方块属性”里点技能名时
+# 展开的就是这里的文字。格式和说明见 技能说明配置.txt 顶部注释。
+SKILL_DESCRIPTION_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "技能说明配置.txt")
+_DESCRIPTION_SKILLS, _DESCRIPTION_EFFECTS, DESCRIPTION_ERRORS = \
+    skill_loader.load_description_file(SKILL_DESCRIPTION_FILE)
+for _description_id, _description_text in _DESCRIPTION_SKILLS.items():
+    if _description_id in SKILL_DEFS:
+        SKILL_DEFS[_description_id]["description"] = _description_text
+    else:
+        DESCRIPTION_ERRORS.append(
+            "技能说明配置.txt：技能 id“{}”在技能图鉴里不存在。".format(
+                _description_id))
+for _description_id, _description_text in _DESCRIPTION_EFFECTS.items():
+    if _description_id in EFFECT_DEFS:
+        EFFECT_DEFS[_description_id]["description"] = _description_text
+    else:
+        DESCRIPTION_ERRORS.append(
+            "技能说明配置.txt：特殊效果 id“{}”在特殊效果图鉴里不存在。".format(
+                _description_id))
+
 # ---------- 电极方块设置 ----------
 ELECTRODE_RADIUS = 100.0  # 生成距离：正/负极到电极中心的半径（像素）
 ELECTRODE_FACTION_SUFFIX = "电极阵营"  # 隐藏阵营名后缀：电极名 + 该后缀
@@ -691,6 +713,18 @@ SIDEBAR_DETAIL_HINT_TEXT = "战斗开始后点击方块查看"  # 还没选方�
 SIDEBAR_DETAIL_HINT_COLOR = (135, 140, 146)  # 提示文字颜色
 SIDEBAR_DETAIL_EMPTY_TEXT = "无"  # 技能/buff/标签为空时显示的字
 SIDEBAR_DETAIL_EMPTY_COLOR = (150, 155, 162)  # 空内容文字颜色
+
+# 点技能名展开的“技能说明框”样式
+SIDEBAR_SKILL_DESC_BG_COLOR = (238, 243, 249)  # 说明框底色
+SIDEBAR_SKILL_DESC_BORDER_COLOR = (198, 206, 216)  # 说明框边框颜色
+SIDEBAR_SKILL_DESC_BORDER_WIDTH = 1  # 说明框边框粗细（像素）
+SIDEBAR_SKILL_DESC_RADIUS = 6  # 说明框圆角半径（像素）
+SIDEBAR_SKILL_DESC_PADDING = 8  # 说明框内边距（像素）
+SIDEBAR_SKILL_DESC_GAP = 4  # 技能名和说明框之间的空隙（像素）
+SIDEBAR_SKILL_DESC_FONT_SIZE = 14  # 说明文字字号
+SIDEBAR_SKILL_DESC_LINE_HEIGHT = 20  # 说明文字行高（像素）
+SIDEBAR_SKILL_DESC_TEXT_COLOR = (60, 66, 74)  # 说明文字颜色
+SIDEBAR_SKILL_DESC_MISSING_TEXT = "（暂无描述）"  # 技能说明配置里漏写时的兜底文字
 SIDEBAR_SELECTED_OUTLINE_COLOR = (255, 215, 70)  # 被选中方块外圈的黄色描边颜色
 SIDEBAR_SELECTED_OUTLINE_WIDTH = 3  # 选中描边粗细（像素）
 SIDEBAR_CARD_BG_COLOR = (255, 255, 255)  # 阵营卡片底色
