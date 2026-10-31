@@ -734,6 +734,18 @@ MAIN_MENU_HOME_BUTTON_BORDER_COLOR = (40, 55, 80)  # 按钮边框颜色
 MAIN_MENU_HOME_BUTTON_BORDER_WIDTH = 1.0  # 按钮边框粗细（像素）
 MAIN_MENU_HOME_BUTTON_TEXT_COLOR = (20, 28, 42)  # 按钮文字颜色
 
+# ---------- 金币（货币系统）设置 ----------
+# 金币数量保存在"游戏外文件夹"（默认 文档\BlockBattle）里的 coins.txt，文件里只写一个整数。
+# 主界面右上角显示：左边是数字、右边是金币图标；图标是 textures\ui\coin.png。
+COIN_FILE_NAME = "coins.txt"  # 金币文件在"游戏外文件夹"里的文件名
+COIN_START_COUNT = 0  # 金币文件不存在时写入的初始金币数量（0 = 从零开始）
+COIN_ICON_TEXTURE = "ui/coin.png"  # 金币图标贴图（textures 文件夹下的相对路径）
+COIN_ICON_SIZE = 44  # 金币图标显示边长（像素）
+COIN_ICON_MARGIN = 22  # 金币图标离主界面右上角的距离（像素）
+COIN_TEXT_FONT_SIZE = 30  # 金币数字字号
+COIN_TEXT_COLOR = (255, 228, 150)  # 金币数字颜色
+COIN_TEXT_GAP = 10  # 数字与金币图标之间的空隙（像素）
+
 # ---------- 面板（下方基地）设置 ----------
 PANEL_BG_COLOR = (200, 200, 200)  # 面板底色（R,G,B）
 

@@ -754,12 +754,87 @@ def ensure_game_data_folder():
     return target
 
 
+# ---------- 金币（货币系统） ----------
+# 金币数量存在"游戏外文件夹"里的 coins.txt（文件里只有一个整数，可以手工改）。
+# 每次启动读一次，存进 _COIN_COUNT；_COIN_FILE_PATH 是金币文件的完整路径，
+# 以后要加"赚金币/花金币"时统一改这两个变量并存盘，不要另找地方存金币。
+_COIN_COUNT = 0
+_COIN_FILE_PATH = ""
+
+
+def load_coin_count():
+    """
+    启动时读取金币数量（金币文件不存在就按 config.COIN_START_COUNT 新建一个）。
+
+    规则：
+        · 金币文件在"游戏外文件夹"里，文件名 config.COIN_FILE_NAME（默认 coins.txt）；
+        · 文件内容只写一个整数（前后空白会被忽略），例如 0、100、2500；
+        · 文件不存在 → 用 config.COIN_START_COUNT（默认 0）新建文件；
+        · 文件存在但读不懂（不是整数 / 是负数 / 没有权限读）→ 本次按 0 显示，
+          打印中文警告；**不覆盖、不改动原文件**，玩家手写错的内容不会被悄悄清掉；
+        · "游戏外文件夹"本身没建起来时 → 金币按 0 显示，不会乱写文件。
+    返回：本次读到的金币数量（失败时 0）。
+    """
+    global _COIN_COUNT, _COIN_FILE_PATH
+    _COIN_COUNT = 0
+    _COIN_FILE_PATH = ""
+    if not _GAME_DATA_DIR:
+        print("警告：游戏外文件夹不可用，本次金币数量按 0 显示（不会创建金币文件）。")
+        return 0
+    try:
+        file_name = str(config.COIN_FILE_NAME).strip()
+        start_count = int(config.COIN_START_COUNT)
+        if not file_name:
+            raise ValueError("config.COIN_FILE_NAME 不能为空")
+        if start_count < 0:
+            raise ValueError("config.COIN_START_COUNT 不能是负数")
+    except (AttributeError, ValueError, TypeError) as error:
+        # config.py 里金币设置被删掉/写错：给中文提示，按 0 显示，不影响游戏启动
+        print("警告：config.py 里的\"金币设置\"不完整（{}），本次金币数量按 0 显示。".format(error))
+        return 0
+    path = os.path.join(_GAME_DATA_DIR, file_name)
+    _COIN_FILE_PATH = path
+    # ---- 情况一：金币文件不存在 → 按初始数量新建 ----
+    if not os.path.exists(path):
+        try:
+            with open(path, "w", encoding="utf-8") as coin_file:
+                coin_file.write(str(start_count) + "\n")
+        except Exception as error:
+            print("警告：无法创建金币文件（{}），本次金币数量按 0 显示。".format(error))
+            log("金币文件创建失败：{}".format(error), "错误")
+            return 0
+        _COIN_COUNT = start_count
+        print("金币文件：已创建 {}（初始 {} 金币）".format(path, start_count))
+        log("金币文件：已创建 {}（初始 {} 金币）".format(path, start_count), "启动")
+        return _COIN_COUNT
+    # ---- 情况二：金币文件已存在 → 读出里面的整数 ----
+    try:
+        # utf-8-sig：带不带 BOM 都能读（有的记事本/PowerShell 保存 UTF-8 时会加 BOM）
+        with open(path, "r", encoding="utf-8-sig") as coin_file:
+            raw_text = coin_file.read().strip()
+        coin_count = int(raw_text)
+        if coin_count < 0:
+            raise ValueError("金币数量不能是负数：{}".format(raw_text))
+    except Exception as error:
+        # 读不懂就按 0 显示，但绝对不覆盖玩家原来的文件内容
+        print("警告：金币文件内容读不懂（{}），本次金币数量按 0 显示；"
+              "文件内容没有改动：{}".format(error, path))
+        log("金币文件读取失败（{}）：{}".format(error, path), "错误")
+        return 0
+    _COIN_COUNT = coin_count
+    print("金币：{}（{}）".format(coin_count, path))
+    log("金币：{}（{}）".format(coin_count, path), "启动")
+    return _COIN_COUNT
+
+
 # 程序一启动就开始记日志（这一行在模块加载时执行，比 main() 还早），
 # 并把"没人接住的错误"也接到日志里。
 start_run_log()
 sys.excepthook = _log_uncaught_exception
 # 每次启动都检查/创建"游戏外文件夹"（玩家数据以后的存放位置）。
 ensure_game_data_folder()
+# 再读一次金币数量（金币文件不在就按 config.COIN_START_COUNT 新建）。
+load_coin_count()
 
 
 # ---------- AI 运行日志（便捷语言 v2，给"查看项目的 AI"读） ----------
@@ -4600,6 +4675,28 @@ def format_battle_time(total_seconds):
     minutes = total_centis // 6000          # 每 6000 个百分之一秒 = 1 分钟
     seconds = (total_centis % 6000) / 100.0  # 余下的百分之一秒转回"秒"
     return "{:02d}:{:05.2f}".format(minutes, seconds)
+
+
+def make_coin_fallback_icon(size_px):
+    """
+    金币贴图加载失败时的"备用金币图标"：直接画一个金色圆片，不依赖任何外部文件。
+
+    为什么需要它：金币图标是 textures\\ui\\coin.png，万一玩家把贴图删了/文件坏了，
+    主界面右上角不能只剩一个孤零零的数字；用这个画出来的圆片顶上，
+    金币数量仍然看得懂，游戏也照常启动。
+    """
+    size_px = max(8, int(size_px))
+    surface = pygame.Surface((size_px, size_px), pygame.SRCALPHA)
+    center = size_px / 2.0
+    outer_radius = max(4, int(size_px * 0.48))
+    # 由外到内三层：深金边 → 金色币面 → 浅金高光，看起来像一个简化的金币
+    pygame.draw.circle(surface, (120, 78, 10),
+                       (int(center), int(center)), outer_radius)
+    pygame.draw.circle(surface, (225, 165, 45),
+                       (int(center), int(center)), max(2, int(outer_radius * 0.84)))
+    pygame.draw.circle(surface, (255, 232, 160),
+                       (int(center), int(center)), max(1, int(outer_radius * 0.42)))
+    return surface
 
 
 def build_main_menu_background(width_px, height_px):
@@ -10754,6 +10851,18 @@ def main():
         # 主界面的背景（渐变图）只生成一次，之后每帧直接贴到画布上。
         main_menu_background = build_main_menu_background(
             internal_screen.get_width(), internal_screen.get_height())
+        # 金币图标：主界面右上角显示（贴图在 textures\ui\coin.png）。
+        # 按"显示边长 × 超采样倍数"缩放好存着，每帧直接贴；贴图坏了就用备用圆片。
+        try:
+            coin_icon_raw = pygame.image.load(os.path.join(
+                贴图文件夹, config.COIN_ICON_TEXTURE)).convert_alpha()
+            coin_icon_px = max(1, int(round(config.COIN_ICON_SIZE * superscale)))
+            coin_icon_image = pygame.transform.smoothscale(
+                coin_icon_raw, (coin_icon_px, coin_icon_px))
+        except Exception as error:
+            print("警告：金币图标加载失败（{}），主界面改用画出来的圆片代替。".format(error))
+            coin_icon_image = make_coin_fallback_icon(
+                max(1, int(round(config.COIN_ICON_SIZE * superscale))))
 
         def draw_main_menu():
             """
@@ -10764,6 +10873,21 @@ def main():
             （鼠标指上去会变色）+ 一行提示 + "退出游戏"按钮 + 最底下的 ESC 提示。
             """
             internal_screen.blit(main_menu_background, (0, 0))
+            # ---- 右上角：金币（左边数字、右边钱币图标）----
+            # 数字 = _COIN_COUNT（启动时从"游戏外文件夹"的 coins.txt 读到的数量）；
+            # 图标右边缘离窗口右边 COIN_ICON_MARGIN，数字右边缘在图标左边 COIN_TEXT_GAP。
+            coin_icon_px = coin_icon_image.get_width()
+            coin_icon_x = (internal_screen.get_width()
+                           - config.COIN_ICON_MARGIN * superscale - coin_icon_px)
+            coin_icon_y = config.COIN_ICON_MARGIN * superscale
+            internal_screen.blit(coin_icon_image, (coin_icon_x, coin_icon_y))
+            queue_screen_text(
+                str(_COIN_COUNT),
+                midright=(coin_icon_x - config.COIN_TEXT_GAP * superscale,
+                          coin_icon_y + coin_icon_px / 2),
+                fontsize=config.COIN_TEXT_FONT_SIZE * superscale,
+                bold=True, color=config.COIN_TEXT_COLOR,
+                shadow=(1.0, 1.0), scolor=(25, 16, 4))
             # 标题、小字、提示都按"整个窗口"水平居中（不是按战斗场景）。
             menu_center_x = window_size[0] * superscale / 2
             queue_screen_text(
