@@ -4,7 +4,7 @@
 
 这个文件只做“把人类写的技能文本翻译成 config.SKILL_DEFS 里的字典”，
 不参与战斗逻辑。格式示例见项目根目录的 技能配置.txt。
-另外还负责读取 技能说明配置.txt（技能/特殊效果的中文说明）。
+另外还负责读取 技能说明配置.txt（技能/特殊效果/buff 的中文说明）。
 
 写法要点：
     skill: rehealth, {
@@ -840,22 +840,25 @@ def load_description_file(path):
         apply_freeze = 撞到非队友时施加冰-减速……
         [特殊效果]
         immune_burn = 免疫烧伤伤害……
+        [buff]
+        burn = 烧伤会按等级和层数持续掉血……
 
     - 每行 `英文id = 中文描述`，等号只取第一个；
     - 空行和以 # 开头的整行注释会跳过；
-    - 返回 (技能说明字典, 特殊效果说明字典, 中文错误列表)；
+    - 返回 (技能说明字典, 特殊效果说明字典, buff 说明字典, 中文错误列表)；
     - 文件不存在或读不动时返回中文错误，游戏启动阶段会显示出来。
     """
     if not path or not os.path.exists(path):
-        return {}, {}, ["找不到技能说明配置文件：{}".format(path)]
+        return {}, {}, {}, ["找不到技能说明配置文件：{}".format(path)]
     try:
         with open(path, "r", encoding="utf-8-sig") as handle:
             raw_lines = handle.readlines()
     except Exception as exc:
-        return {}, {}, ["读取技能说明配置文件失败：{}".format(exc)]
+        return {}, {}, {}, ["读取技能说明配置文件失败：{}".format(exc)]
 
     skill_descriptions = {}
     effect_descriptions = {}
+    buff_descriptions = {}
     errors = []
     section = None
     for line_number, raw_line in enumerate(raw_lines, 1):
@@ -868,9 +871,11 @@ def load_description_file(path):
                 section = "skill"
             elif section_name == "特殊效果":
                 section = "effect"
+            elif section_name == "buff":
+                section = "buff"
             else:
                 errors.append(
-                    "技能说明配置.txt 第 {} 行：不认识的分组“{}”（只能写 [技能] 或 [特殊效果]）。".format(
+                    "技能说明配置.txt 第 {} 行：不认识的分组“{}”（只能写 [技能] / [特殊效果] / [buff]）。".format(
                         line_number, section_name))
                 section = None
             continue
@@ -890,16 +895,18 @@ def load_description_file(path):
             continue
         if not description:
             errors.append(
-                "技能说明配置.txt 第 {} 行：技能“{}”的描述是空的。".format(
+                "技能说明配置.txt 第 {} 行：id“{}”的描述是空的。".format(
                     line_number, key))
             continue
         if section == "skill":
             target = skill_descriptions
         elif section == "effect":
             target = effect_descriptions
+        elif section == "buff":
+            target = buff_descriptions
         else:
             errors.append(
-                "技能说明配置.txt 第 {} 行：这一行不在 [技能] 或 [特殊效果] 分组里。".format(
+                "技能说明配置.txt 第 {} 行：这一行不在 [技能] / [特殊效果] / [buff] 分组里。".format(
                     line_number))
             continue
         if key in target:
@@ -908,4 +915,4 @@ def load_description_file(path):
                     line_number, key))
             continue
         target[key] = description
-    return skill_descriptions, effect_descriptions, errors
+    return skill_descriptions, effect_descriptions, buff_descriptions, errors

@@ -399,28 +399,6 @@ EFFECT_DEFS = {
     },
 }
 
-# ---------- 技能说明配置（技能说明配置.txt） ----------
-# 这里集中写所有技能 / 特殊效果的中文描述；侧边栏“方块属性”里点技能名时
-# 展开的就是这里的文字。格式和说明见 技能说明配置.txt 顶部注释。
-SKILL_DESCRIPTION_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "技能说明配置.txt")
-_DESCRIPTION_SKILLS, _DESCRIPTION_EFFECTS, DESCRIPTION_ERRORS = \
-    skill_loader.load_description_file(SKILL_DESCRIPTION_FILE)
-for _description_id, _description_text in _DESCRIPTION_SKILLS.items():
-    if _description_id in SKILL_DEFS:
-        SKILL_DEFS[_description_id]["description"] = _description_text
-    else:
-        DESCRIPTION_ERRORS.append(
-            "技能说明配置.txt：技能 id“{}”在技能图鉴里不存在。".format(
-                _description_id))
-for _description_id, _description_text in _DESCRIPTION_EFFECTS.items():
-    if _description_id in EFFECT_DEFS:
-        EFFECT_DEFS[_description_id]["description"] = _description_text
-    else:
-        DESCRIPTION_ERRORS.append(
-            "技能说明配置.txt：特殊效果 id“{}”在特殊效果图鉴里不存在。".format(
-                _description_id))
-
 # ---------- 电极方块设置 ----------
 ELECTRODE_RADIUS = 100.0  # 生成距离：正/负极到电极中心的半径（像素）
 ELECTRODE_FACTION_SUFFIX = "电极阵营"  # 隐藏阵营名后缀：电极名 + 该后缀
@@ -538,6 +516,36 @@ STATUS_DEFS = {
         "icon": "status/charge_boost.png",  # buff 图标路径；None = 不显示
     },
 }
+
+# ---------- 技能说明配置（技能说明配置.txt） ----------
+# 这里集中写所有技能 / 特殊效果 / buff 的中文描述；侧边栏“方块属性”里
+# 点技能名、特殊效果名、buff 名时展开的就是这里的文字。
+# 格式和说明见 技能说明配置.txt 顶部注释。
+SKILL_DESCRIPTION_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "技能说明配置.txt")
+_DESCRIPTION_SKILLS, _DESCRIPTION_EFFECTS, _DESCRIPTION_BUFFS, DESCRIPTION_ERRORS = \
+    skill_loader.load_description_file(SKILL_DESCRIPTION_FILE)
+for _description_id, _description_text in _DESCRIPTION_SKILLS.items():
+    if _description_id in SKILL_DEFS:
+        SKILL_DEFS[_description_id]["description"] = _description_text
+    else:
+        DESCRIPTION_ERRORS.append(
+            "技能说明配置.txt：技能 id“{}”在技能图鉴里不存在。".format(
+                _description_id))
+for _description_id, _description_text in _DESCRIPTION_EFFECTS.items():
+    if _description_id in EFFECT_DEFS:
+        EFFECT_DEFS[_description_id]["description"] = _description_text
+    else:
+        DESCRIPTION_ERRORS.append(
+            "技能说明配置.txt：特殊效果 id“{}”在特殊效果图鉴里不存在。".format(
+                _description_id))
+for _description_id, _description_text in _DESCRIPTION_BUFFS.items():
+    if _description_id in STATUS_DEFS:
+        STATUS_DEFS[_description_id]["description"] = _description_text
+    else:
+        DESCRIPTION_ERRORS.append(
+            "技能说明配置.txt：buff id“{}”在状态图鉴里不存在。".format(
+                _description_id))
 
 # ---------- tag 中文名（界面显示用，和 机制约定/tag与标签.md 的对照表保持一致） ----------
 # 代码里仍然只认英文 tag id；这里只负责把 id 翻成玩家看得懂的中文。
