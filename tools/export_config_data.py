@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -55,6 +56,10 @@ skill_loader.load_skill_file = _ORIGINAL_LOAD_SKILL_FILE
 skill_loader.load_description_file = _ORIGINAL_LOAD_DESCRIPTION_FILE
 
 OUT_PATH = ROOT / "godot" / "assets" / "data" / "config.json"
+
+# 玩家可编辑的文本配置：Godot 版要放进游戏数据目录（res://assets/data/），
+# 迁移期以仓库根的文件为唯一数据源，这里每次导出时复制一份过去，避免两份内容不一致。
+TEXT_CONFIG_FILES = ("技能配置.txt", "技能说明配置.txt")
 
 # 这四个变量导出成 JSON 的独立小节（不混在 constants 里，方便 C# 侧写强类型读取代码）。
 STRUCTURED_SECTIONS = {
@@ -182,6 +187,14 @@ def main():
         "[导出] 常量 {constants} 条 / 方块 {blocks} 个 / 技能 {skills} 个 / "
         "特殊效果 {effects} 个 / 状态 {statuses} 个".format(**counts))
     print("[导出] 文件大小：{} 字节".format(OUT_PATH.stat().st_size))
+
+    # 同步玩家可编辑的文本配置（Godot 启动时读 res://assets/data/ 下的这两份）。
+    for file_name in TEXT_CONFIG_FILES:
+        source = ROOT / file_name
+        target = OUT_PATH.parent / file_name
+        shutil.copyfile(source, target)
+        print("[导出] 已同步文本配置：{} → {}".format(
+            source.name, target.relative_to(ROOT)))
 
 
 if __name__ == "__main__":

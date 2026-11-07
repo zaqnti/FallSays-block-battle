@@ -1,0 +1,190 @@
+# 自定义技能配置
+# 这个文件只放“技能 = 触发条件 + 效果 + 可选特殊效果”的配置；
+# 花括号可以按行展开，也可以写在一行；逗号可写可不写。
+# 英文只是写法示例；技能类型/参数名在 skill_loader.py，复杂参数类型在 parameter_types.py 里登记。
+#
+# 支持的类型：
+#   condition: wait / collision / wall_hit / attacked / lose_life / life_reduce
+#   effect:    heal / damage / freeze / burn / plant_fire
+#   special:   bind
+#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）/ damage_set（伤害集合）
+#
+# 伤害效果（damage）可以多写三个可选参数，不写就用默认值：
+#   damage_type:   normal / fire / ice / lightning（或 "普通"/"火焰"/"冰冻"/"雷电"）
+#                  —— 默认普通伤害
+#   damage_kind:   attack / lose_life / life_reduce
+#                  （或 "攻击"/"失去生命"/"生命减少"）—— 默认攻击
+#   damage_source: block / other（或 "方块"/"其他"）—— 默认方块
+# 例：effect: { type: damage, { amount: 5, target: target,
+#                              damage_type: fire, damage_kind: lose_life } }
+#
+# 英文键名/类型名/枚举值/方块 id 不加引号；中文文字必须加引号。
+# display_name/description 是文字，即使写英文也要加引号。
+#
+# tag（标签）：英文小写 id（只能用小写字母、数字、下划线），多个用英文逗号分隔。
+#   · tag 可以为空：effect 可以写 tag: "heal,life"，不写也不会报错；
+#   · 技能本身、special 可以再写一栏 tag: 配置“额外 tag”（不写也行）；
+#   · 技能会自动获得它所有 effect 的 tag 和它所有触发条件的 ttag；
+#     方块会自动获得它所有技能（不含 ttag）和特殊效果的 tag。
+#     自动得到的 tag 不用、也不要重复写进 tag: 里。
+#   · 触发条件用 ttag（不是 tag）：只有以后新增的、文字明确说明“带有某某 tag”的
+#     触发条件才写，例如 condition: { type: wait, ttag: fire, { time: 4 } }。
+#     ttag 会加到技能自己的 tag 汇总里，但不会传给方块，也不参与战斗判断。
+#   · 方块自己的额外 tag 写在 config.py 图鉴的 "tag": "..." 字段里；没有就写空串。
+#
+# parameter: 别名 用来把复杂的参数选择规则取一个短名字；
+# 技能效果里写 target: 别名 就会按这个别名去选目标。
+# 可以用在数字参数（回复量/伤害/秒数……）上的别名，会直接变成数字。
+# 可用字段和可选值见 parameter_types.py 和 help.md。
+
+parameter: self_target, {
+    type: target_selector,
+    {
+        mode: self
+    }
+},
+
+# ==================== 常用参数别名 ====================
+# 下面这些别名是给以后的技能直接拿来用的，每次技能触发时都会重新计算，
+# 所以“最近”“当前生命”会跟着场面变化。
+
+# 1. 最近的方块（不分敌我，选离自己中心最近的那一个）
+parameter: nearest_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: any
+    }
+},
+
+# 2. 最近的友方方块（和自己同队；自己没编队时选不到）
+parameter: nearest_ally_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: ally
+    }
+},
+
+# 3. 最近的敌方方块（和自己不同队；自己没编队时 = 最近的别的方块）
+parameter: nearest_enemy_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: enemy
+    }
+},
+
+# 4. 到“xxx”的距离（数字，按两个方块中心算，单位像素）
+#    花括号里的 target 就是“xxx”，填上面那种目标参数别名；
+#    也可以填 self（自己）/ target（当前目标）。选不到目标时按 0 算。
+parameter: distance_to_nearest_target, {
+    type: distance_to,
+    {
+        target: nearest_target
+    }
+},
+parameter: distance_to_nearest_ally, {
+    type: distance_to,
+    {
+        target: nearest_ally_target
+    }
+},
+parameter: distance_to_nearest_enemy, {
+    type: distance_to,
+    {
+        target: nearest_enemy_target
+    }
+},
+
+# 5. 初始最大生命值（数字）= 图鉴里写的 max_hp，不含升级和阵营增幅
+parameter: initial_max_hp, {
+    type: number_source,
+    {
+        value: initial_max_hp
+    }
+},
+
+# 6. 当前最大生命值（数字）= 这一局现在的生命上限，含升级和阵营增幅
+parameter: current_max_hp, {
+    type: number_source,
+    {
+        value: current_max_hp
+    }
+},
+
+# 7. 攻击力（数字）= 初始攻击力，图鉴里写的 attack
+parameter: attack_power, {
+    type: number_source,
+    {
+        value: attack
+    }
+},
+
+# 8. 当前攻击力（数字）= 方块此刻的攻击力：
+#    初始参数（图鉴攻击力 + 明确写“基础”的加成）× 百分比乘区
+#    + 没写“基础”的固定值；被冰冻时为 0
+parameter: current_attack_power, {
+    type: number_source,
+    {
+        value: current_attack
+    }
+},
+
+# 想取“对方的数值”时，在 number_source 里加 target: 别名 即可，例如：
+# parameter: enemy_current_max_hp, {
+#     type: number_source,
+#     {
+#         value: current_max_hp,
+#         target: nearest_enemy_target
+#     }
+# },
+
+# 9. 伤害集合（写法“(全集yy)非xx”；目前只登记类型，还没有效果使用它）：
+#    “(全集：攻击)非火焰伤害” = universe: "攻击", exclude: "火焰"
+#    exclude 必须是 universe 的子集：攻击能排除普通/火焰/冰冻/雷电/碰撞；
+#    失去生命、生命减少只能排除碰撞。
+# parameter: attack_non_fire, {
+#     type: damage_set,
+#     {
+#         universe: "攻击",
+#         exclude: "火焰"
+#     }
+# },
+
+# 用法示例（写在效果的参数里）：
+#   effect: { type: damage, { amount: current_attack_power, target: nearest_enemy_target } }
+#   effect: { type: heal,   { amount: initial_max_hp, target: self_target } }
+
+# ==================== 技能 ====================
+
+# 示例：每 4 秒回复 6 点生命，只有火焰方块能佩戴。
+# 把这个技能名写进方块的 "技能" 字段即可，例如：
+#   "技能": "apply_burn,plant_fire,flame_upgrade,rehealth",
+
+skill: rehealth, {
+    display_name: "回血",
+    description: "每隔 4 秒回复 6 点生命",
+    tag: "sustain",  # 技能额外 tag：持续回复（effect 里的 heal/life 会自动获得，不用重复写）
+    condition: {
+        type: wait,
+        {
+            time: 4
+        }
+    }
+    effect: {
+        type: heal,
+        tag: "heal,life",  # 可选：这个效果带的 tag（不写也可以；多个用英文逗号分隔）
+        {
+            amount: 6,
+            target: self_target
+        }
+    },
+    special: {
+        type: bind,
+        tag: "restriction",  # 特殊效果额外 tag：佩戴限制
+        {
+            bind: "火焰方块"
+        }
+    }
+},

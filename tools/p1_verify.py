@@ -43,6 +43,11 @@ CS_OUT_PATH = GENERATED / "p1_cs_out.json"
 CS_PROJECT = ROOT / "godot" / "tools" / "P1Verify" / "P1Verify.csproj"
 CS_EXE = ROOT / "godot" / "tools" / "P1Verify" / "bin" / "Debug" / "net8.0" / "P1Verify.exe"
 CONFIG_PATH = ROOT / "godot" / "assets" / "data" / "config.json"
+DATA_DIR = ROOT / "godot" / "assets" / "data"
+SKILL_CONFIG_PATH = ROOT / "技能配置.txt"
+SKILL_DESCRIPTION_PATH = ROOT / "技能说明配置.txt"
+P1_DUMP_SCRIPT = TOOLS / "p1_dump_python_config.py"
+DESC_TEMP_DIR = GENERATED / "description_cases"
 
 LABEL = "技能“回血”的效果"
 
@@ -122,6 +127,8 @@ def build_cases():
         "skillconfig": skillconfig_cases(),
         "skilltext": skilltext_cases(),
         "skillbuild": skillbuild_cases(),
+        "description": description_cases(),
+        "startup": startup_cases(),
     }
 
 
@@ -172,6 +179,8 @@ def python_results(cases):
         "skillconfig": skillconfig_expected(cases["skillconfig"]),
         "skilltext": skilltext_results(cases["skilltext"]),
         "skillbuild": skillbuild_expected(cases["skillbuild"]),
+        "description": description_expected(cases["description"]),
+        "startup": startup_expected(cases["startup"]),
         "config": config_expected(),
     }
 
@@ -976,6 +985,131 @@ def skillbuild_expected(cases):
     }
 
 
+def description_cases():
+    """技能说明配置（load_description_file）的对拍用例：只放输入。"""
+    real_text = (ROOT / "技能说明配置.txt").read_text(encoding="utf-8-sig")
+    return {
+        "parse_cases": [
+            {"text": "[技能]\napply_freeze = 冰冻：减速\n"},
+            {"text": "[技能]\nfoo = 甲\nbar = 乙\n[特殊效果]\neff = 丙\n[buff]\nst = 丁\n"},
+            {"text": "[技能]\nfoo ＝ 全角等号\n"},
+            {"text": "[技能]\nBad_Id = 名字\n"},
+            {"text": "[技能]\nfoo =   \n"},
+            {"text": "[未知]\nfoo = x\n"},
+            {"text": "foo = x\n"},
+            {"text": "[技能]\nfoo = 甲\nfoo = 乙\n"},
+            {"text": "[技能]\njust_text\n"},
+            {"text": "# 注释\n\n[技能]\n# 注释\nfoo = 甲\n"},
+            {"text": "[技能]\r\nfoo = 甲\r\n"},
+            {"text": real_text},
+        ],
+        "load_cases": [
+            {"path": str(SKILL_DESCRIPTION_PATH)},
+            {"path": ""},
+            {"path": str(ROOT / "对拍不存在的说明配置.txt")},
+        ],
+    }
+
+
+def _description_result(descriptions):
+    """把 load_description_file 的返回值转成和 C# 侧相同的对拍形状。"""
+    skill_descriptions, effect_descriptions, buff_descriptions, errors = descriptions
+    return {
+        "skill_descriptions": dict(skill_descriptions),
+        "effect_descriptions": dict(effect_descriptions),
+        "buff_descriptions": dict(buff_descriptions),
+        "error_count": len(errors),
+        "error_lines": _error_lines(errors),
+    }
+
+
+def description_expected(cases):
+    """用 Python 版 load_description_file 算说明配置用例的期望结果。"""
+    DESC_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    parse_results = []
+    for index, case in enumerate(cases["parse_cases"]):
+        temp_path = DESC_TEMP_DIR / "case_{}.txt".format(index)
+        # newline="" 防止 Windows 把 \n 再转成 \r\n（CRLF 用例要原样写盘）。
+        with open(temp_path, "w", encoding="utf-8-sig", newline="") as handle:
+            handle.write(case["text"])
+        parse_results.append(_description_result(
+            skill_loader.load_description_file(str(temp_path))))
+
+    load_results = []
+    for case in cases["load_cases"]:
+        load_results.append(_description_result(
+            skill_loader.load_description_file(case["path"])))
+
+    return {"parse_cases": parse_results, "load_cases": load_results}
+
+
+def startup_cases():
+    """启动合并（config.json + 两份文本配置）的对拍用例：三个路径，空串表示该文件缺失。"""
+    return [
+        {
+            "config": str(CONFIG_PATH),
+            "skills": str(SKILL_CONFIG_PATH),
+            "descriptions": str(SKILL_DESCRIPTION_PATH),
+        },
+        {"config": str(CONFIG_PATH), "skills": "", "descriptions": ""},
+        {"config": str(CONFIG_PATH), "skills": str(SKILL_CONFIG_PATH), "descriptions": ""},
+        {"config": str(CONFIG_PATH), "skills": "", "descriptions": str(SKILL_DESCRIPTION_PATH)},
+    ]
+
+
+def startup_expected(cases):
+    """每个用例起一个独立 Python 进程，拿 config.py 启动合并后的真实结果。"""
+    results = []
+    for index, case in enumerate(cases):
+        out_path = GENERATED / "python_startup_{}.json".format(index)
+        command = [
+            sys.executable,
+            str(P1_DUMP_SCRIPT),
+            str(out_path),
+            case["skills"],
+            case["descriptions"],
+        ]
+        run = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(ROOT),
+        )
+        if run.returncode != 0:
+            print("[P1] Python 启动快照生成失败：")
+            print(run.stdout)
+            print(run.stderr)
+            raise SystemExit(1)
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+        results.append({
+            "skills": json.loads(json.dumps(data["skills"], ensure_ascii=False)),
+            "effects": json.loads(json.dumps(data["effects"], ensure_ascii=False)),
+            "statuses": json.loads(json.dumps(data["statuses"], ensure_ascii=False)),
+            "parameter_aliases": json.loads(json.dumps(
+                data["parameter_aliases"], ensure_ascii=False)),
+            "error_count": len(data["errors"]),
+            "error_lines": _error_lines(data["errors"]),
+        })
+    return results
+
+
+def check_synced_text_configs():
+    """Godot 资源目录里的两份文本配置必须和仓库根的同名文件逐字节一致。"""
+    problems = []
+    for name in ("技能配置.txt", "技能说明配置.txt"):
+        source = ROOT / name
+        target = DATA_DIR / name
+        if not target.exists():
+            problems.append(
+                "{} 不存在，请先运行 runtime\\python.exe tools\\export_config_data.py".format(target))
+        elif source.read_bytes() != target.read_bytes():
+            problems.append(
+                "{} 与仓库根的同名文件不一致，请重新运行 tools/export_config_data.py".format(target))
+    return problems
+
+
 def build_cs_side():
     """编译 C# 对拍工具并运行，读回它算出的结果。"""
     dotnet = shutil.which("dotnet")
@@ -1058,6 +1192,15 @@ def compare(expected, actual):
 
 def main():
     cases = build_cases()
+
+    # 先检查 Godot 资源目录里的两份文本配置是不是从仓库根同步过来的最新副本。
+    sync_problems = check_synced_text_configs()
+    if sync_problems:
+        print("[P1] 文本配置副本检查失败：")
+        for problem in sync_problems:
+            print("    - " + problem)
+        return 1
+
     expected = python_results(cases)
     _, actual = build_cs_side()
 
@@ -1069,6 +1212,14 @@ def main():
                 len(summary["build_skill_cases"]),
                 len(summary["parse_skills_cases"]),
                 len(summary["load_skill_file_cases"])))
+            continue
+        if name == "description":
+            summary = expected["description"]
+            parts.append("description 解析 {} / 加载 {}".format(
+                len(summary["parse_cases"]), len(summary["load_cases"])))
+            continue
+        if name == "startup":
+            parts.append("startup {}".format(len(expected["startup"])))
             continue
         if name == "skillconfig":
             summary = expected["skillconfig"]

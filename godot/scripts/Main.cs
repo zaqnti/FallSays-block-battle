@@ -1,3 +1,4 @@
+using System;
 using Godot;
 using BallGame.Domain;
 
@@ -5,42 +6,70 @@ using BallGame.Domain;
 /// 游戏主场景的根脚本。
 ///
 /// P0 阶段：只打印一行日志，证明「Godot 能加载 C# 程序集 → 能启动场景 → 能执行 C# 代码」。
-/// P1 切片 3a：启动时读取 res://assets/data/config.json，用 ConfigData 解析成 C# 数据对象，
-///   并把加载到的数量打印到控制台——证明「config.py 里的数值已经能在 Godot 里读到」。
+/// P1 阶段：启动时按 Python 版 config.py 的顺序拼出完整游戏数据：
+///   ① 读 res://assets/data/config.json（内置图鉴与常量）；
+///   ② 读 res://assets/data/技能配置.txt（自定义技能、参数别名）；
+///   ③ 读 res://assets/data/技能说明配置.txt（技能 / 特殊效果 / buff 的中文说明并合并）；
+///   ④ 把数量与配置错误打印到控制台，证明「Python 版启动时能拿到的数据，Godot 版也拿到了」。
 /// 后续 P2 开始，这个主场景会逐步换成真正的战斗 / 面板 / 侧边栏结构。
 /// </summary>
 public partial class Main : Node2D
 {
+    private const string ConfigResourcePath = "res://assets/data/config.json";
+    private const string SkillConfigResourcePath = "res://assets/data/技能配置.txt";
+    private const string SkillDescriptionResourcePath = "res://assets/data/技能说明配置.txt";
+
     public override void _Ready()
     {
         GD.Print("[P0] 主场景已启动");
-        LoadConfigData();
+        LoadGameData();
     }
 
     /// <summary>
-    /// 读取并解析配置数据。Godot 的 res:// 路径不能直接用 System.IO 读，要用 FileAccess；
-    /// 数据格式有问题时 ConfigData.Load 会给出中文错误，这里统一打到 Godot 错误面板，避免静默失败。
+    /// 加载并合并启动数据。Godot 的 res:// 路径不能直接用 System.IO 读，要用 FileAccess；
+    /// 数据格式有问题时 Domain 层会给出中文错误，这里统一打到 Godot 错误面板，避免静默失败。
     /// </summary>
-    private static void LoadConfigData()
+    private static void LoadGameData()
     {
         try
         {
-            if (!FileAccess.FileExists(ConfigData.DefaultResourcePath))
+            if (!FileAccess.FileExists(ConfigResourcePath))
             {
                 throw new System.IO.FileNotFoundException(
-                    $"找不到配置数据文件：{ConfigData.DefaultResourcePath}");
+                    $"找不到配置数据文件：{ConfigResourcePath}");
             }
 
-            string json = FileAccess.GetFileAsString(ConfigData.DefaultResourcePath);
-            ConfigData config = ConfigData.Load(json);
+            string json = FileAccess.GetFileAsString(ConfigResourcePath);
+            string? skillConfigText = ReadTextIfExists(SkillConfigResourcePath);
+            string? descriptionText = ReadTextIfExists(SkillDescriptionResourcePath);
+
+            GameDataResult result = GameDataLoader.LoadFromTexts(json, skillConfigText, descriptionText);
+            ConfigData config = result.Data;
             GD.Print(
-                $"[P1] 配置数据加载成功：方块 {config.Blocks.Count} 个 / " +
-                $"常量 {config.Constants.Count} 条 / 技能 {config.Skills.Count} 个 / " +
+                $"[P1] 数据加载成功：方块 {config.Blocks.Count} 个 / 常量 {config.Constants.Count} 条 / " +
+                $"技能 {config.Skills.Count} 个（含自定义 {result.CustomSkillCount} 个）/ " +
                 $"特殊效果 {config.Effects.Count} 个 / 状态 {config.Statuses.Count} 个");
+            GD.Print(
+                $"[P1] 技能说明合并：技能 {result.Descriptions.SkillDescriptions.Count} 条 / " +
+                $"特殊效果 {result.Descriptions.EffectDescriptions.Count} 条 / " +
+                $"buff {result.Descriptions.BuffDescriptions.Count} 条 / " +
+                $"参数别名 {result.ParameterAliases.Count} 个 / 配置错误 {result.Errors.Count} 条");
+
+            // 配置写错时不中断启动，但要逐条打出来（Python 版会把错误显示在界面上）。
+            foreach (string error in result.Errors)
+            {
+                GD.PushWarning("[P1] 配置错误：" + error);
+            }
         }
-        catch (System.Exception error)
+        catch (Exception error)
         {
-            GD.PushError("[P1] 配置数据加载失败：" + error.Message);
+            GD.PushError("[P1] 数据加载失败：" + error.Message);
         }
+    }
+
+    /// <summary>文件存在就整份读成字符串；不存在返回 null（交回 Domain 层按“缺文件”处理）。</summary>
+    private static string? ReadTextIfExists(string resourcePath)
+    {
+        return FileAccess.FileExists(resourcePath) ? FileAccess.GetFileAsString(resourcePath) : null;
     }
 }

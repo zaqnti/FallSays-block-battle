@@ -43,6 +43,8 @@ internal static class Program
             ["skillconfig"] = MapSkillConfig(root.GetProperty("skillconfig")),
             ["skilltext"] = MapSkillText(root.GetProperty("skilltext")),
             ["skillbuild"] = MapSkillBuild(root.GetProperty("skillbuild")),
+            ["description"] = MapDescription(root.GetProperty("description")),
+            ["startup"] = MapStartup(root.GetProperty("startup")),
         };
 
         // 第三个参数可选：传了 config.json 就额外跑一遍“配置数据加载”对拍（P1 切片 3a）。
@@ -481,6 +483,99 @@ internal static class Program
         }
 
         return lines;
+    }
+
+    // ======================================================================
+    // 技能说明配置（skill_loader.py 的 load_description_file）的对拍输出
+    // ======================================================================
+
+    /// <summary>把“技能说明配置文本”用例喂给 C# 解析器，按对拍形状输出三个分组字典与错误。</summary>
+    private static Dictionary<string, object?> MapDescription(JsonElement descriptionCases)
+    {
+        var parseCases = new List<object?>();
+        foreach (JsonElement element in descriptionCases.GetProperty("parse_cases").EnumerateArray())
+        {
+            string text = element.GetProperty("text").GetString() ?? string.Empty;
+            parseCases.Add(DescribeResult(SkillDescription.Parse(text)));
+        }
+
+        var loadCases = new List<object?>();
+        foreach (JsonElement element in descriptionCases.GetProperty("load_cases").EnumerateArray())
+        {
+            string path = element.GetProperty("path").GetString() ?? string.Empty;
+            loadCases.Add(DescribeResult(SkillDescription.LoadDescriptionFile(path)));
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["parse_cases"] = parseCases,
+            ["load_cases"] = loadCases,
+        };
+    }
+
+    /// <summary>三个分组说明字典 + 错误条数 + 错误行号（错误文字不逐字对拍，见 D-20261107-03）。</summary>
+    private static Dictionary<string, object?> DescribeResult(SkillDescriptionResult result)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["skill_descriptions"] = result.SkillDescriptions,
+            ["effect_descriptions"] = result.EffectDescriptions,
+            ["buff_descriptions"] = result.BuffDescriptions,
+            ["error_count"] = (long)result.Errors.Count,
+            ["error_lines"] = ErrorLines(result.Errors),
+        };
+    }
+
+    // ======================================================================
+    // 启动合并（GameDataLoader：config.json + 技能配置.txt + 技能说明配置.txt）的对拍输出
+    // ======================================================================
+
+    /// <summary>
+    /// 按 Python config.py 启动合并后的结果输出：技能 / 特殊效果 / 状态三节、参数别名、错误。
+    /// 用例里给三个路径（config 必填，skills / descriptions 可以为 null 表示文件缺失）。
+    /// </summary>
+    private static List<object?> MapStartup(JsonElement startupCases)
+    {
+        var output = new List<object?>();
+        foreach (JsonElement element in startupCases.EnumerateArray())
+        {
+            string configPath = element.GetProperty("config").GetString() ?? string.Empty;
+            string? skillPath = ReadOptionalPath(element, "skills");
+            string? descriptionPath = ReadOptionalPath(element, "descriptions");
+            try
+            {
+                GameDataResult result = GameDataLoader.LoadFromFiles(configPath, skillPath, descriptionPath);
+                output.Add(new Dictionary<string, object?>
+                {
+                    ["skills"] = ToPlainMap(result.Data.Skills),
+                    ["effects"] = ToPlainMap(result.Data.Effects),
+                    ["statuses"] = ToPlainMap(result.Data.Statuses),
+                    ["parameter_aliases"] = ToPlainValue(result.ParameterAliases),
+                    ["error_count"] = (long)result.Errors.Count,
+                    ["error_lines"] = ErrorLines(result.Errors),
+                });
+            }
+            catch (Exception error)
+            {
+                output.Add(new Dictionary<string, object?>
+                {
+                    ["fatal"] = error.Message,
+                });
+            }
+        }
+
+        return output;
+    }
+
+    /// <summary>读可选用例字段：没写或写了 null 时返回 null（表示“文件缺失”）。</summary>
+    private static string? ReadOptionalPath(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.GetString();
     }
 
     // ======================================================================

@@ -25,6 +25,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -159,6 +160,9 @@ public sealed class ConfigData
     public const string DefaultResourcePath = "res://assets/data/config.json";
 
     private readonly Dictionary<string, JsonNode?> _constants;
+    private readonly Dictionary<string, JsonObject> _skills;
+    private readonly Dictionary<string, JsonObject> _effects;
+    private readonly Dictionary<string, JsonObject> _statuses;
 
     private ConfigData(
         Dictionary<string, BlockDef> blocks,
@@ -168,9 +172,9 @@ public sealed class ConfigData
         Dictionary<string, JsonNode?> constants)
     {
         Blocks = blocks;
-        Skills = skills;
-        Effects = effects;
-        Statuses = statuses;
+        _skills = skills;
+        _effects = effects;
+        _statuses = statuses;
         _constants = constants;
     }
 
@@ -178,13 +182,13 @@ public sealed class ConfigData
     public IReadOnlyDictionary<string, BlockDef> Blocks { get; }
 
     /// <summary>技能图鉴（内置原始数据）：技能 id → 原始配置块。</summary>
-    public IReadOnlyDictionary<string, JsonObject> Skills { get; }
+    public IReadOnlyDictionary<string, JsonObject> Skills => _skills;
 
     /// <summary>特殊效果图鉴（内置原始数据）：效果 id → 原始配置块。</summary>
-    public IReadOnlyDictionary<string, JsonObject> Effects { get; }
+    public IReadOnlyDictionary<string, JsonObject> Effects => _effects;
 
     /// <summary>状态图鉴：状态 id → 原始配置块。</summary>
-    public IReadOnlyDictionary<string, JsonObject> Statuses { get; }
+    public IReadOnlyDictionary<string, JsonObject> Statuses => _statuses;
 
     /// <summary>普通常量：名字 → 原始 JSON 值（数字 / 字符串 / 布尔 / 列表 / 对象 / null）。</summary>
     public IReadOnlyDictionary<string, JsonNode?> Constants => _constants;
@@ -292,6 +296,109 @@ public sealed class ConfigData
         }
 
         return flag;
+    }
+
+    // ======================================================================
+    // 启动时合并（对应 config.py 在 import 阶段做的两段覆盖）
+    // ======================================================================
+
+    /// <summary>
+    /// 把 技能配置.txt 解析出的自定义技能合并进技能图鉴：
+    /// 同名技能覆盖内置技能，新名字新增技能（对应 Python：SKILL_DEFS[名字] = 自定义技能）。
+    /// 返回中文错误列表（正常情况下为空）。
+    /// </summary>
+    public List<string> ApplyCustomSkills(IReadOnlyDictionary<string, object?> customSkills)
+    {
+        var errors = new List<string>();
+        foreach (KeyValuePair<string, object?> pair in customSkills)
+        {
+            JsonNode? node;
+            try
+            {
+                node = JsonSerializer.SerializeToNode(ToPlainData(pair.Value));
+            }
+            catch (Exception error)
+            {
+                errors.Add($"技能配置.txt：技能“{pair.Key}”的数据无法转换（{error.Message}）。");
+                continue;
+            }
+
+            if (node is not JsonObject skillObject)
+            {
+                errors.Add($"技能配置.txt：技能“{pair.Key}”的数据不是对象。");
+                continue;
+            }
+
+            _skills[pair.Key] = skillObject;
+        }
+
+        return errors;
+    }
+
+    /// <summary>
+    /// 技能配置解析出来的值里，带引号的文字还是 QuotedString 对象；
+    /// 合进图鉴前先统一转成普通字符串（对应 Python build_skill 已经取出的纯文本），
+    /// 否则序列化后会变成 {"Value": 文字, "IsAscii": …} 这样的对象。
+    /// </summary>
+    private static object? ToPlainData(object? value)
+    {
+        return value switch
+        {
+            null => null,
+            QuotedString quoted => quoted.Value,
+            Dictionary<string, object?> dictionary => dictionary.ToDictionary(
+                pair => pair.Key,
+                pair => ToPlainData(pair.Value)),
+            List<object?> list => list.Select(ToPlainData).ToList(),
+            _ => value,
+        };
+    }
+
+    /// <summary>
+    /// 把 技能说明配置.txt 的中文说明写进技能图鉴 / 特殊效果图鉴 / 状态图鉴的 description 字段。
+    /// id 在对应图鉴里不存在时记一条中文错误（对应 config.py 里追加的 DESCRIPTION_ERRORS）。
+    /// </summary>
+    public List<string> ApplyDescriptions(SkillDescriptionResult descriptions)
+    {
+        var errors = new List<string>(descriptions.Errors);
+
+        foreach (KeyValuePair<string, string> pair in descriptions.SkillDescriptions)
+        {
+            if (_skills.TryGetValue(pair.Key, out JsonObject? skill))
+            {
+                skill["description"] = pair.Value;
+            }
+            else
+            {
+                errors.Add($"技能说明配置.txt：技能 id“{pair.Key}”在技能图鉴里不存在。");
+            }
+        }
+
+        foreach (KeyValuePair<string, string> pair in descriptions.EffectDescriptions)
+        {
+            if (_effects.TryGetValue(pair.Key, out JsonObject? effect))
+            {
+                effect["description"] = pair.Value;
+            }
+            else
+            {
+                errors.Add($"技能说明配置.txt：特殊效果 id“{pair.Key}”在特殊效果图鉴里不存在。");
+            }
+        }
+
+        foreach (KeyValuePair<string, string> pair in descriptions.BuffDescriptions)
+        {
+            if (_statuses.TryGetValue(pair.Key, out JsonObject? status))
+            {
+                status["description"] = pair.Value;
+            }
+            else
+            {
+                errors.Add($"技能说明配置.txt：buff id“{pair.Key}”在状态图鉴里不存在。");
+            }
+        }
+
+        return errors;
     }
 
     // ======================================================================
