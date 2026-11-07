@@ -1,0 +1,6 @@
+# Godot 和 .NET 自动生成的缓存/编译产物，不进版本库
+.godot/
+bin/
+obj/
+.vs/
+*.user
