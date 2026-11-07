@@ -233,7 +233,7 @@ public static class ParameterTypes
                 }
             }
 
-            if (fieldName is null)
+            if (fieldName is null || fieldSpec is null)
             {
                 errors.Add($"参数类型“{spec.DisplayName}”不认识字段“{rawKey}”。");
                 continue;
