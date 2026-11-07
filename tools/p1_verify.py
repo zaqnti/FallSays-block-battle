@@ -15,6 +15,7 @@ P1 数据层对拍：Python 版 tag_system.py  ↔  C# 版 godot/scripts/Domain/
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,7 @@ def build_cases():
         "parameter": parameter_cases(),
         "skillconfig": skillconfig_cases(),
         "skilltext": skilltext_cases(),
+        "skillbuild": skillbuild_cases(),
     }
 
 
@@ -169,6 +171,7 @@ def python_results(cases):
         "parameter": parameter_results(cases["parameter"]),
         "skillconfig": skillconfig_expected(cases["skillconfig"]),
         "skilltext": skilltext_results(cases["skilltext"]),
+        "skillbuild": skillbuild_expected(cases["skillbuild"]),
         "config": config_expected(),
     }
 
@@ -634,6 +637,345 @@ def compare_skilltext(expected, actual):
     return problems
 
 
+# ======================================================================
+# 技能构建（skill_loader.py 的 build_skill / parse_skills / load_skill_file）对拍
+# ======================================================================
+
+def _quoted(text):
+    """用例里的“带引号文字”标记，和 C# 侧 DecodeSkillValue 的约定一致。"""
+    return {"__quoted__": text}
+
+
+def _build_case(name, fields):
+    """构造一条 build_skill 用例。"""
+    return {"name": name, "fields": fields}
+
+
+def _trigger_section(kind="wait", params=None, line=10, **extra):
+    """构造一个触发条件段落（build_skill 用例用）。"""
+    section = {"type": kind, "params": {"time": 2} if params is None else params, "line": line}
+    section.update(extra)
+    return section
+
+
+def _effect_section(kind="heal", params=None, line=12, **extra):
+    """构造一个效果段落（build_skill 用例用）。"""
+    section = {
+        "type": kind,
+        "params": {"amount": 3, "target": "self"} if params is None else params,
+        "line": line,
+    }
+    section.update(extra)
+    return section
+
+
+def skillbuild_cases():
+    """技能构建用例：只放输入。fields 里的“带引号文字”用 {"__quoted__": 文字} 标记。"""
+    build_skill_cases = [
+        # 1. 合法的最小技能：文字、极性、tag、触发条件、效果都齐全。
+        _build_case("heal_self", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("回复少量生命"),
+            "polarity": "good",
+            "tag": ["sustain"],
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section(tag=["heal", "life"])],
+        }),
+        # 2. display_name/description 都没写：两条错误。
+        _build_case("no_texts", {
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        # 3. display_name 裸写：文字必须加引号。
+        _build_case("bare_display_name", {
+            "display_name": "heal_self",
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        # 4. polarity 加了引号 / 写成数字：各一条错误。
+        _build_case("quoted_polarity", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "polarity": _quoted("good"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        _build_case("numeric_polarity", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "polarity": 1,
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        # 5. ttag 写在技能顶层：只能写在触发条件里。
+        _build_case("top_level_ttag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "ttag": ["fire"],
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        # 6. 触发条件写 tag（应该写 ttag）；写 ttag 合法并进入技能结构。
+        _build_case("trigger_with_tag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section(tag=["fire"])],
+            "效果": [_effect_section()],
+        }),
+        _build_case("trigger_with_ttag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section(ttag=["fire"])],
+            "效果": [_effect_section()],
+        }),
+        # 7. 效果写 ttag（应该写 tag）；效果写 tag 合法。
+        _build_case("effect_with_ttag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section(ttag=["fire"])],
+        }),
+        _build_case("effect_with_tag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section(tag=["heal"])],
+        }),
+        # 8. 特殊效果：绑定火焰方块。
+        _build_case("with_special", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+            "特殊效果": [
+                {"type": "bind", "params": {"bind": _quoted("火焰方块")}, "line": 30},
+            ],
+        }),
+        # 9. 未知类型 / 未知参数：各一条错误（带行号）。
+        _build_case("unknown_condition", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section(kind="bogus")],
+            "效果": [_effect_section()],
+        }),
+        _build_case("unknown_effect_param", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section(params={"bogus": 1})],
+        }),
+        # 10. 参数值写成英文引号文字：引号检查报错，但类型映射照常进行。
+        _build_case("quoted_english_param", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section(params={"amount": 3, "target": _quoted("self")})],
+        }),
+        # 11. tag 写法不合法。
+        _build_case("bad_tag", {
+            "display_name": _quoted("回血"),
+            "description": _quoted("说明"),
+            "tag": ["Bad"],
+            "触发条件": [_trigger_section()],
+            "效果": [_effect_section()],
+        }),
+        # 12. 触发条件/效果都没写。
+        _build_case("no_sections", {
+            "display_name": _quoted("空技能"),
+            "description": _quoted("什么也不做"),
+        }),
+    ]
+
+    # 一份语法完全正确的小配置：参数别名 + 参数套参数 + 一个技能。
+    valid_text = """
+parameter: self_target, {
+    type: target_selector,
+    {
+        mode: self
+    }
+},
+
+parameter: nearest_enemy_target, {
+    type: target_selector,
+    {
+        mode: nearest,
+        team: enemy
+    }
+},
+
+parameter: distance_to_nearest_enemy, {
+    type: distance_to,
+    {
+        target: nearest_enemy_target
+    }
+},
+
+skill: test_shot, {
+    display_name: "测试射击",
+    description: "向最近的敌人开火",
+    polarity: bad,
+    condition: {
+        type: wait,
+        {
+            time: 3
+        }
+    }
+    effect: {
+        type: damage,
+        tag: "attack",
+        {
+            amount: distance_to_nearest_enemy,
+            target: nearest_enemy_target,
+            damage_type: fire
+        }
+    }
+}
+"""
+
+    parse_skills_cases = [
+        # 1. 完全合法的小配置。
+        {"text": valid_text},
+        # 2. 参数别名的可选值写错：启动报一条错（带行号）。
+        {"text": """
+parameter: bad_target, {
+    type: target_selector,
+    {
+        mode: bogus
+    }
+},
+"""},
+        # 3. distance_to 引用了不存在的参数别名：跨引用检查报错（没有行号）。
+        {"text": """
+parameter: d, {
+    type: distance_to,
+    {
+        target: missing
+    }
+},
+"""},
+        # 4. 效果目标写了非 target_selector 类型的别名。
+        {"text": """
+parameter: d, {
+    type: number_source,
+    {
+        value: initial_max_hp
+    }
+},
+skill: s, {
+    display_name: "x",
+    description: "y",
+    condition: {
+        type: wait,
+        {
+            time: 1
+        }
+    }
+    effect: {
+        type: heal,
+        {
+            amount: 2,
+            target: d
+        }
+    }
+}
+"""},
+        # 5. 数字参数写成非数字类型的参数别名。
+        {"text": """
+parameter: t, {
+    type: target_selector,
+    {
+        mode: self
+    }
+},
+skill: s, {
+    display_name: "x",
+    description: "y",
+    condition: {
+        type: wait,
+        {
+            time: 1
+        }
+    }
+    effect: {
+        type: heal,
+        {
+            amount: t,
+            target: t
+        }
+    }
+}
+"""},
+        # 6. 连语法都读不通：一条语法错误。
+        {"text": "skill: {"},
+        # 7. 空文本：没有技能也没有错误。
+        {"text": ""},
+        # 8. 真实技能配置文件全文：只有内置回血技能 + 11 个参数别名 + 0 错误。
+        {"text": (ROOT / "技能配置.txt").read_text(encoding="utf-8-sig")},
+    ]
+
+    return {
+        "build_skill_cases": build_skill_cases,
+        "parse_skills_cases": parse_skills_cases,
+        "load_skill_file_cases": [
+            {"path": "技能配置.txt"},
+            {"path": ""},
+            {"path": "对拍不存在的文件.txt"},
+        ],
+    }
+
+
+def _error_lines(errors):
+    """从中文错误文字里取出“第 N 行”的 N；没有行号就给 None（和 C# 侧一致）。"""
+    lines = []
+    for message in errors:
+        match = re.search(r"第\s*(\d+)\s*行", str(message))
+        lines.append(int(match.group(1)) if match else None)
+    return lines
+
+
+def skillbuild_expected(cases):
+    """用 Python 版 skill_loader 算技能构建用例的期望结果。"""
+    build_results = []
+    for case in cases["build_skill_cases"]:
+        fields = _decode_skill_value(case["fields"])
+        errors = []
+        skill = skill_loader.build_skill(case["name"], fields, errors)
+        build_results.append({
+            "skill": _jsonable(skill),
+            "error_count": len(errors),
+            "error_lines": _error_lines(errors),
+        })
+
+    parse_results = []
+    for case in cases["parse_skills_cases"]:
+        skills, parameters, errors = skill_loader.parse_skills(case["text"])
+        parse_results.append({
+            "skills": _jsonable(skills),
+            "parameters": _jsonable(parameters),
+            "error_count": len(errors),
+            "error_lines": _error_lines(errors),
+        })
+
+    load_results = []
+    for case in cases["load_skill_file_cases"]:
+        path = case["path"]
+        full_path = str(ROOT / path) if path else path
+        skills, parameters, errors = skill_loader.load_skill_file(full_path)
+        load_results.append({
+            "skills": _jsonable(skills),
+            "parameters": _jsonable(parameters),
+            "error_count": len(errors),
+            "error_lines": _error_lines(errors),
+        })
+
+    return {
+        "build_skill_cases": build_results,
+        "parse_skills_cases": parse_results,
+        "load_skill_file_cases": load_results,
+    }
+
+
 def build_cs_side():
     """编译 C# 对拍工具并运行，读回它算出的结果。"""
     dotnet = shutil.which("dotnet")
@@ -665,6 +1007,7 @@ def build_cs_side():
         text=True,
         encoding="utf-8",
         errors="replace",
+        cwd=str(ROOT),
     )
     if run.returncode != 0:
         print("[P1] C# 对拍工具运行失败：")
@@ -720,6 +1063,13 @@ def main():
 
     parts = []
     for name, items in cases.items():
+        if name == "skillbuild":
+            summary = expected["skillbuild"]
+            parts.append("skillbuild 构建 {} / 解析 {} / 加载 {}".format(
+                len(summary["build_skill_cases"]),
+                len(summary["parse_skills_cases"]),
+                len(summary["load_skill_file_cases"])))
+            continue
         if name == "skillconfig":
             summary = expected["skillconfig"]
             parts.append("skillconfig 映射表 {} / 类型 {} / 参数 {} / 引号 {}".format(

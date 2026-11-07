@@ -9,6 +9,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using BallGame.Domain;
 
 namespace P1Verify;
@@ -41,6 +42,7 @@ internal static class Program
             ["parameter"] = MapParameter(root.GetProperty("parameter")),
             ["skillconfig"] = MapSkillConfig(root.GetProperty("skillconfig")),
             ["skilltext"] = MapSkillText(root.GetProperty("skilltext")),
+            ["skillbuild"] = MapSkillBuild(root.GetProperty("skillbuild")),
         };
 
         // 第三个参数可选：传了 config.json 就额外跑一遍“配置数据加载”对拍（P1 切片 3a）。
@@ -407,6 +409,78 @@ internal static class Program
             default:
                 return Plain(element);
         }
+    }
+
+    // ======================================================================
+    // 技能构建（skill_loader.py 的 build_skill / parse_skills / load_skill_file）的对拍输出
+    // ======================================================================
+
+    /// <summary>按对拍形状输出技能构建结果；错误只对拍“条数 + 行号”，不对拍文字。</summary>
+    private static Dictionary<string, object?> MapSkillBuild(JsonElement skillBuildCases)
+    {
+        var buildCases = new List<object?>();
+        foreach (JsonElement element in skillBuildCases.GetProperty("build_skill_cases").EnumerateArray())
+        {
+            string name = element.GetProperty("name").GetString() ?? string.Empty;
+            var fields = DecodeSkillValue(element.GetProperty("fields")) as Dictionary<string, object?>
+                ?? new Dictionary<string, object?>();
+            var errors = new List<string>();
+            Dictionary<string, object?> skill = SkillBuilder.BuildSkill(name, fields, errors);
+            buildCases.Add(new Dictionary<string, object?>
+            {
+                ["skill"] = ToPlainValue(skill),
+                ["error_count"] = (long)errors.Count,
+                ["error_lines"] = ErrorLines(errors),
+            });
+        }
+
+        var parseCases = new List<object?>();
+        foreach (JsonElement element in skillBuildCases.GetProperty("parse_skills_cases").EnumerateArray())
+        {
+            string text = element.GetProperty("text").GetString() ?? string.Empty;
+            SkillBuildResult result = SkillBuilder.ParseSkills(text);
+            parseCases.Add(new Dictionary<string, object?>
+            {
+                ["skills"] = ToPlainValue(result.Skills),
+                ["parameters"] = ToPlainValue(result.Parameters),
+                ["error_count"] = (long)result.Errors.Count,
+                ["error_lines"] = ErrorLines(result.Errors),
+            });
+        }
+
+        var loadCases = new List<object?>();
+        foreach (JsonElement element in skillBuildCases.GetProperty("load_skill_file_cases").EnumerateArray())
+        {
+            string path = element.GetProperty("path").GetString() ?? string.Empty;
+            SkillBuildResult result = SkillBuilder.LoadSkillFile(path);
+            loadCases.Add(new Dictionary<string, object?>
+            {
+                ["skills"] = ToPlainValue(result.Skills),
+                ["parameters"] = ToPlainValue(result.Parameters),
+                ["error_count"] = (long)result.Errors.Count,
+                ["error_lines"] = ErrorLines(result.Errors),
+            });
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["build_skill_cases"] = buildCases,
+            ["parse_skills_cases"] = parseCases,
+            ["load_skill_file_cases"] = loadCases,
+        };
+    }
+
+    /// <summary>从中文错误文字里取出“第 N 行”的 N；没有行号就给 null（D-20261107-03）。</summary>
+    private static List<object?> ErrorLines(List<string> errors)
+    {
+        var lines = new List<object?>();
+        foreach (string message in errors)
+        {
+            Match match = Regex.Match(message, @"第\s*(\d+)\s*行");
+            lines.Add(match.Success ? long.Parse(match.Groups[1].Value) : null);
+        }
+
+        return lines;
     }
 
     // ======================================================================

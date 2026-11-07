@@ -42,10 +42,17 @@ if str(ROOT) not in sys.path:
 # 再 import config，config 拿到的就是打过桩的模块，合并逻辑不会被触发。
 import skill_loader  # noqa: E402
 
+_ORIGINAL_LOAD_SKILL_FILE = skill_loader.load_skill_file
+_ORIGINAL_LOAD_DESCRIPTION_FILE = skill_loader.load_description_file
+
 skill_loader.load_skill_file = lambda path: ({}, {}, [])
 skill_loader.load_description_file = lambda path: ({}, {}, {}, [])
 
 import config  # noqa: E402  必须在打桩之后 import
+
+# 恢复原函数：本模块也会被 tools/p1_verify.py 导入，打桩不能泄漏出去。
+skill_loader.load_skill_file = _ORIGINAL_LOAD_SKILL_FILE
+skill_loader.load_description_file = _ORIGINAL_LOAD_DESCRIPTION_FILE
 
 OUT_PATH = ROOT / "godot" / "assets" / "data" / "config.json"
 
