@@ -30,11 +30,17 @@ sys.path.insert(0, str(ROOT))  # 必须先把仓库根目录加进 import 路径
 import tag_system  # noqa: E402
 import parameter_types  # noqa: E402
 
+# config.py 的导出脚本也在 tools 目录里，导入它来生成“C# 应加载到的数据”的 Python 期望值。
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+from export_config_data import collect_builtin_data  # noqa: E402
+
 GENERATED = ROOT / "godot" / "tools" / ".generated"
 CASES_PATH = GENERATED / "p1_cases.json"
 CS_OUT_PATH = GENERATED / "p1_cs_out.json"
 CS_PROJECT = ROOT / "godot" / "tools" / "P1Verify" / "P1Verify.csproj"
 CS_EXE = ROOT / "godot" / "tools" / "P1Verify" / "bin" / "Debug" / "net8.0" / "P1Verify.exe"
+CONFIG_PATH = ROOT / "godot" / "assets" / "data" / "config.json"
 
 LABEL = "技能“回血”的效果"
 
@@ -114,6 +120,33 @@ def build_cases():
     }
 
 
+def config_expected():
+    """用 Python 版 config.py 生成“C# 加载 config.json 后应得到的数据”。
+
+    注意两点：
+    1. 先做一次 JSON 往返（json.dumps → json.loads）：把 Python 的元组等类型归一化成
+       JSON 的列表/数字，和 C# 侧从 JSON 读出来的形状一致；
+    2. 方块的 skill_ids / effect_ids 用 Python 版 tag_system.split_tag_names 拆分，
+       和 C# 侧 BlockDef 里的拆分规则同源。
+    """
+    data = json.loads(json.dumps(collect_builtin_data(), ensure_ascii=False))
+    blocks = {}
+    for block_id, block in data["blocks"].items():
+        entry = dict(block)
+        entry["skill_ids"] = list(tag_system.split_tag_names(block["技能"]))
+        entry["effect_ids"] = list(tag_system.split_tag_names(block["特殊效果"]))
+        blocks[block_id] = entry
+    return {
+        "block_count": len(blocks),
+        "constant_count": len(data["constants"]),
+        "blocks": blocks,
+        "skills": data["skills"],
+        "effects": data["effects"],
+        "statuses": data["statuses"],
+        "constants": data["constants"],
+    }
+
+
 def python_results(cases):
     """用 Python 版 tag_system 算期望结果（元组统一转列表，方便和 JSON 比较）。"""
     return {
@@ -131,6 +164,7 @@ def python_results(cases):
             list(tag_system.validate_tags(case["raw"], case["label"])) for case in cases["validate"]
         ],
         "parameter": parameter_results(cases["parameter"]),
+        "config": config_expected(),
     }
 
 
@@ -264,7 +298,7 @@ def build_cs_side():
 
     print("[P1] 运行 C# 对拍工具 ……")
     run = subprocess.run(
-        [str(CS_EXE), str(CASES_PATH), str(CS_OUT_PATH)],
+        [str(CS_EXE), str(CASES_PATH), str(CS_OUT_PATH), str(CONFIG_PATH)],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -322,6 +356,14 @@ def main():
     for name, items in cases.items():
         count = sum(len(value) for value in items.values()) if isinstance(items, dict) else len(items)
         parts.append("{} {}".format(name, count))
+    config = expected.get("config", {})
+    parts.append("config {} 方块 / {} 常量 / {} 技能 / {} 效果 / {} 状态".format(
+        config.get("block_count", 0),
+        config.get("constant_count", 0),
+        len(config.get("skills", {})),
+        len(config.get("effects", {})),
+        len(config.get("statuses", {})),
+    ))
     per_section = " / ".join(parts)
     print("[P1] 用例：{}".format(per_section))
     problems = compare(expected, actual)

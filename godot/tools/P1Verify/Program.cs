@@ -8,6 +8,7 @@
 
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BallGame.Domain;
 
 namespace P1Verify;
@@ -16,9 +17,9 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        if (args.Length != 2)
+        if (args.Length is < 2 or > 3)
         {
-            Console.Error.WriteLine("用法: P1Verify <cases.json> <out.json>");
+            Console.Error.WriteLine("用法: P1Verify <cases.json> <out.json> [config.json]");
             return 2;
         }
 
@@ -39,6 +40,12 @@ internal static class Program
                 element.GetProperty("label").GetString() ?? string.Empty)),
             ["parameter"] = MapParameter(root.GetProperty("parameter")),
         };
+
+        // 第三个参数可选：传了 config.json 就额外跑一遍“配置数据加载”对拍（P1 切片 3a）。
+        if (args.Length == 3)
+        {
+            results["config"] = BuildConfigDump(args[2]);
+        }
 
         var options = new JsonSerializerOptions
         {
@@ -136,6 +143,120 @@ internal static class Program
             ["params"] = result.Parameters,
             ["errors"] = result.Errors,
         };
+    }
+
+    // ======================================================================
+    // 配置数据（config.py → config.json）的对拍输出
+    // ======================================================================
+
+    /// <summary>加载 config.json，把 C# 侧解析出来的数据按对拍形状输出。</summary>
+    private static Dictionary<string, object?> BuildConfigDump(string configPath)
+    {
+        ConfigData config = ConfigData.LoadFromFile(configPath);
+
+        var blocks = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, BlockDef> pair in config.Blocks)
+        {
+            BlockDef block = pair.Value;
+            blocks[pair.Key] = new Dictionary<string, object?>
+            {
+                ["speed"] = block.Speed,
+                ["size"] = block.Size,
+                ["mass"] = block.Mass,
+                ["hitbox_type"] = block.HitboxType,
+                ["texture"] = block.Texture,
+                ["max_hp"] = block.MaxHp,
+                ["hp"] = block.Hp,
+                ["attack"] = block.Attack,
+                ["defense"] = block.Defense,
+                ["price"] = block.Price,
+                ["技能"] = block.SkillIdsText,
+                ["特殊效果"] = block.EffectIdsText,
+                ["tag"] = block.Tag,
+                ["skill_ids"] = block.SkillIds.ToList(),
+                ["effect_ids"] = block.EffectIds.ToList(),
+            };
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["block_count"] = config.Blocks.Count,
+            ["constant_count"] = config.Constants.Count,
+            ["blocks"] = blocks,
+            ["skills"] = ToPlainMap(config.Skills),
+            ["effects"] = ToPlainMap(config.Effects),
+            ["statuses"] = ToPlainMap(config.Statuses),
+            ["constants"] = ToPlainMap(config.Constants),
+        };
+    }
+
+    /// <summary>把“id → JSON 对象”的图鉴转换成普通 C# 字典，便于序列化对比。</summary>
+    private static Dictionary<string, object?> ToPlainMap(
+        IReadOnlyDictionary<string, JsonObject> definitions)
+    {
+        var output = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, JsonObject> pair in definitions)
+        {
+            output[pair.Key] = ToPlainNode(pair.Value);
+        }
+
+        return output;
+    }
+
+    /// <summary>把“名字 → 原始 JSON 值”的常量表转换成普通 C# 字典。</summary>
+    private static Dictionary<string, object?> ToPlainMap(
+        IReadOnlyDictionary<string, JsonNode?> values)
+    {
+        var output = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, JsonNode?> pair in values)
+        {
+            output[pair.Key] = ToPlainNode(pair.Value);
+        }
+
+        return output;
+    }
+
+    /// <summary>JSON 节点 → 普通 C# 值（数字统一当 double，Python 侧按数值相等比较）。</summary>
+    private static object? ToPlainNode(JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                return null;
+            case JsonObject obj:
+                var dict = new Dictionary<string, object?>();
+                foreach (KeyValuePair<string, JsonNode?> pair in obj)
+                {
+                    dict[pair.Key] = ToPlainNode(pair.Value);
+                }
+
+                return dict;
+            case JsonArray array:
+                var list = new List<object?>();
+                foreach (JsonNode? item in array)
+                {
+                    list.Add(ToPlainNode(item));
+                }
+
+                return list;
+            case JsonValue value:
+                switch (value.GetValueKind())
+                {
+                    case JsonValueKind.True:
+                        return true;
+                    case JsonValueKind.False:
+                        return false;
+                    case JsonValueKind.String:
+                        return value.GetValue<string>();
+                    case JsonValueKind.Number:
+                        return value.GetValue<double>();
+                    default:
+                        return null;
+                }
+
+            default:
+                return null;
+        }
     }
 
     /// <summary>把 JSON 数组转成调用 params 方法用的 object?[]。</summary>
