@@ -6,206 +6,192 @@ using Godot;
 namespace BallGame.Game;
 
 /// <summary>
-/// 战斗画面（P3）：用 Node2D 自绘整个战斗区（800×600）。
-///
-/// 画的内容与 Python 版战斗区保持一致：
-///   墙壁边框 → 地面火焰区 → 绳子 → 充能球 → 方块（贴图 + 血条 + 状态点）→ 电球。
-/// 每一帧由 BattleScreen 调 QueueRedraw()，只负责“把数据画出来”，不改任何战斗数据。
+/// 战斗场景画布（对应 Python 原版战斗区绘制）：白底、黑墙、贴图方块、队伍边框、血条、护盾条、状态图标、
+/// 绳子、地面火焰区、充能球、电球。只负责“画”，不处理输入。
 /// </summary>
 public partial class BattleView : Node2D
 {
-    private readonly Dictionary<string, Texture2D?> _textures = new(StringComparer.Ordinal);
+    private const float WallThickness = 16f;
 
-    /// <summary>要绘制的战斗世界；为空时只画背景。</summary>
-    public BattleWorld? World { get; set; }
+    /// <summary>要显示的战斗世界；为 null 时只画空战场。</summary>
+    public BattleWorld? World { get; private set; }
 
-    public override void _Ready()
-    {
-        Position = Vector2.Zero;
-    }
+    /// <summary>方块 id → 贴图相对路径（由 GameSession 注入，例如 block_1 → units/block_1.png）。</summary>
+    public Func<string, string?>? TextureProvider { get; set; }
 
-    /// <summary>请求重画（由 BattleScreen 在每个物理步之后调用）。</summary>
     public void Refresh()
     {
         QueueRedraw();
     }
 
+    public void SetWorld(BattleWorld? world)
+    {
+        World = world;
+        QueueRedraw();
+    }
+
+    /// <summary>兼容旧接口（P3 首版使用），现在贴图路径由 TextureProvider 提供。</summary>
+    public void SetTextureResolver(Func<string, string> resolver)
+    {
+        TextureProvider = id => resolver(id);
+        QueueRedraw();
+    }
+
     public override void _Draw()
     {
-        // ① 战斗区底色与墙壁边框（墙壁厚度 16，与 Core 的 PlayArea 一致）。
-        DrawRect(new Rect2(0, 0, (float)GameSession.BattleWidth, (float)GameSession.BattleHeight), UiTheme.BattleBackground);
-        var wallColor = new Color(0.22f, 0.24f, 0.31f);
-        float wall = (float)BattleWorld.WallThickness;
-        float width = (float)GameSession.BattleWidth;
-        float height = (float)GameSession.BattleHeight;
-        DrawRect(new Rect2(0, 0, width, wall), wallColor);
-        DrawRect(new Rect2(0, height - wall, width, wall), wallColor);
-        DrawRect(new Rect2(0, 0, wall, height), wallColor);
-        DrawRect(new Rect2(width - wall, 0, wall, height), wallColor);
+        // ① 白色战场地面
+        DrawRect(new Rect2(0, 0, 800, 600), UiTheme.BattleBackground);
 
         BattleWorld? world = World;
         if (world is null)
         {
+            DrawWalls();
             return;
         }
 
-        // ② 地面火焰区（先画，让方块盖在上面）。
+        // ② 地面火焰区（在方块下面）
         foreach (FireZoneState zone in world.FireZones)
         {
-            Texture2D? fireTexture = LoadTexture("effects/fire_zone.png");
-            float diameter = (float)(zone.Radius * 2.0);
-            var rect = new Rect2((float)(zone.CenterX - zone.Radius), (float)(zone.CenterY - zone.Radius), diameter, diameter);
-            if (fireTexture is not null)
-            {
-                DrawTextureRect(fireTexture, rect, false, new Color(1f, 1f, 1f, 0.82f));
-            }
-            else
-            {
-                DrawCircle(new Vector2((float)zone.CenterX, (float)zone.CenterY), (float)zone.Radius, new Color(1f, 0.45f, 0.15f, 0.35f));
-            }
-        }
-
-        // ③ 绳子：用不同颜色区分导线 / 普通绳（没有贴图字段，与 Python 版视觉近似）。
-        foreach (RopeState rope in world.Ropes)
-        {
-            Color color = rope.Id switch
-            {
-                "wire" => new Color(0.96f, 0.82f, 0.30f),
-                "default_rope_1" => new Color(0.48f, 0.50f, 0.58f),
-                _ => new Color(0.80f, 0.80f, 0.86f),
-            };
-            DrawLine(
-                new Vector2((float)rope.BallA.CenterX, (float)rope.BallA.CenterY),
-                new Vector2((float)rope.BallB.CenterX, (float)rope.BallB.CenterY),
-                color,
-                2.0f);
-        }
-
-        // ④ 飞行中的充能球：金黄色的终点是正极，青色的终点是负极。
-        foreach (ChargeBallState ball in world.ChargeBalls)
-        {
-            bool toPositive = ball.To.IsPositive;
-            var color = toPositive ? new Color(1.0f, 0.85f, 0.25f) : new Color(0.35f, 0.85f, 1.0f);
-            DrawCircle(new Vector2((float)ball.X, (float)ball.Y), (float)world.Rules.Pole.ChargeBallRadius, color);
-        }
-
-        // ⑤ 方块：贴图 + 血条 + 状态点。
-        foreach (BallState ball in world.Balls)
-        {
-            if (!ball.IsAlive)
-            {
-                continue;
-            }
-
-            var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
-            Texture2D? texture = LoadTexture(BlockTexturePath(ball.Id));
-            Color modulate = Colors.White;
-            if (ball.Frozen)
-            {
-                modulate = new Color(0.55f, 0.78f, 1.0f, 0.95f);
-            }
-            else if (ball.IceSlowed)
-            {
-                modulate = new Color(0.75f, 0.90f, 1.0f, 0.97f);
-            }
-
+            Texture2D? texture = UiTheme.LoadTexture("effects/fire_zone.png");
+            var rect = new Rect2(
+                (float)(zone.CenterX - zone.Radius),
+                (float)(zone.CenterY - zone.Radius),
+                (float)(zone.Radius * 2),
+                (float)(zone.Radius * 2));
             if (texture is not null)
             {
-                DrawTextureRect(texture, rect, false, modulate);
+                DrawTextureRect(texture, rect, false);
             }
             else
             {
-                DrawRect(rect, UiTheme.TeamColor(ball.Team));
-            }
-
-            // 阵营色描边：让玩家一眼看出是 A 队还是 B 队。
-            DrawRect(rect, UiTheme.TeamColor(ball.Team), false, 2.0f);
-
-            // 血条（画在方块上方）。
-            float barWidth = Math.Max(20.0f, (float)ball.HitboxWidth);
-            float barY = (float)ball.Y - 8.0f;
-            var barRect = new Rect2((float)ball.X, barY, barWidth, 5.0f);
-            DrawRect(barRect, new Color(0.10f, 0.10f, 0.12f));
-            double ratio = ball.MaxHp > 0 ? Math.Clamp(ball.Hp / ball.MaxHp, 0.0, 1.0) : 0.0;
-            var fillRect = new Rect2((float)ball.X, barY, barWidth * (float)ratio, 5.0f);
-            DrawRect(fillRect, ratio > 0.35 ? new Color(0.35f, 0.85f, 0.35f) : UiTheme.DangerColor);
-
-            // 状态点（冰冻 / 烧伤 / 减速 / 充能加成 / 护盾），与 Python 版的 buff 图标含义一致。
-            float dotX = (float)ball.X;
-            float dotY = (float)ball.Y + (float)ball.HitboxHeight + 6.0f;
-            if (ball.Frozen)
-            {
-                DrawCircle(new Vector2(dotX, dotY), 3.5f, new Color(0.45f, 0.85f, 1.0f));
-                dotX += 10.0f;
-            }
-
-            if (ball.Statuses.ContainsKey("burn"))
-            {
-                DrawCircle(new Vector2(dotX, dotY), 3.5f, new Color(1.0f, 0.45f, 0.10f));
-                dotX += 10.0f;
-            }
-
-            if (ball.IceSlowed)
-            {
-                DrawCircle(new Vector2(dotX, dotY), 3.5f, new Color(0.65f, 0.85f, 1.0f));
-                dotX += 10.0f;
-            }
-
-            if (ball.ChargeBoosted)
-            {
-                DrawCircle(new Vector2(dotX, dotY), 3.5f, new Color(1.0f, 0.85f, 0.20f));
-                dotX += 10.0f;
-            }
-
-            if (ball.Shield > 0)
-            {
-                DrawCircle(new Vector2(dotX, dotY), 3.5f, new Color(0.55f, 0.95f, 0.75f));
+                DrawCircle(new Vector2((float)zone.CenterX, (float)zone.CenterY), (float)zone.Radius, new Color(1f, 0.45f, 0.1f, 0.45f));
             }
         }
 
-        // ⑥ 电球最后画（会在方块上方飞行）。
+        // ③ 绳子（方块下面、火焰区上面）
+        foreach (RopeState rope in world.Ropes)
+        {
+            string ropeId = rope.Id ?? "";
+            Color color = ropeId switch
+            {
+                "wire" => Color.Color8(212, 175, 55),
+                "default_rope_1" => Color.Color8(120, 45, 35),
+                _ => Color.Color8(170, 95, 45),
+            };
+            var from = new Vector2((float)rope.BallA.CenterX, (float)rope.BallA.CenterY);
+            var to = new Vector2((float)rope.BallB.CenterX, (float)rope.BallB.CenterY);
+            DrawLine(from, to, color, 3.0f, true);
+        }
+
+        // ④ 充能球 / 电球（方块下面）
+        foreach (ChargeBallState ball in world.ChargeBalls)
+        {
+            Color color = ball.To.IsPositive ? Color.Color8(255, 215, 60) : Color.Color8(80, 210, 255);
+            DrawCircle(new Vector2((float)ball.X, (float)ball.Y), 6f, color);
+        }
+
         foreach (ElectricBallState ball in world.ElectricBalls)
         {
-            var center = new Vector2((float)ball.X, (float)ball.Y);
-            DrawCircle(center, (float)ball.Radius + 3.0f, new Color(1.0f, 0.90f, 0.35f, 0.30f));
-            DrawCircle(center, (float)ball.Radius, new Color(1.0f, 0.92f, 0.35f));
+            DrawCircle(new Vector2((float)ball.X, (float)ball.Y), (float)ball.Radius, Color.Color8(120, 180, 255));
+            DrawCircle(new Vector2((float)ball.X, (float)ball.Y), (float)ball.Radius * 0.5f, Colors.White);
         }
-    }
 
-    /// <summary>按方块 id 取图鉴里的贴图路径（如 units/block_1.png）。</summary>
-    private string BlockTexturePath(string blockId)
-    {
-        // 贴图路径来自 config.json 的方块字段；这里通过图鉴数据查，
-        // 不在代码里写死一份映射，改图鉴后画面自动跟着变。
-        BattleWorld? world = World;
-        // World 不直接持有配置数据，所以贴图路径在 GameSession 里登记过：
-        // 这里用“方块 id → 贴图”由 BattleView 初始化时注入，见 SetTextureResolver。
-        if (_textureResolver is not null)
+        // ⑤ 方块
+        foreach (BallState ball in world.Balls)
         {
-            return _textureResolver(blockId);
+            DrawBall(ball);
         }
 
-        return "units/block_1.png";
+        // ⑥ 墙壁（画在方块上面，和 Python 原版一致：墙压住越界部分）
+        DrawWalls();
     }
 
-    private Func<string, string>? _textureResolver;
-
-    /// <summary>注入“方块 id → 贴图相对路径”的解析函数（由 GameSession 提供）。</summary>
-    public void SetTextureResolver(Func<string, string> resolver)
+    private void DrawWalls()
     {
-        _textureResolver = resolver;
+        Color wall = UiTheme.BattleWall;
+        DrawRect(new Rect2(0, 0, 800, WallThickness), wall);
+        DrawRect(new Rect2(0, 600 - WallThickness, 800, WallThickness), wall);
+        DrawRect(new Rect2(0, 0, WallThickness, 600), wall);
+        DrawRect(new Rect2(800 - WallThickness, 0, WallThickness, 600), wall);
     }
 
-    private Texture2D? LoadTexture(string relativePath)
+    private void DrawBall(BallState ball)
     {
-        if (_textures.TryGetValue(relativePath, out Texture2D? cached))
+        var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
+
+        // 贴图（没有贴图时用深色方块兜底）
+        string? texturePath = TextureProvider?.Invoke(ball.Id);
+        Texture2D? texture = texturePath is not null ? UiTheme.LoadTexture(texturePath) : null;
+        if (texture is not null)
         {
-            return cached;
+            DrawTextureRect(texture, rect, false);
+        }
+        else
+        {
+            DrawRect(rect, Color.Color8(48, 48, 54));
         }
 
-        string fullPath = "res://assets/textures/" + relativePath;
-        Texture2D? texture = ResourceLoader.Exists(fullPath) ? GD.Load<Texture2D>(fullPath) : null;
-        _textures[relativePath] = texture;
-        return texture;
+        // 冰冻/冰减速的淡蓝色覆盖层
+        if (ball.Frozen)
+        {
+            DrawRect(rect, new Color(0.45f, 0.7f, 1f, 0.45f));
+        }
+        else if (ball.IceSlowed)
+        {
+            DrawRect(rect, new Color(0.6f, 0.8f, 1f, 0.22f));
+        }
+
+        // 队伍色边框（粗细 4，不透明度 170）
+        Color teamColor = UiTheme.TeamColor(ball.Team);
+        teamColor.A = 170f / 255f;
+        DrawRect(rect, teamColor, false, 4.0f);
+
+        // 血条（方块正上方：空隙 6，高 16，绿色填充+黑边+黑字）
+        float barWidth = (float)ball.HitboxWidth;
+        float barX = (float)ball.X;
+        float barY = (float)ball.Y - 6f - 16f;
+        float ratio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Hp / ball.MaxHp, 0.0, 1.0);
+        DrawRect(new Rect2(barX, barY, barWidth, 16f), Colors.Black);
+        DrawRect(new Rect2(barX + 1.5f, barY + 1.5f, Math.Max(0f, barWidth - 3f) * ratio, 13f), UiTheme.HpBarFill);
+        UiTheme.DrawText(this, ((int)Math.Round(ball.Hp)).ToString(), 13, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, centered: true);
+
+        // 护盾条（血条上方：空隙 2，高 6，蓝色）
+        if (ball.Shield > 0)
+        {
+            float shieldRatio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Shield / ball.MaxHp, 0.0, 1.0);
+            float shieldY = barY - 2f - 6f;
+            DrawRect(new Rect2(barX, shieldY, barWidth, 6f), Colors.Black);
+            DrawRect(new Rect2(barX + 1f, shieldY + 1f, Math.Max(0f, barWidth - 2f) * shieldRatio, 4f), UiTheme.ShieldBarFill);
+        }
+
+        // 状态小图标（画在方块底部内侧一排）
+        var statuses = new List<string>();
+        if (ball.Frozen)
+        {
+            statuses.Add("frozen");
+        }
+
+        if (ball.IceSlowed)
+        {
+            statuses.Add("ice_slow");
+        }
+
+        if (ball.Statuses.ContainsKey("burn"))
+        {
+            statuses.Add("burn");
+        }
+
+        if (ball.Statuses.ContainsKey("charge_boost"))
+        {
+            statuses.Add("charge_boost");
+        }
+
+        float iconSize = 16f;
+        float iconX = (float)ball.X + 3f;
+        float iconY = (float)ball.Y + (float)ball.HitboxHeight - iconSize - 3f;
+        for (int i = 0; i < statuses.Count; i++)
+        {
+            UiTheme.DrawStatusIcon(this, statuses[i], new Rect2(iconX + i * (iconSize + 2f), iconY, iconSize, iconSize));
+        }
     }
 }

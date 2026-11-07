@@ -1,137 +1,435 @@
+using System;
+using System.Collections.Generic;
 using Godot;
 
 namespace BallGame.Game;
 
 /// <summary>
-/// 界面统一风格（P3/P4）：颜色、中文字体、按钮 / 标签工厂。
+/// 界面主题：把 Python 原版 config.py 里的颜色、字号、按钮样式搬过来。
 ///
-/// Godot 自带的默认字体不含中文字形，直接写中文会显示成方块；
-/// 所以这里统一用 SystemFont，按顺序尝试 Windows 自带的微软雅黑 / 黑体。
-/// 所有界面都用代码搭建（不依赖 .tscn 场景文件），方便把布局写在一处。
+/// 设计目标：Godot 版的观感（配色、按钮位置、圆角、字号）尽量和 Python 原版一致，
+/// 不再使用自定义的深色主题。所有数值都能在 Python 版 config.py 里找到同名注释。
 /// </summary>
 public static class UiTheme
 {
-    /// <summary>窗口背景色（主界面整窗铺底色）。</summary>
-    public static readonly Color WindowBackground = new(0.07f, 0.08f, 0.11f);
+    // ---------- 基础配色（对应 config.py） ----------
+    public static readonly Color PanelBackground = Color.Color8(200, 200, 200);
+    public static readonly Color BattleBackground = Colors.White;
+    public static readonly Color BattleWall = Colors.Black;
 
-    /// <summary>战斗区背景色。</summary>
-    public static readonly Color BattleBackground = new(0.10f, 0.11f, 0.15f);
+    public static readonly Color SidebarBackground = Color.Color8(242, 245, 249);
+    public static readonly Color SidebarBorder = Color.Color8(150, 155, 162);
+    public static readonly Color SidebarHeaderBackground = Color.Color8(224, 230, 238);
+    public static readonly Color SidebarHeaderText = Color.Color8(40, 44, 50);
+    public static readonly Color SidebarHeaderBorder = Color.Color8(170, 176, 184);
 
-    /// <summary>面板 / 侧边栏背景色。</summary>
-    public static readonly Color PanelBackground = new(0.13f, 0.15f, 0.20f);
+    public static readonly Color ToggleBackground = Color.Color8(236, 240, 245);
+    public static readonly Color ToggleHover = Color.Color8(225, 232, 241);
+    public static readonly Color ToggleText = Color.Color8(55, 60, 66);
+    public static readonly Color ToggleBorder = Color.Color8(200, 206, 214);
+    public static readonly Color ToggleTriangle = Color.Color8(80, 88, 98);
 
-    /// <summary>面板边框色。</summary>
-    public static readonly Color PanelBorder = new(0.28f, 0.31f, 0.40f);
+    public static readonly Color DetailHintColor = Color.Color8(135, 140, 146);
+    public static readonly Color DetailHintBackground = Color.Color8(236, 240, 245);
+    public static readonly Color CardBackground = Colors.White;
+    public static readonly Color CardBorder = Color.Color8(205, 210, 216);
+    public static readonly Color CardFactionText = Color.Color8(55, 60, 66);
+    public static readonly Color CardBlockText = Color.Color8(70, 76, 84);
+    public static readonly Color EmptyText = Color.Color8(150, 155, 162);
 
-    /// <summary>主文字颜色。</summary>
-    public static readonly Color TextColor = new(0.93f, 0.94f, 0.97f);
+    public static readonly Color StartTextColor = Color.Color8(120, 120, 120);
+    public static readonly Color StartTextHoverColor = Color.Color8(40, 40, 40);
+    public static readonly Color VictoryTextColor = Color.Color8(220, 50, 50);
+    public static readonly Color DrawTextColor = Color.Color8(120, 120, 120);
 
-    /// <summary>次要文字颜色。</summary>
-    public static readonly Color SubTextColor = new(0.63f, 0.67f, 0.75f);
+    public static readonly Color HpBarFill = Color.Color8(0, 200, 0);
+    public static readonly Color HpBarBorder = Colors.Black;
+    public static readonly Color HpText = Colors.Black;
+    public static readonly Color ShieldBarFill = Color.Color8(60, 150, 255);
+    public static readonly Color ShieldBarBorder = Colors.Black;
 
-    /// <summary>强调色（主按钮 / 金币）。</summary>
-    public static readonly Color AccentColor = new(0.96f, 0.76f, 0.26f);
+    public static readonly Color DamageTextColor = Color.Color8(230, 40, 40);
+    public static readonly Color HealTextColor = Color.Color8(40, 200, 70);
 
-    /// <summary>危险色（失败 / 生命低）。</summary>
-    public static readonly Color DangerColor = new(0.92f, 0.30f, 0.30f);
+    public static readonly Color TimerText = Color.Color8(40, 60, 40);
+    public static readonly Color TimerBackground = Color.Color8(235, 235, 235);
 
-    /// <summary>A/B/C/D 四队的颜色，对应 Python 版 TEAM_COLORS。</summary>
-    private static readonly Color[] TeamColors =
-    {
-        new(0.90f, 0.27f, 0.27f),
-        new(0.28f, 0.42f, 0.92f),
-        new(0.28f, 0.76f, 0.32f),
-        new(0.92f, 0.76f, 0.20f),
-    };
+    public static readonly Color CoinTextColor = Color.Color8(255, 228, 150);
+    public static readonly Color CoinTextDarkColor = Color.Color8(95, 65, 20);
+    public static readonly Color BetLineColor = Color.Color8(220, 45, 45);
+    public static readonly Color AccumulatedNeutral = Color.Color8(70, 70, 70);
+    public static readonly Color AccumulatedPositive = Color.Color8(30, 140, 60);
+    public static readonly Color AccumulatedNegative = Color.Color8(200, 50, 50);
+    public static readonly Color SettlementProtect = Color.Color8(200, 40, 40);
 
-    private static SystemFont? _font;
+    // 主界面渐变色（上→下）
+    public static readonly Color MenuGradientTop = Color.Color8(34, 46, 68);
+    public static readonly Color MenuGradientBottom = Color.Color8(92, 118, 156);
 
-    /// <summary>中文字体：优先微软雅黑，其次黑体；找不到时退回 Godot 默认字体。</summary>
-    public static SystemFont Font => _font ??= new SystemFont
-    {
-        FontNames = new[] { "Microsoft YaHei", "Microsoft YaHei UI", "SimHei" },
-    };
-
-    /// <summary>按阵营 id 取颜色；没阵营时用浅灰（和 Python 版“散方块”一致）。</summary>
+    /// <summary>队伍颜色（和 config.py 的 TEAM_COLORS 一致）。</summary>
     public static Color TeamColor(string? team)
+    {
+        return team switch
+        {
+            "A" => Color.Color8(230, 60, 60),
+            "B" => Color.Color8(60, 60, 230),
+            "C" => Color.Color8(60, 200, 60),
+            "D" => Color.Color8(230, 200, 40),
+            _ => Color.Color8(150, 155, 162),
+        };
+    }
+
+    /// <summary>队伍显示名：正常队 →「A队」；隐藏电极阵营 → 电极原名。</summary>
+    public static string TeamDisplayName(GameSession session, string? team)
     {
         if (string.IsNullOrEmpty(team))
         {
-            return new Color(0.78f, 0.78f, 0.82f);
+            return "无阵营";
         }
 
-        int index = team[0] - 'A';
-        return index >= 0 && index < TeamColors.Length
-            ? TeamColors[index]
-            : new Color(0.78f, 0.55f, 0.85f);
-    }
-
-    /// <summary>创建带中文字体与字号的标签。</summary>
-    public static Label MakeLabel(string text, int fontSize, Color? color = null)
-    {
-        var label = new Label
+        if (team.StartsWith("电极", StringComparison.Ordinal) || team.Contains("电极阵营", StringComparison.Ordinal))
         {
-            Text = text,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        label.AddThemeFontOverride("font", Font);
-        label.AddThemeFontSizeOverride("font_size", fontSize);
-        label.AddThemeColorOverride("font_color", color ?? TextColor);
-        return label;
+            // 隐藏阵营 id 形如「电极A#3」，显示时取 # 前面的部分。
+            int index = team.IndexOf('#');
+            return index > 0 ? team[..index] : team;
+        }
+
+        return team + "队";
     }
 
-    /// <summary>创建带风格的按钮（accent = 金色主按钮）。</summary>
-    public static Button MakeButton(string text, int fontSize = 18, bool accent = false)
+    // ---------- 字体 ----------
+    private static SystemFont? _font;
+
+    /// <summary>中文字体（微软雅黑优先，找不到再退回黑体）。</summary>
+    public static SystemFont Font => _font ??= new SystemFont
     {
-        var button = new Button
+        FontNames = new[] { "Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun" },
+    };
+
+    // ---------- 贴图缓存 ----------
+    private static readonly Dictionary<string, Texture2D?> Textures = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ImageTexture> Gradients = new(StringComparer.Ordinal);
+
+    public static Texture2D? LoadTexture(string relativePath)
+    {
+        if (Textures.TryGetValue(relativePath, out Texture2D? cached))
         {
-            Text = text,
-            CustomMinimumSize = new Vector2(0, 44),
-        };
-        button.AddThemeFontOverride("font", Font);
-        button.AddThemeFontSizeOverride("font_size", fontSize);
-        button.AddThemeColorOverride("font_color", accent ? new Color(0.12f, 0.10f, 0.05f) : TextColor);
-        button.AddThemeColorOverride("font_hover_color", accent ? new Color(0.08f, 0.07f, 0.03f) : Colors.White);
-        button.AddThemeColorOverride("font_pressed_color", accent ? new Color(0.20f, 0.16f, 0.06f) : SubTextColor);
+            return cached;
+        }
 
-        StyleBoxFlat normal = MakeStyleBox(
-            accent ? AccentColor : PanelBackground,
-            accent ? AccentColor : PanelBorder);
-        StyleBoxFlat hover = MakeStyleBox(
-            accent ? new Color(1.0f, 0.84f, 0.40f) : new Color(0.20f, 0.23f, 0.30f),
-            accent ? new Color(1.0f, 0.84f, 0.40f) : PanelBorder);
-        StyleBoxFlat pressed = MakeStyleBox(
-            accent ? new Color(0.85f, 0.66f, 0.18f) : new Color(0.16f, 0.18f, 0.24f),
-            accent ? new Color(0.85f, 0.66f, 0.18f) : PanelBorder);
-        button.AddThemeStyleboxOverride("normal", normal);
-        button.AddThemeStyleboxOverride("hover", hover);
-        button.AddThemeStyleboxOverride("pressed", pressed);
-        button.AddThemeStyleboxOverride("focus", hover);
-        return button;
-    }
-
-    /// <summary>创建带圆角的背景面板。</summary>
-    public static PanelContainer MakePanel(Color background)
-    {
-        var panel = new PanelContainer();
-        panel.AddThemeStyleboxOverride("panel", MakeStyleBox(background, PanelBorder));
-        return panel;
-    }
-
-    /// <summary>统一风格的 StyleBoxFlat（圆角 + 边框 + 内边距）。</summary>
-    public static StyleBoxFlat MakeStyleBox(Color background, Color border)
-    {
-        var style = new StyleBoxFlat
+        Texture2D? texture = null;
+        try
         {
-            BgColor = background,
-            BorderColor = border,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-        };
-        style.SetBorderWidthAll(2);
-        style.SetContentMarginAll(10);
+            texture = GD.Load<Texture2D>("res://assets/textures/" + relativePath);
+        }
+        catch (Exception error)
+        {
+            GD.PushWarning("[UI] 贴图加载失败：" + relativePath + "（" + error.Message + "）");
+        }
+
+        Textures[relativePath] = texture;
+        return texture;
+    }
+
+    /// <summary>生成上→下渐变背景（主界面 / 赌斗场入场共用）。</summary>
+    public static ImageTexture GradientTexture(Color top, Color bottom, int width = 1060, int height = 900)
+    {
+        string key = $"{top.ToHtml()}-{bottom.ToHtml()}-{width}x{height}";
+        if (Gradients.TryGetValue(key, out ImageTexture? cached))
+        {
+            return cached;
+        }
+
+        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        for (int y = 0; y < height; y++)
+        {
+            float t = height <= 1 ? 0f : y / (float)(height - 1);
+            Color color = top.Lerp(bottom, t);
+            for (int x = 0; x < width; x++)
+            {
+                image.SetPixel(x, y, color);
+            }
+        }
+
+        var texture = ImageTexture.CreateFromImage(image);
+        Gradients[key] = texture;
+        return texture;
+    }
+
+    // ---------- 文字绘制 ----------
+
+    /// <summary>在 (x, y) 处画一段文字；centered=true 时以 (x, y) 为中心。</summary>
+    public static void DrawText(
+        CanvasItem target,
+        string text,
+        int fontSize,
+        Color color,
+        float x,
+        float y,
+        bool centered = false,
+        bool shadow = false)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        Vector2 size = Font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float px = centered ? x - size.X * 0.5f : x;
+        float py = y + fontSize * 0.35f;
+        if (shadow)
+        {
+            float offset = Math.Max(1f, fontSize * 0.03f);
+            target.DrawString(Font, new Vector2(px + offset, py + offset), text, HorizontalAlignment.Left, -1, fontSize, new Color(0f, 0f, 0f, 0.45f));
+        }
+
+        target.DrawString(Font, new Vector2(px, py), text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    /// <summary>画一段文字并返回它占的矩形（用于按钮文字/判定区）。</summary>
+    public static Rect2 MeasureText(string text, int fontSize, float x, float y, bool centered)
+    {
+        Vector2 size = Font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float px = centered ? x - size.X * 0.5f : x;
+        return new Rect2(px, y - size.Y * 0.5f, size.X, size.Y);
+    }
+
+    /// <summary>把文字画在一个矩形里（水平、垂直居中）。</summary>
+    public static void DrawTextInRect(CanvasItem target, string text, int fontSize, Color color, Rect2 rect, bool shadow = false)
+    {
+        Vector2 size = Font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float px = rect.Position.X + (rect.Size.X - size.X) * 0.5f;
+        float py = rect.Position.Y + (rect.Size.Y - size.Y) * 0.5f + fontSize * 0.78f;
+        if (shadow)
+        {
+            target.DrawString(Font, new Vector2(px + 2, py + 2), text, HorizontalAlignment.Left, -1, fontSize, new Color(0f, 0f, 0f, 0.4f));
+        }
+
+        target.DrawString(Font, new Vector2(px, py), text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    // ---------- 圆角矩形 ----------
+    private static readonly Dictionary<string, StyleBoxFlat> StyleBoxes = new(StringComparer.Ordinal);
+
+    public static StyleBoxFlat GetStyleBox(Color fill, Color? border, int borderWidth, int radius)
+    {
+        string key = $"{fill.ToHtml()}-{(border?.ToHtml() ?? "none")}-{borderWidth}-{radius}";
+        if (StyleBoxes.TryGetValue(key, out StyleBoxFlat? cached))
+        {
+            return cached;
+        }
+
+        var style = new StyleBoxFlat { BgColor = fill };
+        if (border is not null && borderWidth > 0)
+        {
+            style.BorderColor = border.Value;
+            style.SetBorderWidthAll(borderWidth);
+        }
+
+        style.SetCornerRadiusAll(radius);
+        StyleBoxes[key] = style;
         return style;
+    }
+
+    public static void DrawRoundedRect(CanvasItem target, Rect2 rect, Color fill, Color? border = null, int borderWidth = 0, int radius = 8)
+    {
+        target.DrawStyleBox(GetStyleBox(fill, border, borderWidth, radius), rect);
+    }
+
+    // ---------- 按钮样式 ----------
+
+    /// <summary>按钮外观参数（颜色/字号/边框/圆角都由 Python 原版 config.py 提供）。</summary>
+    public readonly struct ButtonStyle
+    {
+        public ButtonStyle(
+            Color normal,
+            Color hover,
+            Color border,
+            Color text,
+            int fontSize,
+            int borderWidth = 1,
+            int radius = 8,
+            Color? disabled = null,
+            Color? disabledText = null,
+            Color? active = null,
+            Color? activeHover = null)
+        {
+            Normal = normal;
+            Hover = hover;
+            Border = border;
+            Text = text;
+            FontSize = fontSize;
+            BorderWidth = borderWidth;
+            Radius = radius;
+            Disabled = disabled ?? Color.Color8(185, 185, 185);
+            DisabledText = disabledText ?? Color.Color8(100, 100, 100);
+            Active = active ?? normal;
+            ActiveHover = activeHover ?? hover;
+        }
+
+        public Color Normal { get; }
+        public Color Hover { get; }
+        public Color Border { get; }
+        public Color Text { get; }
+        public int FontSize { get; }
+        public int BorderWidth { get; }
+        public int Radius { get; }
+        public Color Disabled { get; }
+        public Color DisabledText { get; }
+        public Color Active { get; }
+        public Color ActiveHover { get; }
+    }
+
+    public static readonly ButtonStyle PauseButton = new(
+        Color.Color8(170, 220, 170), Color.Color8(140, 200, 140), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24,
+        active: Color.Color8(230, 190, 120), activeHover: Color.Color8(215, 170, 100));
+
+    public static readonly ButtonStyle HomeButton = new(
+        Color.Color8(120, 160, 210), Color.Color8(100, 140, 195), Color.Color8(40, 55, 80), Color.Color8(20, 28, 42), 20);
+
+    public static readonly ButtonStyle ResetButton = new(
+        Color.Color8(240, 170, 170), Color.Color8(225, 140, 140), Color.Color8(90, 50, 50), Color.Color8(50, 20, 20), 24);
+
+    public static readonly ButtonStyle RecordButton = new(
+        Color.Color8(250, 215, 150), Color.Color8(240, 195, 120), Color.Color8(90, 75, 40), Color.Color8(55, 40, 10), 22,
+        active: Color.Color8(170, 225, 190), activeHover: Color.Color8(140, 200, 165));
+
+    public static readonly ButtonStyle CreateRopeButton = new(
+        Color.Color8(170, 230, 180), Color.Color8(130, 205, 145), Color.Color8(50, 80, 60), Color.Color8(20, 40, 25), 22);
+
+    public static readonly ButtonStyle CreateBlockButton = new(
+        Color.Color8(175, 200, 245), Color.Color8(140, 170, 225), Color.Color8(70, 70, 90), Color.Color8(30, 30, 45), 22);
+
+    public static readonly ButtonStyle EditorBackButton = new(
+        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 22, radius: 6);
+
+    public static readonly ButtonStyle GrayButton = new(
+        Color.Color8(70, 82, 100), Color.Color8(98, 114, 138), Color.Color8(150, 165, 185), Color.Color8(232, 240, 250), 22, borderWidth: 2, radius: 10);
+
+    public static readonly ButtonStyle BetAButton = new(
+        Color.Color8(235, 120, 120), Color.Color8(250, 150, 150), Color.Color8(110, 45, 45), Color.Color8(60, 20, 20), 26,
+        radius: 12, disabled: Color.Color8(175, 175, 175), disabledText: Color.Color8(100, 100, 100));
+
+    public static readonly ButtonStyle BetBButton = new(
+        Color.Color8(120, 150, 235), Color.Color8(150, 180, 250), Color.Color8(40, 55, 110), Color.Color8(20, 30, 65), 26,
+        radius: 12, disabled: Color.Color8(175, 175, 175), disabledText: Color.Color8(100, 100, 100));
+
+    public static readonly ButtonStyle StartFightButton = new(
+        Color.Color8(245, 200, 95), Color.Color8(255, 220, 130), Color.Color8(110, 75, 20), Color.Color8(45, 30, 5), 34,
+        borderWidth: 3, radius: 16);
+
+    public static readonly ButtonStyle EntryPrimaryButton = new(
+        Color.Color8(214, 120, 92), Color.Color8(238, 148, 116), Color.Color8(92, 42, 28), Color.Color8(255, 246, 236), 46,
+        borderWidth: 4, radius: 26);
+
+    public static readonly ButtonStyle CustomModeButton = new(
+        Color.Color8(245, 190, 95), Color.Color8(255, 212, 125), Color.Color8(110, 75, 20), Color.Color8(45, 30, 5), 38,
+        borderWidth: 3, radius: 14);
+
+    public static readonly ButtonStyle ArenaModeButton = new(
+        Color.Color8(190, 120, 235), Color.Color8(210, 150, 250), Color.Color8(75, 40, 105), Color.Color8(32, 16, 48), 34,
+        borderWidth: 3, radius: 14);
+
+    public static readonly ButtonStyle ArenaBackButton = new(
+        Color.Color8(200, 150, 235), Color.Color8(218, 175, 248), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24,
+        disabled: Color.Color8(185, 185, 185), disabledText: Color.Color8(120, 120, 120));
+
+    /// <summary>画一个按钮（带悬停/禁用/激活三种状态）。</summary>
+    public static void DrawButton(
+        CanvasItem target,
+        Rect2 rect,
+        string text,
+        ButtonStyle style,
+        bool hovered,
+        bool enabled = true,
+        bool active = false)
+    {
+        Color fill;
+        Color textColor;
+        Color border = style.Border;
+        if (!enabled)
+        {
+            fill = style.Disabled;
+            textColor = style.DisabledText;
+        }
+        else if (active)
+        {
+            fill = hovered ? style.ActiveHover : style.Active;
+            textColor = style.Text;
+        }
+        else
+        {
+            fill = hovered ? style.Hover : style.Normal;
+            textColor = style.Text;
+        }
+
+        DrawRoundedRect(target, rect, fill, border, style.BorderWidth, style.Radius);
+        DrawTextInRect(target, text, style.FontSize, textColor, rect);
+    }
+
+    // ---------- 其他小工具 ----------
+
+    /// <summary>把秒数格式化成 Python 版的「分:秒.百分秒」，如 00:03.42。</summary>
+    public static string FormatTimer(double seconds)
+    {
+        if (seconds < 0)
+        {
+            seconds = 0;
+        }
+
+        int minutes = (int)(seconds / 60.0);
+        double rest = seconds - minutes * 60.0;
+        int whole = (int)rest;
+        int hundredths = (int)((rest - whole) * 100.0);
+        if (hundredths >= 100)
+        {
+            hundredths = 99;
+        }
+
+        return $"{minutes:00}:{whole:00}.{hundredths:00}";
+    }
+
+    /// <summary>累计金币的颜色：0 灰、正绿、负红（Python 原版规则）。</summary>
+    public static Color AccumulatedColor(int amount)
+    {
+        if (amount > 0)
+        {
+            return AccumulatedPositive;
+        }
+
+        if (amount < 0)
+        {
+            return AccumulatedNegative;
+        }
+
+        return AccumulatedNeutral;
+    }
+
+    /// <summary>画状态小图标（用 status 子文件夹的贴图，没有贴图时画小色块）。</summary>
+    public static void DrawStatusIcon(CanvasItem target, string statusId, Rect2 rect)
+    {
+        string path = statusId switch
+        {
+            "burn" => "status/burn.png",
+            "charge_boost" => "status/charge_boost.png",
+            _ => "",
+        };
+
+        Texture2D? texture = path.Length > 0 ? LoadTexture(path) : null;
+        if (texture is not null)
+        {
+            target.DrawTextureRect(texture, rect, false);
+            return;
+        }
+
+        Color color = statusId switch
+        {
+            "frozen" => Color.Color8(150, 210, 255),
+            "ice_slow" => Color.Color8(120, 180, 240),
+            "burn" => Color.Color8(240, 150, 60),
+            "charge_boost" => Color.Color8(120, 220, 255),
+            _ => Color.Color8(200, 200, 200),
+        };
+        target.DrawRect(rect, color);
     }
 }

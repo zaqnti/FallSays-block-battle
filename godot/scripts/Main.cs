@@ -57,7 +57,11 @@ public partial class Main : Node2D
             }
             else if (HasArg(args, "--arena"))
             {
-                ShowArena();
+                ArenaScreen arena = ShowArena();
+                if (HasArg(args, "--bet"))
+                {
+                    arena.DebugStartPreBattle(); // 截图验收：直接进入第一场押注阶段
+                }
             }
             else if (HasArg(args, "--editor"))
             {
@@ -101,7 +105,9 @@ public partial class Main : Node2D
         var editor = new EditorScreen();
         editor.Setup(_session);
         editor.StartBattleRequested += world => ShowBattle(world, autoStart: true);
-        editor.BackRequested += ShowMainMenu;
+        // 编辑器“返回”= 回到普通界面（未开始的对战预览）；“主界面”= 回主菜单，和 Python 原版一致。
+        editor.BackRequested += () => ShowBattle(_session.CreateBattleFromRoster(startImmediately: false), autoStart: false);
+        editor.HomeRequested += ShowMainMenu;
         ShowScreen(editor);
     }
 
@@ -110,10 +116,11 @@ public partial class Main : Node2D
         var battle = new BattleScreen();
         battle.Setup(_session, autoStart, world);
         battle.BackRequested += ShowMainMenu;
+        battle.CreateRequested += ShowEditor;
         ShowScreen(battle);
     }
 
-    private void ShowArena(bool autoPlay = false)
+    private ArenaScreen ShowArena(bool autoPlay = false)
     {
         var arena = new ArenaScreen { AutoPlay = autoPlay };
         arena.Setup(_session);
@@ -124,6 +131,7 @@ public partial class Main : Node2D
         }
 
         ShowScreen(arena);
+        return arena;
     }
 
     /// <summary>截屏验收：等 60 帧让界面稳定，存 PNG 后退出。</summary>

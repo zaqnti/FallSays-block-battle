@@ -4,103 +4,143 @@ using Godot;
 namespace BallGame.Game;
 
 /// <summary>
-/// 游戏主界面（P4）：铺满窗口的标题 + 两个主按钮「自定义模式」「赌斗场」，
-/// 右上角显示金币数量。与 Python 版主界面一致。
+/// 游戏主界面（对应 Python 原版 draw_main_menu）：铺满窗口的渐变背景 + 大标题 + 两个大按钮 + 退出按钮。
+/// 视觉与位置全部按 Python 版 config.py 的“游戏主界面设置”一节还原。
 /// </summary>
 public partial class MainMenu : Control
 {
-    /// <summary>点「自定义模式」：进入阵容编辑 / 对战界面。</summary>
     public event Action? CustomModePressed;
-
-    /// <summary>点「赌斗场」：进入赌斗场入场。</summary>
     public event Action? ArenaPressed;
-
-    /// <summary>点「退出」：关闭游戏。</summary>
     public event Action? QuitPressed;
+
+    private GameSession _session = null!;
+    private Rect2 _customRect;
+    private Rect2 _arenaRect;
+    private Rect2 _quitRect;
+    private Rect2 _hoverRect = new(-10000, -10000, 0, 0);
 
     public void Setup(GameSession session)
     {
-        Position = Vector2.Zero;
-        Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
-        BuildUi(session);
+        _session = session;
     }
 
-    private void BuildUi(GameSession session)
+    public override void _Ready()
     {
-        var background = new ColorRect
+        Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
+        MouseFilter = MouseFilterEnum.Stop;
+        BuildLayout();
+        QueueRedraw();
+    }
+
+    private void BuildLayout()
+    {
+        const float windowWidth = 1060f;
+        const float customWidth = 340f;
+        const float arenaWidth = 200f;
+        const float gap = 30f;
+        const float height = 86f;
+        const float centerY = 500f;
+
+        float totalWidth = customWidth + gap + arenaWidth;
+        float left = (windowWidth - totalWidth) * 0.5f;
+        _customRect = new Rect2(left, centerY - height * 0.5f, customWidth, height);
+        _arenaRect = new Rect2(left + customWidth + gap, centerY - height * 0.5f, arenaWidth, height);
+        _quitRect = new Rect2((windowWidth - 180f) * 0.5f, 668f - 48f * 0.5f, 180f, 48f);
+    }
+
+    public override void _Process(double delta)
+    {
+        Vector2 mouse = GetLocalMousePosition();
+        Rect2 hovered = new(-10000, -10000, 0, 0);
+        if (_customRect.HasPoint(mouse))
         {
-            Color = UiTheme.WindowBackground,
-            Position = Vector2.Zero,
-            Size = Size,
-        };
-        AddChild(background);
-
-        // 左上角标题区（与 Python 版主界面的视觉层级一致：大标题 + 小说明）。
-        var titleBox = new VBoxContainer
+            hovered = _customRect;
+        }
+        else if (_arenaRect.HasPoint(mouse))
         {
-            Position = new Vector2(90, 120),
-            Size = new Vector2((float)GameSession.WindowWidth - 180, 180),
-        };
-        titleBox.AddThemeConstantOverride("separation", 10);
-        background.AddChild(titleBox);
-
-        Label title = UiTheme.MakeLabel("方块战斗", 76, UiTheme.AccentColor);
-        title.HorizontalAlignment = HorizontalAlignment.Left;
-        titleBox.AddChild(title);
-
-        Label subtitle = UiTheme.MakeLabel("自动对战模拟器 · 方块自动互撞，玩家只观战", 22, UiTheme.SubTextColor);
-        titleBox.AddChild(subtitle);
-
-        // 两个主按钮（Python 版主界面只有这两个入口）。
-        var buttonBox = new VBoxContainer
+            hovered = _arenaRect;
+        }
+        else if (_quitRect.HasPoint(mouse))
         {
-            Position = new Vector2(90, 360),
-            Size = new Vector2(360, 200),
-        };
-        buttonBox.AddThemeConstantOverride("separation", 18);
-        background.AddChild(buttonBox);
+            hovered = _quitRect;
+        }
 
-        Button customButton = UiTheme.MakeButton("自定义模式", 28, accent: true);
-        customButton.CustomMinimumSize = new Vector2(360, 64);
-        customButton.Pressed += () => CustomModePressed?.Invoke();
-        buttonBox.AddChild(customButton);
-
-        Button arenaButton = UiTheme.MakeButton("赌斗场", 28);
-        arenaButton.CustomMinimumSize = new Vector2(360, 64);
-        arenaButton.Pressed += () => ArenaPressed?.Invoke();
-        buttonBox.AddChild(arenaButton);
-
-        Button quitButton = UiTheme.MakeButton("退出游戏", 20);
-        quitButton.CustomMinimumSize = new Vector2(360, 52);
-        quitButton.Pressed += () => QuitPressed?.Invoke();
-        buttonBox.AddChild(quitButton);
-
-        // 右上角金币：图标 + 数字。
-        var coinBox = new HBoxContainer
+        if (hovered != _hoverRect)
         {
-            Position = new Vector2((float)GameSession.WindowWidth - 250, 24),
-            Size = new Vector2(210, 46),
-        };
-        coinBox.AddThemeConstantOverride("separation", 8);
-        background.AddChild(coinBox);
+            _hoverRect = hovered;
+            QueueRedraw();
+        }
+    }
 
-        var coinIcon = new TextureRect
+    public override void _Draw()
+    {
+        // ① 渐变背景
+        DrawTextureRect(
+            UiTheme.GradientTexture(UiTheme.MenuGradientTop, UiTheme.MenuGradientBottom),
+            new Rect2(0, 0, (float)GameSession.WindowWidth, (float)GameSession.WindowHeight),
+            false);
+
+        // ② 大标题 + 副标题（带阴影）
+        UiTheme.DrawText(this, "方块战斗", 92, Colors.White, 530, 250, centered: true, shadow: true);
+        UiTheme.DrawText(this, "自动对战模拟器", 26, Color.Color8(205, 220, 240), 530, 332, centered: true);
+
+        // ③ 两个大按钮（并排）
+        UiTheme.DrawButton(this, _customRect, "自定义模式", UiTheme.CustomModeButton, _hoverRect == _customRect);
+        UiTheme.DrawButton(this, _arenaRect, "赌斗场", UiTheme.ArenaModeButton, _hoverRect == _arenaRect);
+
+        // ④ 提示与退出按钮
+        UiTheme.DrawText(this, "自定义模式自由摆阵，赌斗场按价格随机组队对战", 20, Color.Color8(215, 228, 245), 530, 582, centered: true);
+        UiTheme.DrawButton(this, _quitRect, "退出游戏", UiTheme.GrayButton, _hoverRect == _quitRect);
+        UiTheme.DrawText(this, "按 ESC 键也可以退出游戏", 18, Color.Color8(170, 186, 208), 530, 870, centered: true);
+
+        // 右上角金币（数字在图标左边，右对齐）
+        string coinsText = _session.Coins.ToString();
+        Vector2 coinsSize = UiTheme.Font.GetStringSize(coinsText, HorizontalAlignment.Left, -1, 30);
+        Texture2D? coin = UiTheme.LoadTexture("ui/coin.png");
+        float iconSize = 40f;
+        float iconX = 1060f - 20f - iconSize;
+        float iconY = 16f;
+        if (coin is not null)
         {
-            Texture = GD.Load<Texture2D>("res://assets/textures/ui/coin.png"),
-            CustomMinimumSize = new Vector2(40, 40),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-        };
-        coinBox.AddChild(coinIcon);
-        Label coinLabel = UiTheme.MakeLabel($"金币：{session.Coins}", 26, UiTheme.AccentColor);
-        coinLabel.SizeFlagsVertical = SizeFlags.ShrinkCenter;
-        coinBox.AddChild(coinLabel);
+            DrawTextureRect(coin, new Rect2(iconX, iconY, iconSize, iconSize), false);
+        }
+        else
+        {
+            DrawCircle(new Vector2(iconX + iconSize * 0.5f, iconY + iconSize * 0.5f), iconSize * 0.45f, Color.Color8(255, 210, 80));
+        }
 
-        Label hint = UiTheme.MakeLabel(
-            "默认阵容可直接点「自定义模式」观战；也可以在赌斗场用金币押注。",
-            16,
-            UiTheme.SubTextColor);
-        hint.Position = new Vector2(90, 620);
-        background.AddChild(hint);
+        UiTheme.DrawText(this, coinsText, 30, UiTheme.CoinTextColor, iconX - 12f - coinsSize.X, iconY + iconSize * 0.5f, centered: false);
+    }
+
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (@event is not InputEventMouseButton mouseButton ||
+            mouseButton.ButtonIndex != MouseButton.Left ||
+            !mouseButton.Pressed)
+        {
+            return;
+        }
+
+        Vector2 position = mouseButton.Position;
+        if (_customRect.HasPoint(position))
+        {
+            CustomModePressed?.Invoke();
+        }
+        else if (_arenaRect.HasPoint(position))
+        {
+            ArenaPressed?.Invoke();
+        }
+        else if (_quitRect.HasPoint(position))
+        {
+            QuitPressed?.Invoke();
+        }
+    }
+
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is InputEventKey key && key.Pressed && key.Keycode == Key.Escape)
+        {
+            QuitPressed?.Invoke();
+        }
     }
 }

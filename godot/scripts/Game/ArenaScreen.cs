@@ -2,565 +2,763 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BallGame.Core;
+using BallGame.Domain;
 using Godot;
 
 namespace BallGame.Game;
 
 /// <summary>
-/// 赌斗场（P5）：入场 → 初级场 → 共 3 场 2v2 随机阵容对赌 → 统一结算加减金币。
-///
-/// 与 Python 版规则一致的关键点：
-///   · 每场按“价格”随机生成左右两边阵容（这里用随机挑方块近似，数值取自图鉴 price）；
-///   · 生成后先押注（本金 10 金币、只能押左边或右边），再开始对赌；
-///   · 押对 +x、押错 −x，3 场结束统一结算；
-///   · 初级保护：结算时最多扣到 0，不会出现负金币。
-/// 界面只显示开打后的战斗，与 Python 版“赌斗场也保留暂停”的观战体验一致。
+/// 赌斗场（对应 Python 原版“赌斗场入场 → 押注 → 对赌 → 三场结算”流程）：
+/// 每场按价格随机生成左右各 2 个方块，先押注（押左/押右），可选“开始对赌”提前开打，
+/// 三场结束后统一结算（含初级保护：金币不会被扣成负数）。
+/// 画面样式按 Python 原版还原：入场渐变页 + 白底战场 + 灰面板 + 浅色侧边栏。
 /// </summary>
 public partial class ArenaScreen : Control
 {
-    /// <summary>点「主界面」。</summary>
-    public event Action? BackRequested;
+    private const double FixedDt = 1.0 / 60.0;
+    private const double PreBattleSeconds = 120.0;
+    private const double RoundMaxSeconds = 180.0;
+    private const int RoundCount = 3;
+    private static readonly int[] BetCoins = { 50, 60, 75 };
+    private static readonly int[] PriceTargets = { 220, 300, 440 };
 
-    /// <summary>自动演示玩完 3 场后触发（给自动验收用）。</summary>
+    public event Action? BackRequested;
     public event Action? DemoFinished;
 
-    /// <summary>自动演示：自动开初级场、自动押左边、自动开打，跑完 3 场后触发 DemoFinished。</summary>
+    /// <summary>自动演示（验收用）：自动押注、加速战斗、自动推进三场。</summary>
     public bool AutoPlay { get; set; }
-
-    private enum ArenaPhase
-    {
-        Entrance,
-        RoundReady,
-        Battle,
-        RoundResult,
-        Settlement,
-    }
-
-    private const int ArenaBet = 10;
-    private const int TotalRounds = 3;
 
     private GameSession _session = null!;
     private BattleView _view = null!;
-    private VBoxContainer _panelBox = null!;
-    private Label _coinsLabel = null!;
-    private Label _accumulatedLabel = null!;
-    private Label _betLabel = null!;
-    private ArenaPhase _phase = ArenaPhase.Entrance;
-    private int _roundIndex;
-    private int _totalDelta;
-    private int _betSide; // -1 = 未押，0 = 左，1 = 右
+    private DrawOverlay _overlay = null!;
+
+    private enum Phase
+    {
+        Entry,
+        PreBattle,
+        Battle,
+        RoundResult,
+        Finished,
+    }
+
+    private Phase _phase = Phase.Entry;
     private BattleWorld? _world;
-    private List<string> _leftBlocks = new();
-    private List<string> _rightBlocks = new();
-    private double _countdown;
-    // 自动演示用的计时器（AutoPlay 打开时才走动）。
-    private double _autoTimer;
-    private ArenaPhase _autoLastPhase = ArenaPhase.Entrance;
-    private bool _demoReported;
-    private double _accumulator;
-    private double _uiTimer;
-    private string _roundResultText = "";
-    private System.Random _random = new();
+    private int _round = 1;
+    private string? _selectedSide;
+    private int _accumulated;
+    private readonly List<string?> _roundWinners = new();
+    private double _betTimeLeft = PreBattleSeconds;
+    private double _roundTimer;
+    private double _accum;
+    private double _phaseElapsed;
+    private bool _paused;
+    private bool _protectionApplied;
+    private BallState? _selected;
+
+    private Rect2 _entryRect;
+    private Rect2 _entryBackRect;
+    private Rect2 _backRect;
+    private Rect2 _pauseRect;
+    private Rect2 _restartRect;
+    private Rect2 _betARect;
+    private Rect2 _betBRect;
+    private Rect2 _startFightRect;
+
+    private enum HoverTarget
+    {
+        None,
+        Entry,
+        EntryBack,
+        Back,
+        Pause,
+        Restart,
+        BetA,
+        BetB,
+        StartFight,
+    }
+
+    private HoverTarget _hover;
 
     public void Setup(GameSession session)
     {
         _session = session;
-        _random = new System.Random(20261107);
-        Position = Vector2.Zero;
+    }
+
+    public override void _Ready()
+    {
         Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
-        BuildUi();
-        ShowEntrance();
-        if (AutoPlay)
-        {
-            // 等界面搭完再自动开始（延迟一帧，避免在 Setup 里直接切阶段）。
-            CallDeferred(nameof(StartArena));
-        }
-    }
+        MouseFilter = MouseFilterEnum.Stop;
 
-    private void BuildUi()
-    {
-        var background = new ColorRect
-        {
-            Color = UiTheme.WindowBackground,
-            Position = Vector2.Zero,
-            Size = Size,
-        };
-        AddChild(background);
+        BuildRects();
 
-        _view = new BattleView { Position = Vector2.Zero };
-        _view.SetTextureResolver(BlockTexturePath);
+        _view = new BattleView();
         AddChild(_view);
+        _view.Position = Vector2.Zero;
+        _view.TextureProvider = ResolveTexture;
+        _view.Visible = false;
 
-        var panel = new Panel
-        {
-            Position = new Vector2(0, (float)GameSession.BattleHeight),
-            Size = new Vector2((float)GameSession.BattleWidth, (float)GameSession.PanelHeight),
-        };
-        panel.AddThemeStyleboxOverride("panel", UiTheme.MakeStyleBox(UiTheme.PanelBackground, UiTheme.PanelBorder));
-        AddChild(panel);
+        _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };
+        AddChild(_overlay);
+        _overlay.Position = Vector2.Zero;
+        _overlay.Visible = false;
 
-        _panelBox = new VBoxContainer
-        {
-            Position = new Vector2(18, 12),
-            Size = new Vector2((float)GameSession.BattleWidth - 36, (float)GameSession.PanelHeight - 24),
-        };
-        _panelBox.AddThemeConstantOverride("separation", 8);
-        panel.AddChild(_panelBox);
-
-        var sidebar = new Panel
-        {
-            Position = new Vector2((float)GameSession.BattleWidth, 0),
-            Size = new Vector2((float)GameSession.SidebarWidth, (float)GameSession.WindowHeight),
-        };
-        sidebar.AddThemeStyleboxOverride("panel", UiTheme.MakeStyleBox(UiTheme.PanelBackground, UiTheme.PanelBorder));
-        AddChild(sidebar);
-
-        var sidebarBox = new VBoxContainer
-        {
-            Position = new Vector2(12, 12),
-            Size = new Vector2((float)GameSession.SidebarWidth - 24, (float)GameSession.WindowHeight - 24),
-        };
-        sidebarBox.AddThemeConstantOverride("separation", 8);
-        sidebar.AddChild(sidebarBox);
-        sidebarBox.AddChild(UiTheme.MakeLabel("赌斗场", 24, UiTheme.AccentColor));
-        sidebarBox.AddChild(UiTheme.MakeLabel("初级场 · 3 场 2v2", 15, UiTheme.SubTextColor));
-        _coinsLabel = UiTheme.MakeLabel("金币：0", 18, UiTheme.AccentColor);
-        sidebarBox.AddChild(_coinsLabel);
-        _accumulatedLabel = UiTheme.MakeLabel("当前已积累金币：0", 15);
-        sidebarBox.AddChild(_accumulatedLabel);
-        _betLabel = UiTheme.MakeLabel("本场押注：未押", 15, UiTheme.SubTextColor);
-        sidebarBox.AddChild(_betLabel);
-        sidebarBox.AddChild(UiTheme.MakeLabel("押对 +10，押错 -10，3 场统一结算。", 13, UiTheme.SubTextColor));
+        _phase = Phase.Entry;
+        QueueRedraw();
     }
 
-    // ------------------------------------------------------------------
-    // 各阶段界面
-    // ------------------------------------------------------------------
-
-    private void ClearPanel()
+    private void BuildRects()
     {
-        foreach (Node child in _panelBox.GetChildren())
+        _entryRect = new Rect2(530 - 80, 470 - 190, 160, 380);
+        _entryBackRect = new Rect2(530 - 90, 790 - 24, 180, 48);
+        _backRect = new Rect2(16, 616, 96, 44);
+        _pauseRect = new Rect2(124, 616, 96, 44);
+        _restartRect = new Rect2(315, 616, 170, 44);
+        _betARect = new Rect2(50, 780 - 32, 220, 64);
+        _betBRect = new Rect2(800 - 50 - 220, 780 - 32, 220, 64);
+        _startFightRect = new Rect2(400 - 130, 300 - 40, 260, 80);
+    }
+
+    private string? ResolveTexture(string id)
+    {
+        if (_session.Data.Blocks.TryGetValue(id, out BlockDef? def) && !string.IsNullOrEmpty(def.Texture))
         {
-            child.QueueFree();
+            string path = def.Texture;
+            return path.Contains('/') ? path : "units/" + path;
         }
+
+        return null;
     }
 
-    private void ShowEntrance()
+    // ------------------------------------------------------------------
+    // 流程
+    // ------------------------------------------------------------------
+
+    /// <summary>截图验收专用：直接进入第一场的押注阶段（不影响正常流程）。</summary>
+    public void DebugStartPreBattle()
     {
-        _phase = ArenaPhase.Entrance;
-        _view.World = null;
-        _view.Refresh();
-        ClearPanel();
-
-        _panelBox.AddChild(UiTheme.MakeLabel("赌斗场入场", 30, UiTheme.AccentColor));
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            "初级场：每场按价格随机生成左右两边各 2 个方块，共 3 场；先押注、再对赌。",
-            16,
-            UiTheme.SubTextColor));
-
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 12);
-        _panelBox.AddChild(row);
-
-        Button primary = UiTheme.MakeButton("初级场（开始）", 20, accent: true);
-        primary.CustomMinimumSize = new Vector2(240, 50);
-        primary.Pressed += StartArena;
-        row.AddChild(primary);
-
-        Button back = UiTheme.MakeButton("主界面", 18);
-        back.CustomMinimumSize = new Vector2(150, 50);
-        back.Pressed += () => BackRequested?.Invoke();
-        row.AddChild(back);
-
-        RefreshSidebar();
+        StartArena();
     }
 
     private void StartArena()
     {
-        _roundIndex = 0;
-        _totalDelta = 0;
-        GenerateRound();
+        _round = 1;
+        _accumulated = 0;
+        _roundWinners.Clear();
+        _protectionApplied = false;
+        StartRound();
     }
 
-    private void GenerateRound()
+    private void StartRound()
     {
-        _phase = ArenaPhase.RoundReady;
-        _betSide = -1;
-        _countdown = 8.0;
-        _roundResultText = "";
-        _leftBlocks = RollSide(200.0);
-        _rightBlocks = RollSide(200.0);
-        _world = null;
-        _view.World = null;
-        _view.Refresh();
-        ShowBetPanel();
-        RefreshSidebar();
+        _world = BuildArenaWorld();
+        _view.SetWorld(_world);
+        _view.Visible = true;
+        _overlay.Visible = true;
+        _selectedSide = null;
+        _selected = null;
+        _betTimeLeft = PreBattleSeconds;
+        _roundTimer = 0;
+        _accum = 0;
+        _phaseElapsed = 0;
+        _paused = false;
+        _phase = Phase.PreBattle;
+        QueueRedraw();
     }
 
-    private List<string> RollSide(double targetPrice)
+    private BattleWorld BuildArenaWorld()
     {
-        var pool = _session.Data.Blocks.Keys
-            .Where(id => id != "bazi")
-            .ToList();
-        var side = new List<string>();
-        while (side.Count < 2 && pool.Count > 0)
+        BattleWorld world = _session.CreateWorld();
+        var random = new System.Random();
+        int target = PriceTargets[Math.Clamp(_round - 1, 0, PriceTargets.Length - 1)];
+        List<string> left = _session.RollArenaSide(random, target);
+        List<string> right = _session.RollArenaSide(random, target);
+        double[] ySlots = { 250, 420 };
+        double[] leftX = { 150, 150 };
+        double[] rightX = { 650, 650 };
+        for (int i = 0; i < left.Count && i < 2; i++)
         {
-            // 尽量挑价格接近目标值的方块（Python 版按价格生成阵容的规则简化）。
-            string pick = pool[_random.Next(pool.Count)];
-            side.Add(pick);
-            pool.Remove(pick);
+            string name = "A方" + _session.BlockDisplayName(left[i]) + (i + 1);
+            _session.SpawnBlock(world, left[i], leftX[i], ySlots[i], name, "A");
         }
 
-        return side;
-    }
-
-    private void ShowBetPanel()
-    {
-        ClearPanel();
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            $"第 {_roundIndex + 1} / {TotalRounds} 场 · 选择押注（本金 {ArenaBet} 金币）",
-            24,
-            UiTheme.AccentColor));
-        var lineupRow = new HBoxContainer();
-        lineupRow.AddThemeConstantOverride("separation", 40);
-        _panelBox.AddChild(lineupRow);
-        lineupRow.AddChild(UiTheme.MakeLabel($"左边：{SideText(_leftBlocks)}", 17, UiTheme.TeamColor("A")));
-        lineupRow.AddChild(UiTheme.MakeLabel($"右边：{SideText(_rightBlocks)}", 17, UiTheme.TeamColor("B")));
-
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 12);
-        _panelBox.AddChild(row);
-
-        Button leftBet = UiTheme.MakeButton("押左边 10 金币", 18, accent: true);
-        leftBet.CustomMinimumSize = new Vector2(190, 46);
-        leftBet.Disabled = _session.Coins < ArenaBet;
-        leftBet.Pressed += () => ChooseSide(0);
-        row.AddChild(leftBet);
-
-        Button rightBet = UiTheme.MakeButton("押右边 10 金币", 18, accent: true);
-        rightBet.CustomMinimumSize = new Vector2(190, 46);
-        rightBet.Disabled = _session.Coins < ArenaBet;
-        rightBet.Pressed += () => ChooseSide(1);
-        row.AddChild(rightBet);
-
-        Button startButton = UiTheme.MakeButton("开始对赌", 18);
-        startButton.CustomMinimumSize = new Vector2(160, 46);
-        startButton.Pressed += BeginBattle;
-        row.AddChild(startButton);
-
-        if (_session.Coins < ArenaBet)
+        for (int i = 0; i < right.Count && i < 2; i++)
         {
-            _panelBox.AddChild(UiTheme.MakeLabel("金币不足 10，只能观战（不押注也能开始对赌）。", 14, UiTheme.SubTextColor));
-        }
-    }
-
-    private static string SideText(List<string> blocks)
-    {
-        return string.Join(" + ", blocks.Select(id => id.Replace("block_", "")));
-    }
-
-    private void ChooseSide(int side)
-    {
-        _betSide = side;
-        _betLabel.Text = side == 0 ? "本场押注：左边 10 金币" : "本场押注：右边 10 金币";
-        RefreshSidebar();
-    }
-
-    private void BeginBattle()
-    {
-        _phase = ArenaPhase.Battle;
-        _world = _session.CreateWorld();
-
-        var leftPositions = new (double X, double Y)[] { (150, 250), (150, 420) };
-        var rightPositions = new (double X, double Y)[] { (650, 250), (650, 420) };
-        for (int i = 0; i < _leftBlocks.Count; i++)
-        {
-            _session.SpawnBlock(_world, _leftBlocks[i], leftPositions[i].X, leftPositions[i].Y, $"左{i + 1}", "A");
+            string name = "B方" + _session.BlockDisplayName(right[i]) + (i + 1);
+            _session.SpawnBlock(world, right[i], rightX[i], ySlots[i], name, "B");
         }
 
-        for (int i = 0; i < _rightBlocks.Count; i++)
+        return world;
+    }
+
+    private void StartFight()
+    {
+        if (_phase != Phase.PreBattle || _world is null)
         {
-            _session.SpawnBlock(_world, _rightBlocks[i], rightPositions[i].X, rightPositions[i].Y, $"右{i + 1}", "B");
+            return;
         }
 
         _world.StartBattle();
-        _view.World = _world;
-        _accumulator = 0.0;
-        ShowBattlePanel();
+        _phase = Phase.Battle;
+        _phaseElapsed = 0;
+        _roundTimer = 0;
+        _accum = 0;
+        QueueRedraw();
     }
 
-    private void ShowBattlePanel()
+    private void EndRound()
     {
-        ClearPanel();
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            $"第 {_roundIndex + 1} / {TotalRounds} 场 对战中……",
-            24,
-            UiTheme.AccentColor));
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            _betSide == 0 ? "你押了左边（A 队）" : _betSide == 1 ? "你押了右边（B 队）" : "本场未押注",
-            16,
-            UiTheme.SubTextColor));
+        if (_world is null)
+        {
+            return;
+        }
+
+        string? winner = DetermineWinner(_world);
+        _roundWinners.Add(winner);
+        if (_selectedSide is not null && winner is not null && winner == _selectedSide)
+        {
+            _accumulated += BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
+        }
+        else if (_selectedSide is not null && winner is not null && winner != _selectedSide)
+        {
+            _accumulated -= BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
+        }
+
+        _phase = Phase.RoundResult;
+        _phaseElapsed = 0;
+        QueueRedraw();
     }
+
+    private string? DetermineWinner(BattleWorld world)
+    {
+        if (world.Victory is not null)
+        {
+            VictoryResult victory = world.Victory;
+            if (victory.IsDraw)
+            {
+                return null;
+            }
+
+            if (victory.Team is not null)
+            {
+                return victory.Team;
+            }
+
+            return victory.Ball?.Team;
+        }
+
+        // 超时：按双方总生命值判定，相等算平局
+        double leftHp = world.Balls.Where(ball => ball.Team == "A").Sum(ball => ball.Hp);
+        double rightHp = world.Balls.Where(ball => ball.Team == "B").Sum(ball => ball.Hp);
+        if (Math.Abs(leftHp - rightHp) < 0.001)
+        {
+            return null;
+        }
+
+        return leftHp > rightHp ? "A" : "B";
+    }
+
+    private void AdvanceRound()
+    {
+        if (_round >= RoundCount)
+        {
+            FinishArena();
+            return;
+        }
+
+        _round++;
+        StartRound();
+    }
+
+    private void FinishArena()
+    {
+        _phase = Phase.Finished;
+        int coinsBefore = _session.Coins;
+        int protectedCoins = coinsBefore + _accumulated;
+        if (protectedCoins < 0)
+        {
+            protectedCoins = 0;
+            _protectionApplied = true;
+        }
+
+        _session.AddCoins(protectedCoins - coinsBefore);
+        _session.SaveCoins();
+        GameLog.Write($"[赌斗场] 三场结算：累计 {_accumulated:+0;-0;0} 金币，金币 {coinsBefore} → {_session.Coins}" + (_protectionApplied ? "（初级保护生效）" : ""));
+        _phaseElapsed = 0;
+        QueueRedraw();
+
+        if (AutoPlay)
+        {
+            GD.Print($"[ARENA] 自动演示完成：3 场累计 {_accumulated:+0;-0;0} 金币，当前金币 {_session.Coins}");
+            DemoFinished?.Invoke();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 每帧逻辑
+    // ------------------------------------------------------------------
 
     public override void _Process(double delta)
     {
-        UpdateAutoPlay(delta);
-
-        if (_phase == ArenaPhase.RoundReady)
-        {
-            _countdown -= delta;
-            if (_countdown <= 0)
-            {
-                BeginBattle();
-            }
-            else if (_countdown % 1.0 < delta)
-            {
-                // 每秒刷新一次倒计时文字（简单处理：整秒时重建面板代价太低，这里只更新不重建）。
-                RefreshSidebar();
-            }
-
-            return;
-        }
-
-        if (_phase != ArenaPhase.Battle || _world is null)
-        {
-            return;
-        }
-
-        _accumulator += AutoPlay ? delta * 8.0 : delta;
-        const double fixedDt = BattleWorld.FixedDt;
-        int steps = 0;
-        while (_accumulator >= fixedDt && steps < (AutoPlay ? 64 : 8))
-        {
-            _world.Step(fixedDt);
-            _accumulator -= fixedDt;
-            steps++;
-        }
-
-        if (steps > 0)
-        {
-            _view.Refresh();
-        }
-
-        if (_world.Victory is not null)
-        {
-            FinishRound();
-            return;
-        }
-
-        _uiTimer += delta;
-        if (_uiTimer >= 0.25)
-        {
-            _uiTimer = 0;
-            RefreshSidebar();
-        }
-    }
-
-    /// <summary>
-    /// 自动演示：只在 AutoPlay 打开时工作。
-    /// 每阶段进入后等一小会儿，然后替玩家点「押左边」→「开始对赌」→「下一场」，
-    /// 3 场全跑完后打印摘要并触发 DemoFinished（Main 收到后退出）。
-    /// </summary>
-    private void UpdateAutoPlay(double delta)
-    {
-        if (!AutoPlay)
-        {
-            return;
-        }
-
-        if (_phase != _autoLastPhase)
-        {
-            _autoLastPhase = _phase;
-            _autoTimer = 0;
-        }
-
-        _autoTimer += delta;
-
         switch (_phase)
         {
-            case ArenaPhase.RoundReady:
-                if (_betSide < 0 && _autoTimer >= 0.5)
+            case Phase.Entry:
+                if (AutoPlay && (_phaseElapsed += delta) > 0.4)
                 {
-                    _autoTimer = 0;
-                    ChooseSide(0);
-                }
-                else if (_betSide >= 0 && _autoTimer >= 0.8)
-                {
-                    _autoTimer = 0;
-                    BeginBattle();
+                    _phaseElapsed = 0;
+                    StartArena();
                 }
 
                 break;
 
-            case ArenaPhase.RoundResult:
-                if (_autoTimer >= 0.6)
+            case Phase.PreBattle:
+                _phaseElapsed += delta;
+                if (!AutoPlay)
                 {
-                    _autoTimer = 0;
-                    AdvanceAfterRound();
+                    if (!_paused)
+                    {
+                        _betTimeLeft = Math.Max(0, _betTimeLeft - delta);
+                    }
+                }
+                else
+                {
+                    _betTimeLeft = Math.Max(0, _betTimeLeft - delta * 30.0);
+                    if (_selectedSide is null && _phaseElapsed > 0.5)
+                    {
+                        _selectedSide = "A";
+                    }
+
+                    if (_phaseElapsed > 1.2)
+                    {
+                        StartFight();
+                    }
+                }
+
+                if (_phase == Phase.PreBattle && _betTimeLeft <= 0)
+                {
+                    StartFight();
                 }
 
                 break;
 
-            case ArenaPhase.Settlement:
-                if (!_demoReported && _autoTimer >= 0.4)
+            case Phase.Battle:
+                if (_world is not null && !_paused)
                 {
-                    _demoReported = true;
-                    GD.Print($"[ARENA] 自动演示完成：3 场累计 {_totalDelta} 金币，当前金币 {_session.Coins}");
-                    DemoFinished?.Invoke();
+                    double speed = AutoPlay ? 8.0 : 1.0;
+                    int maxSteps = AutoPlay ? 64 : 16;
+                    _accum += delta * speed;
+                    int steps = 0;
+                    while (_accum >= FixedDt && steps < maxSteps)
+                    {
+                        _world.Step(FixedDt);
+                        _accum -= FixedDt;
+                        _roundTimer += FixedDt;
+                        steps++;
+                        if (_world.Victory is not null || _roundTimer >= RoundMaxSeconds)
+                        {
+                            break;
+                        }
+                    }
+
+                    _phaseElapsed += delta;
+                    if (_world.Victory is not null || _roundTimer >= RoundMaxSeconds)
+                    {
+                        EndRound();
+                    }
+                }
+
+                break;
+
+            case Phase.RoundResult:
+                _phaseElapsed += delta;
+                if (_phaseElapsed >= (AutoPlay ? 0.6 : 2.5))
+                {
+                    AdvanceRound();
+                }
+
+                break;
+
+            case Phase.Finished:
+                _phaseElapsed += delta;
+                break;
+        }
+
+        UpdateHover();
+        _view.Refresh();
+        _overlay.Refresh();
+        QueueRedraw();
+    }
+
+    private void UpdateHover()
+    {
+        Vector2 mouse = GetLocalMousePosition();
+        HoverTarget hover = HoverTarget.None;
+        switch (_phase)
+        {
+            case Phase.Entry:
+                if (_entryRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.Entry;
+                }
+                else if (_entryBackRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.EntryBack;
+                }
+
+                break;
+            case Phase.Finished:
+                if (_backRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.Back;
+                }
+                else if (_restartRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.Restart;
+                }
+
+                break;
+            default:
+                if (_backRect.HasPoint(mouse) && _phase == Phase.Battle)
+                {
+                    hover = HoverTarget.Back;
+                }
+                else if (_pauseRect.HasPoint(mouse) && _phase == Phase.Battle)
+                {
+                    hover = HoverTarget.Pause;
+                }
+                else if (_phase == Phase.PreBattle && _betARect.HasPoint(mouse) && _selectedSide is null)
+                {
+                    hover = HoverTarget.BetA;
+                }
+                else if (_phase == Phase.PreBattle && _betBRect.HasPoint(mouse) && _selectedSide is null)
+                {
+                    hover = HoverTarget.BetB;
+                }
+                else if (_phase == Phase.PreBattle && _selectedSide is not null && _startFightRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.StartFight;
                 }
 
                 break;
         }
+
+        _hover = hover;
     }
 
-    /// <summary>一场结束后点「下一场」或「统一结算」的逻辑（按钮与自动演示共用）。</summary>
-    private void AdvanceAfterRound()
+    public override void _GuiInput(InputEvent @event)
     {
-        if (_roundIndex + 1 >= TotalRounds)
+        if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
         {
-            Settle();
+            return;
         }
-        else
-        {
-            _roundIndex++;
-            GenerateRound();
-        }
-    }
 
-    private void FinishRound()
-    {
-        _phase = ArenaPhase.RoundResult;
-        VictoryResult victory = _world?.Victory ?? VictoryResult.Draw();
-        int winnerSide = -1;
-        if (!victory.IsDraw)
+        Vector2 point = mouseButton.Position;
+        switch (_phase)
         {
-            if (victory.Team == "A")
+            case Phase.Entry:
+                if (_entryRect.HasPoint(point))
+                {
+                    StartArena();
+                }
+                else if (_entryBackRect.HasPoint(point))
+                {
+                    BackRequested?.Invoke();
+                }
+
+                return;
+
+            case Phase.Finished:
+                if (_backRect.HasPoint(point))
+                {
+                    BackRequested?.Invoke();
+                }
+                else if (_restartRect.HasPoint(point))
+                {
+                    StartArena();
+                }
+
+                return;
+        }
+
+        if (_phase == Phase.PreBattle)
+        {
+            if (_selectedSide is null && _betARect.HasPoint(point))
             {
-                winnerSide = 0;
+                ChooseSide("A");
             }
-            else if (victory.Team == "B")
+            else if (_selectedSide is null && _betBRect.HasPoint(point))
             {
-                winnerSide = 1;
+                ChooseSide("B");
             }
-            else if (victory.Ball is not null)
+            else if (_selectedSide is not null && _startFightRect.HasPoint(point))
             {
-                winnerSide = victory.Ball.Team == "A" ? 0 : victory.Ball.Team == "B" ? 1 : -1;
+                StartFight();
+            }
+        }
+        else if (_phase == Phase.Battle)
+        {
+            if (_backRect.HasPoint(point))
+            {
+                BackRequested?.Invoke();
+            }
+            else if (_pauseRect.HasPoint(point))
+            {
+                _paused = !_paused;
+            }
+            else if (point.Y < 600)
+            {
+                _selected = PickBall(point);
+            }
+        }
+    }
+
+    private void ChooseSide(string side)
+    {
+        int bet = BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
+        if (_session.Coins < bet)
+        {
+            return;
+        }
+
+        _selectedSide = side;
+        GD.Print($"[赌斗场] 第 {_round} 场押{(side == "A" ? "左" : "右")}边，押注 {bet} 金币");
+    }
+
+    private BallState? PickBall(Vector2 point)
+    {
+        if (_world is null)
+        {
+            return null;
+        }
+
+        for (int i = _world.Balls.Count - 1; i >= 0; i--)
+        {
+            BallState ball = _world.Balls[i];
+            var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
+            if (ball.IsAlive && rect.HasPoint(point))
+            {
+                return ball;
             }
         }
 
-        int delta = 0;
-        if (_betSide >= 0 && winnerSide >= 0)
-        {
-            delta = _betSide == winnerSide ? ArenaBet : -ArenaBet;
-        }
-
-        _totalDelta += delta;
-        _roundResultText = victory.IsDraw
-            ? "平局，本场不输不赢。"
-            : $"{(winnerSide == 0 ? "左边" : "右边")}获胜，本场 {(delta == 0 ? "未押注" : delta > 0 ? $"+{delta}" : delta.ToString())} 金币。";
-
-        ShowRoundResultPanel();
-        RefreshSidebar();
+        return null;
     }
 
-    private void ShowRoundResultPanel()
+    // ------------------------------------------------------------------
+    // 绘制
+    // ------------------------------------------------------------------
+
+    public override void _Draw()
     {
-        ClearPanel();
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            $"第 {_roundIndex + 1} / {TotalRounds} 场结束",
-            24,
-            UiTheme.AccentColor));
-        _panelBox.AddChild(UiTheme.MakeLabel(_roundResultText, 17));
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            $"当前已积累金币：{_session.Coins + _totalDelta}（结算前）",
-            16,
-            UiTheme.SubTextColor));
+        if (_phase == Phase.Entry)
+        {
+            DrawEntry();
+            return;
+        }
 
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 12);
-        _panelBox.AddChild(row);
-
-        bool lastRound = _roundIndex + 1 >= TotalRounds;
-        Button next = UiTheme.MakeButton(lastRound ? "统一结算" : "下一场", 18, accent: true);
-        next.CustomMinimumSize = new Vector2(180, 46);
-        next.Pressed += AdvanceAfterRound;
-        row.AddChild(next);
+        DrawPanel();
+        SidebarDrawer.Draw(this, _session, _world, _selected);
     }
 
-    private void Settle()
+    private void DrawEntry()
     {
-        _phase = ArenaPhase.Settlement;
-        int delta = _totalDelta;
-        // 初级保护：扣到 0 为止，不会出现负金币。
-        if (delta < 0 && _session.Coins + delta < 0)
+        DrawTextureRect(
+            UiTheme.GradientTexture(UiTheme.MenuGradientTop, UiTheme.MenuGradientBottom),
+            new Rect2(0, 0, 1060, 900),
+            false);
+
+        UiTheme.DrawText(this, "赌斗场入场", 64, Colors.White, 530, 160, centered: true, shadow: true);
+        UiTheme.DrawText(this, "初级场：三场随机阵容自动对战", 24, Color.Color8(210, 222, 240), 530, 232, centered: true);
+
+        // 竖排“初级场”大按钮
+        bool hovered = _hover == HoverTarget.Entry;
+        UiTheme.DrawRoundedRect(
+            this,
+            _entryRect,
+            hovered ? UiTheme.EntryPrimaryButton.Hover : UiTheme.EntryPrimaryButton.Normal,
+            UiTheme.EntryPrimaryButton.Border,
+            UiTheme.EntryPrimaryButton.BorderWidth,
+            UiTheme.EntryPrimaryButton.Radius);
+        float centerX = _entryRect.Position.X + _entryRect.Size.X * 0.5f;
+        float centerY = _entryRect.Position.Y + _entryRect.Size.Y * 0.5f;
+        string[] chars = { "初", "级", "场" };
+        for (int i = 0; i < chars.Length; i++)
         {
-            delta = -_session.Coins;
+            UiTheme.DrawText(this, chars[i], 46, Color.Color8(255, 246, 236), centerX, centerY + (i - 1) * 92, centered: true);
         }
 
-        _session.AddCoins(delta);
-        GameLog.Write($"赌斗场结算：3 场累计 {delta} 金币，当前金币 {_session.Coins}");
+        UiTheme.DrawText(this, "点击初级场，开始三场赌斗", 20, Color.Color8(205, 218, 236), 530, 704, centered: true);
+        UiTheme.DrawButton(this, _entryBackRect, "返回主界面", UiTheme.GrayButton, _hover == HoverTarget.EntryBack);
 
-        ClearPanel();
-        _panelBox.AddChild(UiTheme.MakeLabel("赌斗场结算", 28, UiTheme.AccentColor));
-        _panelBox.AddChild(UiTheme.MakeLabel(
-            $"3 场累计：{(delta >= 0 ? "+" : "")}{delta} 金币，当前金币 {_session.Coins}。",
-            18));
-        if (delta < _totalDelta)
-        {
-            _panelBox.AddChild(UiTheme.MakeLabel(
-                $"（初级保护生效：原本应为 {_totalDelta}，金币只扣到 0。）",
-                15,
-                UiTheme.SubTextColor));
-        }
-
-        var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 12);
-        _panelBox.AddChild(row);
-
-        Button again = UiTheme.MakeButton("再进一次初级场", 18, accent: true);
-        again.CustomMinimumSize = new Vector2(200, 46);
-        again.Pressed += StartArena;
-        row.AddChild(again);
-
-        Button back = UiTheme.MakeButton("返回赌斗场入场", 18);
-        back.CustomMinimumSize = new Vector2(200, 46);
-        back.Pressed += ShowEntrance;
-        row.AddChild(back);
-
-        Button mainMenu = UiTheme.MakeButton("主界面", 18);
-        mainMenu.CustomMinimumSize = new Vector2(150, 46);
-        mainMenu.Pressed += () => BackRequested?.Invoke();
-        row.AddChild(mainMenu);
-
-        RefreshSidebar();
+        DrawCoins();
     }
 
-    private void RefreshSidebar()
+    private void DrawCoins()
     {
-        _coinsLabel.Text = $"金币：{_session.Coins}";
-        _accumulatedLabel.Text = $"当前已积累金币：{_session.Coins + _totalDelta}";
-        if (_phase == ArenaPhase.Entrance)
+        string coinsText = _session.Coins.ToString();
+        Vector2 coinsSize = UiTheme.Font.GetStringSize(coinsText, HorizontalAlignment.Left, -1, 30);
+        Texture2D? coin = UiTheme.LoadTexture("ui/coin.png");
+        float iconSize = 40f;
+        float iconX = 1060f - 20f - iconSize;
+        if (coin is not null)
         {
-            _betLabel.Text = "本场押注：—（先点「初级场」）";
+            DrawTextureRect(coin, new Rect2(iconX, 16, iconSize, iconSize), false);
         }
-        else if (_phase == ArenaPhase.RoundReady)
-        {
-            _betLabel.Text = _betSide < 0
-                ? $"本场押注：未押（{Math.Max(0, Math.Ceiling(_countdown)):0} 秒后自动开打）"
-                : $"本场押注：{(_betSide == 0 ? "左边" : "右边")} 10 金币";
-        }
-        else
-        {
-            _betLabel.Text = _betSide < 0
-                ? "本场押注：未押"
-                : $"本场押注：{(_betSide == 0 ? "左边" : "右边")} 10 金币";
-        }
+
+        UiTheme.DrawText(this, coinsText, 30, UiTheme.CoinTextColor, iconX - 12f - coinsSize.X, 36, centered: false);
     }
 
-    private string BlockTexturePath(string blockId)
+    private void DrawPanel()
     {
-        return _session.Data.Blocks.TryGetValue(blockId, out Domain.BlockDef? def)
-            ? def.Texture
-            : "units/block_1.png";
+        DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
+
+        int bet = BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
+
+        // 顶部红线：押注倒计时
+        if (_phase == Phase.PreBattle)
+        {
+            float ratio = (float)Math.Clamp(_betTimeLeft / PreBattleSeconds, 0.0, 1.0);
+            DrawRect(new Rect2(0, 600, 800 * ratio, 8), UiTheme.BetLineColor);
+            DrawRect(new Rect2(0, 600, 800, 8), new Color(220, 45, 45, 0.25f));
+            DrawRect(new Rect2(0, 600, 800 * ratio, 8), UiTheme.BetLineColor);
+        }
+
+        // 返回 / 暂停 / 重开
+        bool finished = _phase == Phase.Finished;
+        UiTheme.DrawButton(this, _backRect, "返回", UiTheme.ArenaBackButton, _hover == HoverTarget.Back, enabled: finished);
+        UiTheme.DrawButton(this, _pauseRect, "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, enabled: _phase == Phase.Battle || _phase == Phase.PreBattle, active: _paused);
+        if (finished)
+        {
+            UiTheme.DrawButton(this, _restartRect, "再来一次", UiTheme.RecordButton, _hover == HoverTarget.Restart);
+        }
+
+        // 计时器
+        string timerText = UiTheme.FormatTimer(_roundTimer);
+        Vector2 timerSize = UiTheme.Font.GetStringSize(timerText, HorizontalAlignment.Left, -1, 30);
+        float boxWidth = timerSize.X + 20;
+        var timerBox = new Rect2(800 - 16 - boxWidth, 616, boxWidth, 44);
+        DrawRect(timerBox, UiTheme.TimerBackground);
+        UiTheme.DrawTextInRect(this, timerText, 30, UiTheme.TimerText, timerBox);
+
+        // 场次文字
+        if (_phase == Phase.PreBattle)
+        {
+            UiTheme.DrawText(this, $"第{_round}/{RoundCount}场", 30, Color.Color8(70, 55, 95), 400, 648, centered: true);
+        }
+        else if (_phase == Phase.Battle)
+        {
+            UiTheme.DrawText(this, $"第{_round}/{RoundCount}场", 30, Color.Color8(70, 55, 95), 400, 704, centered: true);
+        }
+
+        // 押注阶段：筹码与两家按钮
+        if (_phase == Phase.PreBattle)
+        {
+            bool canBet = _session.Coins >= bet;
+            string betText = bet.ToString();
+            Vector2 betSize = UiTheme.Font.GetStringSize(betText, HorizontalAlignment.Left, -1, 38);
+            float betX = 400 - (betSize.X + 8 + 34) * 0.5f;
+            UiTheme.DrawText(this, betText, 38, UiTheme.CoinTextDarkColor, betX, 780 + 13, centered: false);
+            Texture2D? coin = UiTheme.LoadTexture("ui/coin.png");
+            if (coin is not null)
+            {
+                DrawTextureRect(coin, new Rect2(betX + betSize.X + 8, 780 - 17, 34, 34), false);
+            }
+
+            UiTheme.DrawText(this, "A队", 20, Color.Color8(235, 120, 120), _betARect.Position.X + _betARect.Size.X * 0.5f, 724, centered: true);
+            UiTheme.DrawText(this, "B队", 20, Color.Color8(120, 150, 235), _betBRect.Position.X + _betBRect.Size.X * 0.5f, 724, centered: true);
+            bool betADisabled = _selectedSide is not null && _selectedSide != "A";
+            bool betBDisabled = _selectedSide is not null && _selectedSide != "B";
+            UiTheme.DrawButton(this, _betARect, "就你了", UiTheme.BetAButton, _hover == HoverTarget.BetA, enabled: canBet && !betADisabled && _selectedSide is null);
+            UiTheme.DrawButton(this, _betBRect, "就你了", UiTheme.BetBButton, _hover == HoverTarget.BetB, enabled: canBet && !betBDisabled && _selectedSide is null);
+
+            if (_selectedSide is not null)
+            {
+                bool hovered = _hover == HoverTarget.StartFight;
+                UiTheme.DrawRoundedRect(
+                    this,
+                    _startFightRect,
+                    hovered ? UiTheme.StartFightButton.Hover : UiTheme.StartFightButton.Normal,
+                    UiTheme.StartFightButton.Border,
+                    UiTheme.StartFightButton.BorderWidth,
+                    UiTheme.StartFightButton.Radius);
+                UiTheme.DrawTextInRect(this, "开始对赌", UiTheme.StartFightButton.FontSize, UiTheme.StartFightButton.Text, _startFightRect);
+            }
+        }
+
+        // 本轮结果
+        if (_phase == Phase.RoundResult && _roundWinners.Count > 0)
+        {
+            string? winner = _roundWinners[^1];
+            string resultText = winner switch
+            {
+                null => "本场平局，押注不扣不加",
+                "A" => "本场 A 队胜" + (_selectedSide == "A" ? "，押对 +" : "，押错 -") + bet,
+                _ => "本场 B 队胜" + (_selectedSide == "B" ? "，押对 +" : "，押错 -") + bet,
+            };
+            if (_selectedSide is null)
+            {
+                resultText = "本场未押注，不计金币";
+            }
+
+            UiTheme.DrawText(this, resultText, 22, Color.Color8(60, 60, 60), 400, 762, centered: true);
+        }
+
+        // 三场结算
+        if (_phase == Phase.Finished)
+        {
+            int win = 0;
+            int lose = 0;
+            int draw = 0;
+            for (int i = 0; i < _roundWinners.Count; i++)
+            {
+                if (_roundWinners[i] is null)
+                {
+                    draw++;
+                }
+                else if (_roundWinners[i] == _selectedSide)
+                {
+                    win++;
+                }
+                else
+                {
+                    lose++;
+                }
+            }
+
+            string summary = $"赌斗结果：{win} 胜 {lose} 负 {draw} 平";
+            UiTheme.DrawText(this, summary, 24, Color.Color8(60, 60, 60), 400, 704, centered: true);
+            string settlement = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
+            UiTheme.DrawText(this, settlement, 22, UiTheme.AccumulatedColor(_accumulated), 400, 790, centered: true);
+            if (_protectionApplied)
+            {
+                UiTheme.DrawText(this, "初级保护：金币不会被扣成负数，本次只扣到 0", 20, UiTheme.SettlementProtect, 400, 820, centered: true);
+            }
+        }
+
+        // 当前已积累金币
+        var accumulatedColor = UiTheme.AccumulatedColor(_accumulated);
+        UiTheme.DrawText(this, "当前已积累金币：" + (_accumulated > 0 ? "+" : "") + _accumulated, 22, accumulatedColor, 400, 850, centered: true);
+    }
+
+    private void DrawOverlayContent(DrawOverlay overlay)
+    {
+        if (_world is null || _phase != Phase.Battle)
+        {
+            return;
+        }
+
+        // 战斗结束后由面板显示结果；战斗中也允许直接看 HP
+    }
+
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey key || !key.Pressed || key.Keycode != Key.Escape)
+        {
+            return;
+        }
+
+        if (_phase == Phase.Entry)
+        {
+            BackRequested?.Invoke();
+        }
     }
 }

@@ -1,7 +1,10 @@
-; 方块战斗 —— Godot 4 (.NET / C#) 迁移版工程配置（P0 骨架）
-; 这个文件告诉 Godot：窗口多大、启动哪个场景、C# 程序集叫什么名字。
-; 逻辑尺寸 1060x900 = 战斗场景宽 800 + 侧边栏宽 260 ；高 = 战斗场景 600 + 下方面板 300。
-; （与 Python 版 主程序.py 第 4998-5003 行一致）
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -17,7 +20,6 @@ window/size/viewport_width=1060
 window/size/viewport_height=900
 window/size/resizable=false
 window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
 
 [dotnet]
 

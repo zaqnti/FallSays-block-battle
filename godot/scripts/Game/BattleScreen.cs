@@ -1,309 +1,446 @@
 using System;
+using System.Collections.Generic;
 using BallGame.Core;
+using BallGame.Domain;
 using Godot;
 
 namespace BallGame.Game;
 
 /// <summary>
-/// 战斗界面（P3/P4）：左上战斗区 800×600、左下操作面板 800×300、右侧全高侧边栏 260。
-///
-/// 布局与 Python 版一致；按钮提供开始战斗 / 暂停 / 重开 / 返回主界面。
-/// 界面只读取 BattleWorld 的数据，不直接改战斗数值（改数值必须走 Core 层）。
+/// 对战界面（对应 Python 原版普通界面）：上方 800×600 战斗区 + 左下 800×300 灰色操作面板 + 右侧 260 参战名单栏。
+/// 画面样式按 Python 原版还原：白底黑墙、绿色血条、彩色按钮、开始/结局文字。
 /// </summary>
 public partial class BattleScreen : Control
 {
-    /// <summary>点“主界面”时触发，由 Main 负责切换画面。</summary>
+    private const double FixedDt = 1.0 / 60.0;
+    private const double VictoryDelay = 3.0;
+
     public event Action? BackRequested;
+    public event Action? CreateRequested;
 
     private GameSession _session = null!;
     private BattleWorld? _world;
     private BattleView _view = null!;
-    private Label _statusLabel = null!;
-    private Label _coinsLabel = null!;
-    private Label _hintLabel = null!;
-    private VBoxContainer _rosterBox = null!;
-    private Button _startButton = null!;
-    private Button _pauseButton = null!;
-    private double _accumulator;
-    private double _uiTimer;
-    private bool _paused;
-    private bool _finished;
-    private bool _autoStart;
+    private DrawOverlay _overlay = null!;
 
-    /// <summary>主界面 / 赌斗场进入战斗时调用：自动开始或等待玩家点“开始战斗”。</summary>
+    private bool _autoStart;
+    private BattleWorld? _initialWorld;
+    private bool _started;
+    private bool _paused;
+    private bool _recording;
+    private double _timer;
+    private double _accum;
+    private double _victoryElapsed;
+    private BallState? _selected;
+    private readonly List<FloatingNumber> _floats = new();
+
+    private Rect2 _pauseRect;
+    private Rect2 _homeRect;
+    private Rect2 _recordRect;
+    private Rect2 _resetRect;
+    private Rect2 _startRect;
+    private Rect2 _createRopeRect;
+    private Rect2 _createBlockRect;
+
+    private enum HoverTarget
+    {
+        None,
+        Pause,
+        Home,
+        Record,
+        Reset,
+        Start,
+        CreateRope,
+        CreateBlock,
+    }
+
+    private HoverTarget _hover;
+
+    private sealed class FloatingNumber
+    {
+        public string Text = "";
+        public Vector2 Position;
+        public Color Color;
+        public int FontSize = 30;
+        public double Age;
+    }
+
     public void Setup(GameSession session, bool autoStart = true, BattleWorld? world = null)
     {
         _session = session;
         _autoStart = autoStart;
-        Position = Vector2.Zero;
-        Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
-        BuildUi();
-        SetWorld(world ?? session.CreateBattleFromRoster(startImmediately: autoStart));
+        _initialWorld = world;
     }
 
-    /// <summary>换一个战斗世界（自定义模式 / 赌斗场 / 重开都用它）。</summary>
+    public override void _Ready()
+    {
+        Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
+        MouseFilter = MouseFilterEnum.Stop;
+
+        BuildRects();
+
+        _view = new BattleView();
+        AddChild(_view);
+        _view.TextureProvider = ResolveTexture;
+        _view.Position = Vector2.Zero;
+
+        _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };
+        AddChild(_overlay);
+        _overlay.Position = Vector2.Zero;
+
+        _world = _initialWorld ?? _session.CreateBattleFromRoster(_autoStart);
+        _view.SetWorld(_world);
+        if (_autoStart && _world.Victory is null)
+        {
+            _world.StartBattle();
+            _started = true;
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>切换要显示的战斗（自定义模式点“开始战斗”后调用）。</summary>
     public void SetWorld(BattleWorld world)
     {
         _world = world;
+        _started = false;
         _paused = false;
-        _finished = false;
-        _accumulator = 0.0;
-        _view.World = world;
-        _startButton.Disabled = world.Started;
-        RefreshUi(force: true);
+        _recording = false;
+        _timer = 0;
+        _accum = 0;
+        _victoryElapsed = 0;
+        _selected = null;
+        _floats.Clear();
+        if (IsInstanceValid(_view))
+        {
+            _view.SetWorld(world);
+            _overlay?.Refresh();
+        }
+
+        QueueRedraw();
     }
 
-    private void BuildUi()
+    private void BuildRects()
     {
-        var background = new ColorRect
+        _pauseRect = new Rect2(16, 616, 96, 44);
+        _homeRect = new Rect2(124, 616, 96, 44);
+        _recordRect = new Rect2(315, 616, 170, 44);
+        _resetRect = new Rect2(688, 840, 96, 44);
+        _createRopeRect = new Rect2(16, 780, 120, 44);
+        _createBlockRect = new Rect2(16, 840, 120, 44);
+
+        Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
+        _startRect = new Rect2(400 - startSize.X * 0.5f - 10, 300 - startSize.Y * 0.5f - 10, startSize.X + 20, startSize.Y + 20);
+    }
+
+    private string? ResolveTexture(string blockId)
+    {
+        if (_session.Data.Blocks.TryGetValue(blockId, out BlockDef? def) && !string.IsNullOrEmpty(def.Texture))
         {
-            Color = UiTheme.WindowBackground,
-            Position = Vector2.Zero,
-            Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight),
-        };
-        AddChild(background);
+            string path = def.Texture;
+            if (!path.Contains('/'))
+            {
+                path = "units/" + path;
+            }
 
-        _view = new BattleView
-        {
-            Position = Vector2.Zero,
-            World = null,
-        };
-        _view.SetTextureResolver(BlockTexturePath);
-        AddChild(_view);
+            return path;
+        }
 
-        // ---- 左下操作面板（800×300） ----
-        var panel = new Panel
-        {
-            Position = new Vector2(0, (float)GameSession.BattleHeight),
-            Size = new Vector2((float)GameSession.BattleWidth, (float)GameSession.PanelHeight),
-        };
-        panel.AddThemeStyleboxOverride("panel", UiTheme.MakeStyleBox(UiTheme.PanelBackground, UiTheme.PanelBorder));
-        AddChild(panel);
-
-        var panelBox = new VBoxContainer
-        {
-            Position = new Vector2(18, 14),
-            Size = new Vector2((float)GameSession.BattleWidth - 36, (float)GameSession.PanelHeight - 28),
-        };
-        panelBox.AddThemeConstantOverride("separation", 10);
-        panel.AddChild(panelBox);
-
-        var buttonRow = new HBoxContainer();
-        buttonRow.AddThemeConstantOverride("separation", 12);
-        panelBox.AddChild(buttonRow);
-
-        _startButton = UiTheme.MakeButton("开始战斗", 18, accent: true);
-        _startButton.CustomMinimumSize = new Vector2(150, 46);
-        _startButton.Pressed += StartBattle;
-        buttonRow.AddChild(_startButton);
-
-        _pauseButton = UiTheme.MakeButton("暂停", 18);
-        _pauseButton.CustomMinimumSize = new Vector2(120, 46);
-        _pauseButton.Pressed += TogglePause;
-        buttonRow.AddChild(_pauseButton);
-
-        Button restartButton = UiTheme.MakeButton("重开", 18);
-        restartButton.CustomMinimumSize = new Vector2(120, 46);
-        restartButton.Pressed += Restart;
-        buttonRow.AddChild(restartButton);
-
-        Button backButton = UiTheme.MakeButton("主界面", 18);
-        backButton.CustomMinimumSize = new Vector2(130, 46);
-        backButton.Pressed += () => BackRequested?.Invoke();
-        buttonRow.AddChild(backButton);
-
-        _statusLabel = UiTheme.MakeLabel("等待开始", 26);
-        panelBox.AddChild(_statusLabel);
-
-        _hintLabel = UiTheme.MakeLabel("默认阵容：A 队 2 个方块 vs B 队 2 个方块（自动对战，玩家只观战）", 16, UiTheme.SubTextColor);
-        _hintLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        panelBox.AddChild(_hintLabel);
-
-        // ---- 右侧全高侧边栏（260×900） ----
-        var sidebar = new Panel
-        {
-            Position = new Vector2((float)GameSession.BattleWidth, 0),
-            Size = new Vector2((float)GameSession.SidebarWidth, (float)GameSession.WindowHeight),
-        };
-        sidebar.AddThemeStyleboxOverride("panel", UiTheme.MakeStyleBox(UiTheme.PanelBackground, UiTheme.PanelBorder));
-        AddChild(sidebar);
-
-        var sidebarBox = new VBoxContainer
-        {
-            Position = new Vector2(12, 12),
-            Size = new Vector2((float)GameSession.SidebarWidth - 24, (float)GameSession.WindowHeight - 24),
-        };
-        sidebarBox.AddThemeConstantOverride("separation", 8);
-        sidebar.AddChild(sidebarBox);
-
-        sidebarBox.AddChild(UiTheme.MakeLabel("参战名单", 24, UiTheme.AccentColor));
-        _coinsLabel = UiTheme.MakeLabel("金币：0", 18, UiTheme.AccentColor);
-        sidebarBox.AddChild(_coinsLabel);
-
-        var separator = new ColorRect
-        {
-            Color = UiTheme.PanelBorder,
-            CustomMinimumSize = new Vector2(0, 2),
-        };
-        sidebarBox.AddChild(separator);
-
-        var scroll = new ScrollContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-        };
-        sidebarBox.AddChild(scroll);
-
-        _rosterBox = new VBoxContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-        };
-        _rosterBox.AddThemeConstantOverride("separation", 6);
-        scroll.AddChild(_rosterBox);
+        return null;
     }
 
     public override void _Process(double delta)
     {
-        if (_world is null)
+        if (_world is not null)
         {
-            return;
-        }
-
-        if (!_finished && !_paused)
-        {
-            _accumulator += delta;
-            const double fixedDt = BattleWorld.FixedDt;
-            int steps = 0;
-            while (_accumulator >= fixedDt && steps < 8)
+            if (_started && !_paused && _world.Victory is null)
             {
-                _world.Step(fixedDt);
-                _accumulator -= fixedDt;
-                steps++;
-            }
-
-            if (steps > 0)
-            {
-                _view.Refresh();
+                _accum += delta;
+                int steps = 0;
+                while (_accum >= FixedDt && steps < 8 && _world.Victory is null)
+                {
+                    SnapshotAndStep();
+                    _accum -= FixedDt;
+                    _timer += FixedDt;
+                    steps++;
+                }
             }
 
             if (_world.Victory is not null)
             {
-                _finished = true;
-                GameLog.WriteBattleEnd(_world.Victory);
-                RefreshUi(force: true);
+                _victoryElapsed += delta;
+            }
+
+            UpdateFloats(delta);
+        }
+
+        UpdateHover();
+        _view.Refresh();
+        _overlay.Refresh();
+        QueueRedraw();
+    }
+
+    private void SnapshotAndStep()
+    {
+        BattleWorld world = _world!;
+        var before = new Dictionary<BallState, double>();
+        foreach (BallState ball in world.Balls)
+        {
+            if (ball.IsAlive)
+            {
+                before[ball] = ball.Hp;
             }
         }
 
-        _uiTimer += delta;
-        if (_uiTimer >= 0.2)
+        world.Step(FixedDt);
+
+        foreach ((BallState ball, double hpBefore) in before)
         {
-            _uiTimer = 0.0;
-            RefreshUi(force: false);
+            double delta = ball.Hp - hpBefore;
+            if (delta <= -0.05)
+            {
+                AddFloat("-" + (int)Math.Round(-delta), ball, UiTheme.DamageTextColor, (int)Math.Clamp(ball.HitboxWidth * 0.3, 20, 50));
+            }
+            else if (delta >= 0.05)
+            {
+                AddFloat("+" + (int)Math.Round(delta), ball, UiTheme.HealTextColor, (int)Math.Clamp(ball.HitboxWidth * 0.3, 20, 50));
+            }
         }
+
+        if (_selected is not null && !_selected.IsAlive)
+        {
+            _selected = null;
+        }
+    }
+
+    private void AddFloat(string text, BallState ball, Color color, int fontSize)
+    {
+        _floats.Add(new FloatingNumber
+        {
+            Text = text,
+            Position = new Vector2((float)ball.CenterX, (float)ball.Y - 10),
+            Color = color,
+            FontSize = fontSize,
+        });
+    }
+
+    private void UpdateFloats(double delta)
+    {
+        for (int i = _floats.Count - 1; i >= 0; i--)
+        {
+            _floats[i].Age += delta;
+            if (_floats[i].Age > 1.5)
+            {
+                _floats.RemoveAt(i);
+            }
+        }
+    }
+
+    private void UpdateHover()
+    {
+        Vector2 mouse = GetLocalMousePosition();
+        HoverTarget hover = HoverTarget.None;
+        if (_world?.Victory is null && !_started && _startRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.Start;
+        }
+        else if (_pauseRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.Pause;
+        }
+        else if (_homeRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.Home;
+        }
+        else if (_started && _world?.Victory is null && _recordRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.Record;
+        }
+        else if (_resetRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.Reset;
+        }
+        else if (!_started && _world?.Victory is null && _createRopeRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.CreateRope;
+        }
+        else if (!_started && _world?.Victory is null && _createBlockRect.HasPoint(mouse))
+        {
+            hover = HoverTarget.CreateBlock;
+        }
+
+        _hover = hover;
+    }
+
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
+        {
+            return;
+        }
+
+        Vector2 point = mouseButton.Position;
+        if (_hover == HoverTarget.Start)
+        {
+            StartBattle();
+        }
+        else if (_pauseRect.HasPoint(point))
+        {
+            _paused = !_paused;
+        }
+        else if (_homeRect.HasPoint(point))
+        {
+            BackRequested?.Invoke();
+        }
+        else if (_started && _world?.Victory is null && _recordRect.HasPoint(point))
+        {
+            _recording = !_recording;
+            GameLog.Write("[记录] " + (_recording ? "开始标记本次作战" : "取消标记") + "，当前时间 " + UiTheme.FormatTimer(_timer));
+        }
+        else if (_resetRect.HasPoint(point))
+        {
+            ResetBattle();
+        }
+        else if (!_started && _world?.Victory is null && (_createRopeRect.HasPoint(point) || _createBlockRect.HasPoint(point)))
+        {
+            CreateRequested?.Invoke();
+        }
+        else if (point.Y < 600 && _started && _world is not null)
+        {
+            _selected = PickBall(point);
+        }
+    }
+
+    private BallState? PickBall(Vector2 point)
+    {
+        if (_world is null)
+        {
+            return null;
+        }
+
+        for (int i = _world.Balls.Count - 1; i >= 0; i--)
+        {
+            BallState ball = _world.Balls[i];
+            if (ball.IsAlive && new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight).HasPoint(point))
+            {
+                return ball;
+            }
+        }
+
+        return null;
     }
 
     private void StartBattle()
     {
-        if (_world is null || _world.Started)
+        if (_world is null || _started || _world.Victory is not null)
         {
             return;
         }
 
         _world.StartBattle();
-        _startButton.Disabled = true;
-        RefreshUi(force: true);
+        _started = true;
+        _timer = 0;
+        _accum = 0;
     }
 
-    private void TogglePause()
+    private void ResetBattle()
     {
-        if (_finished)
+        _world = _session.CreateBattleFromRoster(false);
+        SetWorld(_world);
+    }
+
+    public override void _Draw()
+    {
+        DrawPanel();
+        SidebarDrawer.Draw(this, _session, _world, _selected);
+    }
+
+    private void DrawPanel()
+    {
+        // 面板灰色底
+        DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
+
+        // 暂停 / 主界面
+        UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, active: _paused);
+        UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _hover == HoverTarget.Home);
+
+        // 记录本次作战（战斗开始后出现）
+        if (_started && _world?.Victory is null)
+        {
+            UiTheme.DrawButton(this, _recordRect, "记录本次作战", UiTheme.RecordButton, _hover == HoverTarget.Record, active: _recording);
+        }
+
+        // 计时器
+        string timerText = UiTheme.FormatTimer(_timer);
+        Vector2 timerSize = UiTheme.Font.GetStringSize(timerText, HorizontalAlignment.Left, -1, 30);
+        float boxWidth = timerSize.X + 20;
+        var timerBox = new Rect2(800 - 16 - boxWidth, 616, boxWidth, 44);
+        DrawRect(timerBox, UiTheme.TimerBackground);
+        UiTheme.DrawTextInRect(this, timerText, 30, UiTheme.TimerText, timerBox);
+
+        bool canCreate = !_started && _world?.Victory is null;
+        UiTheme.DrawButton(this, _createRopeRect, "创建绳子", UiTheme.CreateRopeButton, _hover == HoverTarget.CreateRope, enabled: canCreate);
+        UiTheme.DrawButton(this, _createBlockRect, "创建方块", UiTheme.CreateBlockButton, _hover == HoverTarget.CreateBlock, enabled: canCreate);
+        UiTheme.DrawButton(this, _resetRect, "重置", UiTheme.ResetButton, _hover == HoverTarget.Reset);
+
+        // 底部提示（Python 原版在开始前显示操作提示）
+        if (canCreate)
+        {
+            UiTheme.DrawText(this, "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收", 18, Color.Color8(60, 60, 90), 400, 726, centered: true);
+        }
+    }
+
+    private void DrawOverlayContent(DrawOverlay overlay)
+    {
+        // 伤害/回血飘字
+        foreach (FloatingNumber number in _floats)
+        {
+            float alpha = number.Age <= 1.0 ? 1f : Math.Max(0f, 1f - (float)(number.Age - 1.0) * 2f);
+            var color = new Color(number.Color.R, number.Color.G, number.Color.B, alpha);
+            float y = number.Position.Y - (float)(number.Age * 48.0);
+            UiTheme.DrawText(overlay, number.Text, number.FontSize, color, number.Position.X, y, centered: true);
+        }
+
+        if (_world is null)
         {
             return;
         }
 
-        _paused = !_paused;
-        RefreshUi(force: true);
-    }
-
-    private void Restart()
-    {
-        _world = _session.CreateBattleFromRoster(startImmediately: _autoStart);
-        _view.World = _world;
-        _finished = false;
-        _paused = false;
-        _accumulator = 0.0;
-        _startButton.Disabled = _world.Started;
-        RefreshUi(force: true);
-    }
-
-    private string BlockTexturePath(string blockId)
-    {
-        return _session.Data.Blocks.TryGetValue(blockId, out Domain.BlockDef? def)
-            ? def.Texture
-            : "units/block_1.png";
-    }
-
-    /// <summary>刷新状态文字、金币与侧边栏参战名单。</summary>
-    private void RefreshUi(bool force)
-    {
-        if (_world is null || _view is null)
+        // 开始文字（未开始时显示在战场中央）
+        if (!_started && _world.Victory is null)
         {
+            Color color = _hover == HoverTarget.Start ? UiTheme.StartTextHoverColor : UiTheme.StartTextColor;
+            UiTheme.DrawText(overlay, "开始游戏", 60, color, 400, 300, centered: true);
             return;
         }
 
-        _coinsLabel.Text = $"金币：{_session.Coins}";
-        _pauseButton.Text = _paused ? "继续" : "暂停";
-
+        // 结局文字
         if (_world.Victory is not null)
         {
             VictoryResult victory = _world.Victory;
-            _statusLabel.Text = victory.IsDraw ? "结局：平局（同归于尽）" : $"结局：{victory.DisplayName} 胜利！";
-            _statusLabel.AddThemeColorOverride("font_color", UiTheme.AccentColor);
-        }
-        else if (!_world.Started)
-        {
-            _statusLabel.Text = "等待开始";
-            _statusLabel.AddThemeColorOverride("font_color", UiTheme.TextColor);
-        }
-        else if (_paused)
-        {
-            _statusLabel.Text = "已暂停";
-            _statusLabel.AddThemeColorOverride("font_color", UiTheme.SubTextColor);
-        }
-        else
-        {
-            _statusLabel.Text = "对战中……";
-            _statusLabel.AddThemeColorOverride("font_color", UiTheme.TextColor);
-        }
-
-        // 侧边栏名单：名字 / 阵营色 / 生命。每帧全量重建很便宜（最多 8 个方块）。
-        foreach (Node child in _rosterBox.GetChildren())
-        {
-            child.QueueFree();
-        }
-
-        foreach (BallState ball in _world.Balls)
-        {
-            var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 6);
-            var colorBar = new ColorRect
+            string text;
+            Color color;
+            if (victory.IsDraw)
             {
-                Color = UiTheme.TeamColor(ball.Team),
-                CustomMinimumSize = new Vector2(6, 22),
-            };
-            row.AddChild(colorBar);
+                text = "平局";
+                color = UiTheme.DrawTextColor;
+            }
+            else if (victory.Team is not null)
+            {
+                text = UiTheme.TeamDisplayName(_session, victory.Team) + " 胜利！";
+                color = UiTheme.VictoryTextColor;
+            }
+            else
+            {
+                text = (victory.Ball?.Name ?? "方块") + " 胜利！";
+                color = UiTheme.VictoryTextColor;
+            }
 
-            string hpText = ball.IsAlive ? $"生命 {ball.Hp:0}/{ball.MaxHp:0}" : "已淘汰";
-            Label nameLabel = UiTheme.MakeLabel(ball.Name, 15, UiTheme.TeamColor(ball.Team));
-            nameLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            row.AddChild(nameLabel);
-            row.AddChild(UiTheme.MakeLabel(hpText, 13, UiTheme.SubTextColor));
-            _rosterBox.AddChild(row);
-        }
-
-        if (force)
-        {
-            _view.Refresh();
+            UiTheme.DrawText(overlay, text, 60, color, 400, 300, centered: true, shadow: true);
+            if (_victoryElapsed >= VictoryDelay)
+            {
+                UiTheme.DrawText(overlay, "点「重置」或「主界面」继续", 18, Color.Color8(90, 90, 90), 400, 360, centered: true);
+            }
         }
     }
 }
