@@ -72,6 +72,12 @@ public partial class Main : Node2D
             GD.Print(
                 $"[P2] 绳子规则：绳子 {rules.RopeDefs.Count} 种 / 拉力系数 {rules.RopePullCoef} / " +
                 $"僵持换向间隔 {rules.RopeDirectionChangeInterval} 秒");
+            GD.Print(
+                $"[P2] 电极与充能规则：电极半径 {rules.Pole.ElectrodeRadius} / " +
+                $"充能球间隔 {rules.Pole.ChargeBallInterval} 秒 / " +
+                $"电球伤害 {rules.Pole.ElectricBallDamage} / " +
+                $"正极上限 集团 {rules.Pole.PositiveGroupLimit} 个 / " +
+                $"负极上限 集团 {rules.Pole.NegativeGroupLimit} 个");
 
             // 配置写错时不中断启动，但要逐条打出来（Python 版会把错误显示在界面上）。
             foreach (string error in result.Errors)

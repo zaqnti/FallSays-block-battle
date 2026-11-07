@@ -209,30 +209,24 @@ public static class SkillEngine
 
             case "种火":
             {
-                // P2-4 才接地面火焰区；这里通过回调把“种火”请求交给 BattleWorld，
-                // 没有接回调时什么也不做（等价于火焰区系统还没启用）。
-                if (world.FireZoneSpawner is null)
-                {
-                    return;
-                }
-
+                // 地面火焰区的结算在 BattleWorld.Step 里（FireZoneSystem）。
                 if (context?.X is double contextX && context.Y is double contextY)
                 {
-                    world.FireZoneSpawner(ball, contextX, contextY, false);
+                    SpawnFireZone(world, ball, contextX, contextY);
                     return;
                 }
 
                 if (target is not null && target.IsAlive)
                 {
-                    world.FireZoneSpawner(
+                    SpawnFireZone(
+                        world,
                         ball,
                         (ball.CenterX + target.CenterX) / 2.0,
-                        (ball.CenterY + target.CenterY) / 2.0,
-                        false);
+                        (ball.CenterY + target.CenterY) / 2.0);
                     return;
                 }
 
-                world.FireZoneSpawner(ball, ball.CenterX, ball.CenterY, false);
+                SpawnFireZone(world, ball, ball.CenterX, ball.CenterY);
                 return;
             }
 
@@ -398,19 +392,29 @@ public static class SkillEngine
 
             case "plant_fire":
             {
-                if (world.FireZoneSpawner is null)
-                {
-                    return;
-                }
-
-                world.FireZoneSpawner(
+                SpawnFireZone(
+                    world,
                     caster,
                     (caster.CenterX + target.CenterX) / 2.0,
-                    (caster.CenterY + target.CenterY) / 2.0,
-                    false);
+                    (caster.CenterY + target.CenterY) / 2.0);
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// 请求种下一片火焰区：BattleWorld 上如果绑定了自定义回调就交给回调（测试可以接管），
+    /// 否则直接用默认的火焰区系统。
+    /// </summary>
+    private static void SpawnFireZone(BattleWorld world, BallState creator, double x, double y)
+    {
+        if (world.FireZoneSpawner is not null)
+        {
+            world.FireZoneSpawner(creator, x, y, false);
+            return;
+        }
+
+        FireZoneSystem.Spawn(world, creator, x, y, fromWall: false);
     }
 
     // ------------------------------------------------------------------

@@ -41,6 +41,12 @@ internal static class Program
         RunSkillEngineTests();
         RunStatusConfigTests();
         RunRopeTests();
+        RunPoleTests();
+        RunChargeBallTests();
+        RunElectricBallTests();
+        RunFireZoneTests();
+        RunVictoryTests();
+        RunPoleConfigTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -1428,6 +1434,416 @@ internal static class Program
         CheckTrue(t2.Team == "A", "导线连上后没阵营的一端同步成 A");
         RopeSystem.SetTeam(teamWorld, t2, "B");
         CheckTrue(t1.Team == "B", "改阵营后整条导线链同步成 B");
+    }
+
+    // ------------------------------------------------------------------
+    // 20. P2-4b：电极生成 / 隐藏阵营 / 自动导线 / 长大分裂
+    // ------------------------------------------------------------------
+
+    private static void RunPoleTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+        var world = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        var electrode = Square("block_electrode", 300, 300);
+        electrode.Name = "电极A";
+        world.Balls.Add(electrode);
+
+        (BallState positive, BallState negative) = PoleSystem.SpawnElectrodePair(
+            world,
+            electrode,
+            (id, x, y) => Square(id, x, y));
+
+        CheckTrue(world.Balls.Contains(positive) && world.Balls.Contains(negative), "电极生成一对正负极");
+        CheckClose(CenterDistance(positive, negative), 200, "一对电极中心距 = 2 × 电极半径 100");
+        CheckTrue(positive.Name == "电极A正极" && negative.Name == "电极A负极", "极方块名字 = 电极名 + 正极/负极");
+        CheckTrue(positive.Team is not null && positive.Team == negative.Team, "一对电极进同一个隐藏阵营");
+        CheckTrue(positive.Team!.StartsWith("电极A#", StringComparison.Ordinal), "隐藏阵营 id 以电极名开头");
+        CheckClose(positive.Charge, 2, "正极电荷 +2");
+        CheckClose(negative.Charge, -1, "负极电荷 -1");
+        CheckTrue(ReferenceEquals(positive.ElectrodePartner, negative), "正极记住负极伙伴");
+        CheckTrue(ReferenceEquals(negative.ElectrodePartner, positive), "负极记住正极伙伴");
+        CheckTrue(PoleSystem.HasWire(world, positive, negative), "一对电极之间自动连导线");
+        CheckClose(positive.WireDistances[negative], 1, "一对电极导线距离 1");
+        CheckClose(PoleSystem.WireGroupCharge(world, positive), 1, "电集团总电荷 = +2 + -1 = 1");
+        CheckTrue(PoleSystem.DirectNegativeCount(world, positive) == 1, "正极直连负极数量 1");
+        CheckTrue(!PoleSystem.CanAutoConnectPoles(world, positive, negative), "已经直接相连的极不再重复连");
+
+        // 一对电极一起进 / 出编队。
+        PoleSystem.ApplyTeamToElectrodePair(world, positive, "A");
+        CheckTrue(positive.Team == "A" && negative.Team == "A", "一对电极一起进 A 队");
+        PoleSystem.ApplyTeamToElectrodePair(world, positive, null);
+        CheckTrue(positive.Team == positive.ElectrodeFaction, "出队后回到隐藏阵营");
+
+        // 没连过线的正负极可以自动连；正-正不能直接连。
+        var freeWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        BallState freePositive = Square("block_positive", 100, 300);
+        freePositive.Charge = 2;
+        BallState freeNegative = Square("block_negative", 300, 300);
+        freeNegative.Charge = -1;
+        freeWorld.Balls.Add(freePositive);
+        freeWorld.Balls.Add(freeNegative);
+        CheckTrue(PoleSystem.CanAutoConnectPoles(freeWorld, freePositive, freeNegative), "未连接的正负极可以自动连");
+
+        BallState otherPositive = Square("block_positive", 500, 300);
+        otherPositive.Charge = 2;
+        freeWorld.Balls.Add(otherPositive);
+        CheckTrue(!PoleSystem.CanAutoConnectPoles(freeWorld, freePositive, otherPositive), "正-正不能直接连");
+
+        // 同一电集团内抄近路：导线距离 2 不连、距离 3 才连。
+        var shortcutWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        BallState sp = Square("block_positive", 100, 300);
+        sp.Charge = 2;
+        BallState sn = Square("block_negative", 300, 300);
+        sn.Charge = -1;
+        BallState sp2 = Square("block_positive", 500, 300);
+        sp2.Charge = 2;
+        shortcutWorld.Balls.Add(sp);
+        shortcutWorld.Balls.Add(sn);
+        shortcutWorld.Balls.Add(sp2);
+        shortcutWorld.CreateRope("wire", sp, sn);
+        shortcutWorld.CreateRope("wire", sn, sp2);
+        CheckTrue(!PoleSystem.CanAutoConnectPoles(shortcutWorld, sp, sp2), "同集团距离 2 不抄近路");
+
+        BallState sn2 = Square("block_negative", 700, 300);
+        sn2.Charge = -1;
+        shortcutWorld.Balls.Add(sn2);
+        shortcutWorld.CreateRope("wire", sp2, sn2);
+        CheckClose(sp.WireDistances[sn2], 3, "sp 到 sn2 导线距离 3");
+        CheckTrue(PoleSystem.CanAutoConnectPoles(shortcutWorld, sp, sn2), "同集团距离 3 允许抄近路");
+
+        // 阵营数量增幅：正极 6 个 → 生命上限 +75；负极 3 个 → +60；只触发一次。
+        var milestoneWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        for (int i = 0; i < 6; i++)
+        {
+            BallState p = Square("block_positive", 100 + i * 60, 100);
+            p.Team = "T";
+            milestoneWorld.Balls.Add(p);
+        }
+
+        for (int i = 0; i < 3; i++)
+        {
+            BallState n = Square("block_negative", 100 + i * 60, 400);
+            n.Team = "T";
+            milestoneWorld.Balls.Add(n);
+        }
+
+        PoleSystem.TryMilestones(milestoneWorld);
+        CheckClose(milestoneWorld.Balls[0].MaxHp, 675, "正极阵营 6 个 → 生命上限 +75");
+        CheckClose(milestoneWorld.Balls[6].MaxHp, 660, "负极阵营 3 个 → 生命上限 +60");
+        PoleSystem.TryMilestones(milestoneWorld);
+        CheckClose(milestoneWorld.Balls[0].MaxHp, 675, "增幅只触发一次");
+
+        // 长大分裂：每轮尺寸 +2，长满 5 次恢复初始尺寸并分裂出负极克隆体。
+        var growWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        growWorld.BlockFactory = (id, x, y) => Square(id, x, y);
+        BallState mother = Square("block_positive", 300, 300);
+        mother.Team = "T";
+        mother.Charge = 2;
+        mother.SkillIds.Add("grow_positive");
+        growWorld.Balls.Add(mother);
+        PoleSystem.TryPositiveGrowth(growWorld, mother);
+        CheckClose(mother.Size, 52, "长大一次尺寸 +2");
+        for (int i = 0; i < 4; i++)
+        {
+            PoleSystem.TryPositiveGrowth(growWorld, mother);
+        }
+
+        CheckClose(mother.Size, 50, "长满 5 次恢复初始尺寸");
+        CheckTrue(mother.GrowCount == 0, "长满后生长次数归零");
+        CheckTrue(growWorld.Balls.Count == 2, "长满后分裂出 1 个克隆体");
+        BallState clone = growWorld.Balls[1];
+        CheckTrue(clone.Id == "block_negative", "电集团电荷为正时倾向分裂负极");
+        CheckTrue(clone.Team == "T", "克隆体继承阵营");
+        CheckTrue(clone.SpeedBonusLeft == 300, "克隆体出生带 300 冲刺速度");
+    }
+
+    // ------------------------------------------------------------------
+    // 21. P2-4b：充能球（产出 / 飞行 / 到达 / 充满 / 黄球概率）
+    // ------------------------------------------------------------------
+
+    private static void RunChargeBallTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+        var world = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState positive = Square("block_positive", 100, 300);
+        positive.Team = "A";
+        positive.SkillIds.Add("produce_charge");
+        BallState negative = Square("block_negative", 300, 300);
+        negative.Team = "A";
+        world.Balls.Add(positive);
+        world.Balls.Add(negative);
+        world.CreateRope("wire", positive, negative);
+
+        ChargeSystem.ProduceRound(world, positive, null);
+        CheckTrue(world.ChargeBalls.Count == 1, "直连负极发一颗蓝球");
+        CheckTrue(world.ChargeBalls[0].Path.Count == 2, "直达蓝球路径只有起点和终点");
+
+        for (int i = 0; i < 60; i++)
+        {
+            ChargeSystem.Update(world, BattleWorld.FixedDt);
+        }
+
+        CheckTrue(world.ChargeBalls.Count == 0, "充能球飞到终点后消失");
+        CheckClose(negative.ChargeCount, 1, "负极收到一颗球 → 充能 1 层");
+        CheckTrue(StatusSystem.HasStatus(negative, "charge_boost"), "负极收到球获得充能加成状态");
+        CheckTrue(negative.ChargeBoosted, "充能加成同步到旧布尔字段");
+
+        // 充能加成期间再收一颗球 → 发射电球。
+        world.ChargeBalls.Clear();
+        ChargeBallState second = ChargeSystem.LaunchChargeBall(
+            world, positive, negative, new List<BallState> { positive, negative });
+        ChargeSystem.Arrive(world, second);
+        CheckTrue(world.ElectricBalls.Count == 1, "充能加成期间再收到球 → 发射电球");
+
+        // 负极充满：层数归零并回 30 点生命。
+        negative.ChargeCount = rules.Pole.NegativeChargeMax - 1;
+        negative.Hp = 500;
+        ChargeSystem.ChargeBallHitOnce(world, negative);
+        CheckClose(negative.ChargeCount, 0, "充满后层数归零");
+        CheckClose(negative.Hp, 530, "负极充满回血 30");
+
+        // 正极收黄球概率：失败 +0.025，成功 -0.05 且闲置清零。
+        var failWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.9) };
+        BallState failPositive = Square("block_positive", 100, 300);
+        failPositive.YellowChargeChance = 0.5;
+        failWorld.Balls.Add(failPositive);
+        CheckTrue(!ChargeSystem.TryPositiveYellowCharge(failWorld, failPositive), "0.9 ≥ 0.5 时收黄球失败");
+        CheckClose(failPositive.YellowChargeChance, 0.525, "失败后概率 +0.025");
+
+        var okWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.1) };
+        BallState okPositive = Square("block_positive", 100, 300);
+        okPositive.YellowChargeChance = 0.5;
+        okPositive.YellowChargeIdle = 9.0;
+        okWorld.Balls.Add(okPositive);
+        CheckTrue(ChargeSystem.TryPositiveYellowCharge(okWorld, okPositive), "0.1 < 0.5 时收黄球成功");
+        CheckClose(okPositive.YellowChargeChance, 0.45, "成功后概率 -0.05");
+        CheckClose(okPositive.YellowChargeIdle, 0, "成功后闲置时间清零");
+
+        // 额外蓝球：25% 概率隔着多段导线也发一颗（路径含中间节点）。
+        var extraWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.1, 0.0) };
+        BallState extraPositive = Square("block_positive", 100, 300);
+        extraPositive.Team = "A";
+        extraPositive.SkillIds.Add("produce_charge");
+        BallState extraNegative1 = Square("block_negative", 300, 300);
+        extraNegative1.Team = "A";
+        BallState extraNegative2 = Square("block_negative", 500, 300);
+        extraNegative2.Team = "A";
+        extraWorld.Balls.Add(extraPositive);
+        extraWorld.Balls.Add(extraNegative1);
+        extraWorld.Balls.Add(extraNegative2);
+        extraWorld.CreateRope("wire", extraPositive, extraNegative1);
+        extraWorld.CreateRope("wire", extraNegative1, extraNegative2);
+        ChargeSystem.ProduceRound(extraWorld, extraPositive, null);
+        CheckTrue(extraWorld.ChargeBalls.Count == 2, "额外蓝球按 25% 概率多发射一颗");
+        CheckTrue(
+            extraWorld.ChargeBalls.Exists(ball => ball.Path.Count == 3),
+            "额外蓝球沿多段导线飞行（路径含中间节点）");
+    }
+
+    // ------------------------------------------------------------------
+    // 22. P2-4c：电球与地面火焰区
+    // ------------------------------------------------------------------
+
+    private static void RunElectricBallTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+        var world = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.3) };
+        BallState negative = Square("block_negative", 100, 300);
+        negative.Team = "A";
+        world.Balls.Add(negative);
+        negative.ElectricHeat.Add(0.5);
+        CheckTrue(ElectricBallSystem.Fire(world, negative) is null, "热量 1 条时 40% 概率失败（0.3 抽中）");
+        CheckTrue(negative.ElectricHeat.Count == 1, "发射失败不加热量");
+
+        var okWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.9) };
+        BallState shooter = Square("block_negative", 100, 300);
+        shooter.Team = "A";
+        BallState enemy = Square("block_1", 400, 300);
+        enemy.Team = "B";
+        okWorld.Balls.Add(shooter);
+        okWorld.Balls.Add(enemy);
+        ElectricBallState? ball = ElectricBallSystem.Fire(okWorld, shooter);
+        CheckTrue(ball is not null, "0.9 未抽中失败时可以发射电球");
+        CheckTrue(okWorld.ElectricBalls.Count == 1, "电球加入战场电球列表");
+        CheckTrue(shooter.ElectricHeat.Count == 1, "发射成功加 0.5 秒热量");
+
+        int steps = 0;
+        while (enemy.Hp >= 600 && steps < 300)
+        {
+            ElectricBallSystem.Update(okWorld, BattleWorld.FixedDt);
+            steps++;
+        }
+
+        CheckClose(enemy.Hp, 575, "电球命中敌方方块造成 25 点雷电伤害");
+        CheckTrue(okWorld.ElectricBalls.Count == 0, "电球命中后消失");
+        CheckTrue(ElectricBallSystem.IsEnemy(enemy, "A"), "不同阵营算敌人");
+        CheckTrue(!ElectricBallSystem.IsEnemy(negative, "A"), "同阵营不算敌人");
+        CheckTrue(ElectricBallSystem.IsEnemy(enemy, null), "无阵营视为敌人");
+
+        // 电球飞出活动范围立刻消失。
+        var wallWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState wallShooter = Square("block_negative", 700, 300);
+        wallShooter.Team = "A";
+        wallWorld.Balls.Add(wallShooter);
+        ElectricBallSystem.Fire(wallWorld, wallShooter);
+        for (int i = 0; i < 400; i++)
+        {
+            ElectricBallSystem.Update(wallWorld, BattleWorld.FixedDt);
+        }
+
+        CheckTrue(wallWorld.ElectricBalls.Count == 0, "电球碰到墙壁后消失");
+    }
+
+    private static void RunFireZoneTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+        var world = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState caster = Square("block_1", 300, 300);
+        caster.Team = "A";
+        caster.SkillIds.Add("plant_fire");
+        world.Balls.Add(caster);
+
+        FireZoneState? zone = FireZoneSystem.Spawn(world, caster, 300, 300, fromWall: false);
+        CheckTrue(zone is not null && world.FireZones.Count == 1, "种火生成一片火焰区");
+        CheckClose(zone!.Radius, 20, "火焰区半径 = 方块宽 50 × 0.8 / 2");
+        CheckClose(zone.TimeLeft, 4.8, "火焰区持续 4.8 秒");
+
+        FireZoneSystem.Spawn(world, caster, 300, 300, fromWall: true);
+        CheckTrue(world.FireZones.Count == 1, "同阵营圆心距 ≤2 的火焰区合并刷新，不新增");
+        CheckClose(world.FireZones[0].TimeLeft, 7.2, "合并后持续时间取较大值 4.8×1.5");
+
+        FireZoneSystem.Spawn(world, caster, 600, 300, fromWall: true);
+        CheckTrue(world.FireZones.Count == 2, "远处再生成一片新火焰区");
+        CheckClose(world.FireZones[1].Radius, 50, "撞墙火焰区半径 ×2.5");
+
+        BallState victim = Square("block_1", 295, 275);
+        victim.Team = "B";
+        BallState ally = Square("block_1", 255, 275);
+        ally.Team = "A";
+        world.Balls.Add(victim);
+        world.Balls.Add(ally);
+        FireZoneSystem.Update(world, BattleWorld.FixedDt);
+        CheckTrue(StatusSystem.HasStatus(victim, "burn"), "敌方方块走进火焰区叠烧伤");
+        CheckTrue(!StatusSystem.HasStatus(ally, "burn"), "同阵营方块走进火焰区不叠烧伤");
+        FireZoneSystem.Update(world, BattleWorld.FixedDt);
+        StatusInstance burn = StatusSystem.GetStatus(victim, "burn")!;
+        CheckClose(burn.GetParam("level"), 1, "一直站在火焰区里不重复叠烧伤");
+
+        world.FireZones[0].TimeLeft = 0.01;
+        FireZoneSystem.Update(world, BattleWorld.FixedDt * 2);
+        CheckTrue(world.FireZones.Count == 1, "火焰区到时间后熄灭");
+    }
+
+    // ------------------------------------------------------------------
+    // 23. P2-5：开始战斗与胜负判定
+    // ------------------------------------------------------------------
+
+    private static void RunVictoryTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+
+        var teamWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState alive = Square("block_1", 100, 300);
+        alive.Team = "A";
+        BallState doomed = Square("block_1", 300, 300);
+        doomed.Team = "B";
+        doomed.Hp = 0;
+        teamWorld.Balls.Add(alive);
+        teamWorld.Balls.Add(doomed);
+        teamWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(teamWorld.Victory is not null && teamWorld.Victory!.Team == "A", "只剩一支队 → 该队获胜");
+        CheckTrue(teamWorld.Victory!.DisplayName == "A", "普通队的显示名就是阵营 id");
+
+        var loneWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState survivor = Square("block_1", 100, 300);
+        survivor.Name = "散块";
+        BallState fallen = Square("block_1", 300, 300);
+        fallen.Hp = 0;
+        loneWorld.Balls.Add(survivor);
+        loneWorld.Balls.Add(fallen);
+        loneWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(loneWorld.Victory is not null && ReferenceEquals(loneWorld.Victory!.Ball, survivor), "只剩一个散方块 → 该方块获胜");
+        CheckTrue(loneWorld.Victory!.DisplayName == "散块", "散方块获胜显示自己的名字");
+
+        var drawWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        BallState drawA = Square("block_1", 100, 300);
+        drawA.Hp = 0;
+        BallState drawB = Square("block_1", 300, 300);
+        drawB.Hp = 0;
+        drawWorld.Balls.Add(drawA);
+        drawWorld.Balls.Add(drawB);
+        drawWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(drawWorld.Victory is not null && drawWorld.Victory!.IsDraw, "一个不剩 → 平局");
+
+        // 隐藏电极阵营获胜：显示电极原名，不带“电极阵营”后缀。
+        var factionWorld = new BattleWorld
+        {
+            Rules = rules,
+            Random = new FixedRandomSource(0.5),
+            FactionDisplayNames = { ["电极A#1"] = "电极A" },
+        };
+        BallState pole = Square("block_positive", 100, 300);
+        pole.Team = "电极A#1";
+        pole.ElectrodeParentName = "电极A";
+        BallState enemy = Square("block_1", 300, 300);
+        enemy.Team = "B";
+        enemy.Hp = 0;
+        factionWorld.Balls.Add(pole);
+        factionWorld.Balls.Add(enemy);
+        factionWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(factionWorld.Victory is not null && factionWorld.Victory!.DisplayName == "电极A", "隐藏电极阵营显示电极原名");
+
+        // StartBattle：标记开始，并给每块一个随机方向的巡航速度。
+        var startWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        BallState runner = Square("block_1", 200, 300);
+        startWorld.Balls.Add(runner);
+        startWorld.StartBattle();
+        CheckTrue(startWorld.Started, "StartBattle 把战斗标记为已开始");
+        CheckClose(runner.Speed, 200, "开始战斗后速度 = 巡航速度");
+    }
+
+    // ------------------------------------------------------------------
+    // 24. P2-4b/c：从真实 config.json → BattleRules 的电极规则
+    // ------------------------------------------------------------------
+
+    private static void RunPoleConfigTests()
+    {
+        string? configPath = FindConfigPath();
+        if (configPath is null)
+        {
+            _failures.Add("找不到 godot/assets/data/config.json，无法验证配置 → 电极规则");
+            return;
+        }
+
+        string repoRoot = Path.GetFullPath(
+            Path.Combine(Path.GetDirectoryName(configPath)!, "..", "..", ".."));
+        GameDataResult gameData = GameDataLoader.LoadFromFiles(
+            configPath,
+            Path.Combine(repoRoot, "技能配置.txt"),
+            Path.Combine(repoRoot, "技能说明配置.txt"));
+        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
+        BattleRules defaults = BattleRules.CreateDefault();
+
+        CheckClose(rules.Pole.ElectrodeRadius, 100, "电极半径 = 100");
+        CheckClose(rules.Pole.ChargeBallInterval, 2.4, "充能球间隔 = 2.4 秒");
+        CheckClose(rules.Pole.ChargeBallSpeed, 300, "充能球速度 = 300");
+        CheckClose(rules.Pole.ElectricBallDamage, 25, "电球伤害 = 25");
+        CheckTrue(rules.Pole.PositiveGroupLimit == 6, "正极集团上限 6");
+        CheckTrue(rules.Pole.NegativeGroupLimit == 3, "负极集团上限 3");
+        CheckTrue(rules.Pole.PositiveMaxDirectNegatives == 2, "正极最多直连 2 个负极");
+        CheckClose(rules.Pole.PositiveFullHeal, 20, "正极充满回血 20");
+        CheckClose(rules.Pole.NegativeFullHeal, 30, "负极充满回血 30");
+        CheckClose(rules.Pole.FactionPositiveThreshold, 6, "正极阵营增幅阈值 6");
+        CheckClose(rules.Pole.FactionPositiveHpBonus, 75, "正极阵营增幅 +75");
+        CheckClose(rules.Pole.FactionNegativeThreshold, 3, "负极阵营增幅阈值 3");
+        CheckClose(rules.Pole.FactionNegativeHpBonus, 60, "负极阵营增幅 +60");
+        CheckClose(rules.Pole.GrowthChance, 0.5, "长大概率 0.5");
+        CheckTrue(rules.Pole.GrowthTimes == 5, "长满 5 次分裂");
+        CheckClose(rules.Pole.NegativeBoostSeconds, 1.2, "充能加成持续 1.2 秒");
+
+        CheckClose(rules.Pole.ElectrodeRadius, defaults.Pole.ElectrodeRadius, "默认规则与配置一致：电极半径");
+        CheckClose(rules.Pole.ChargeBallInterval, defaults.Pole.ChargeBallInterval, "默认规则与配置一致：充能球间隔");
+        CheckClose(rules.Pole.ElectricBallDamage, defaults.Pole.ElectricBallDamage, "默认规则与配置一致：电球伤害");
     }
 
     // ------------------------------------------------------------------

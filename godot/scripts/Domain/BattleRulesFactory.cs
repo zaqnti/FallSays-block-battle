@@ -49,6 +49,7 @@ public static class BattleRulesFactory
         BuildDodgeChargeRules(data, rules);
         BuildDamageReductionRules(data, rules);
         BuildRopeRules(data, rules);
+        BuildPoleRules(data, rules);
         return rules;
     }
 
@@ -436,6 +437,235 @@ public static class BattleRulesFactory
     }
 
     // ------------------------------------------------------------------
+    // 电极 / 充能球 / 电球 / 长大分裂（P2-4b / P2-4c）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 从 config.json 读电极/充能/电球/长大分裂这一整套规则的数值：
+    /// 一部分是 config.py 的常量（如 ELECTRODE_RADIUS），另一部分在技能参数里
+    /// （charge_positive 的“次数上限”、produce_charge 的“连锁概率”等）。
+    /// </summary>
+    private static void BuildPoleRules(ConfigData data, BattleRules rules)
+    {
+        PoleRules defaults = PoleRules.CreateDefault();
+        JsonObject? spawn = GetSkill(data, "spawn_electrode");
+        JsonObject? chargePositive = GetSkill(data, "charge_positive");
+        JsonObject? chargeNegative = GetSkill(data, "charge_negative");
+        JsonObject? produce = GetSkill(data, "produce_charge");
+        JsonObject? grow = GetSkill(data, "grow_positive");
+        JsonObject? boost = GetSkill(data, "charge_boost");
+        JsonObject? electric = GetSkill(data, "shoot_electric_ball");
+        JsonObject? bonusPositive = GetSkill(data, "faction_hp_bonus_positive");
+        JsonObject? bonusNegative = GetSkill(data, "faction_hp_bonus_negative");
+
+        rules.Pole = new PoleRules
+        {
+            ElectrodeRadius = ReadConstantDouble(data, "ELECTRODE_RADIUS", defaults.ElectrodeRadius),
+            ElectrodeFactionSuffix = ReadConstantString(
+                data, "ELECTRODE_FACTION_SUFFIX", defaults.ElectrodeFactionSuffix),
+            PositiveBlockId = ReadSkillEffectString(spawn, "生成电极", "正极方块", defaults.PositiveBlockId),
+            NegativeBlockId = ReadSkillEffectString(spawn, "生成电极", "负极方块", defaults.NegativeBlockId),
+            PositivePoleCharge = ReadSkillEffectDouble(chargePositive, "充能", "电荷", defaults.PositivePoleCharge),
+            NegativePoleCharge = ReadSkillEffectDouble(chargeNegative, "充能", "电荷", defaults.NegativePoleCharge),
+            PositiveChargeMax = (int)Math.Round(
+                ReadSkillEffectDouble(chargePositive, "充能", "次数上限", defaults.PositiveChargeMax)),
+            NegativeChargeMax = (int)Math.Round(
+                ReadSkillEffectDouble(chargeNegative, "充能", "次数上限", defaults.NegativeChargeMax)),
+            PositiveFullHeal = ReadSkillEffectDouble(
+                chargePositive, "充能", "充满回血", defaults.PositiveFullHeal),
+            NegativeFullHeal = ReadSkillEffectDouble(
+                chargeNegative, "充能", "充满回血", defaults.NegativeFullHeal),
+            PositiveGroupLimit = (int)Math.Round(
+                ReadSkillEffectDouble(chargePositive, "充能", "集团上限", defaults.PositiveGroupLimit)),
+            NegativeGroupLimit = (int)Math.Round(
+                ReadSkillEffectDouble(chargeNegative, "充能", "集团上限", defaults.NegativeGroupLimit)),
+            PositiveFactionLimit = (int)Math.Round(
+                ReadSkillEffectDouble(chargePositive, "充能", "阵营上限", defaults.PositiveFactionLimit)),
+            NegativeFactionLimit = (int)Math.Round(
+                ReadSkillEffectDouble(chargeNegative, "充能", "阵营上限", defaults.NegativeFactionLimit)),
+            PositiveMaxDirectNegatives = (int)Math.Round(
+                ReadSkillEffectDouble(
+                    chargePositive, "充能", "最多直接负极", defaults.PositiveMaxDirectNegatives)),
+            AutoWireRange = ReadConstantDouble(data, "ELECTRODE_AUTO_WIRE_RANGE", defaults.AutoWireRange),
+            ShortcutMinDistance = ReadConstantDouble(
+                data, "ELECTRODE_SHORTCUT_MIN_DISTANCE", defaults.ShortcutMinDistance),
+            GroupChargeHigh = ReadConstantDouble(data, "GROUP_CHARGE_HIGH", defaults.GroupChargeHigh),
+            GroupChargeLow = ReadConstantDouble(data, "GROUP_CHARGE_LOW", defaults.GroupChargeLow),
+            NegativeNegChargeLimit = ReadConstantDouble(
+                data, "NEGATIVE_NEG_CHARGE_LIMIT", defaults.NegativeNegChargeLimit),
+            ChargeBallInterval = ReadSkillTriggerDouble(produce, "等待", "时间", defaults.ChargeBallInterval),
+            ChargeBallSpeed = ReadConstantDouble(data, "CHARGE_BALL_SPEED", defaults.ChargeBallSpeed),
+            ChargeBallRadius = ReadConstantDouble(data, "CHARGE_BALL_RADIUS", defaults.ChargeBallRadius),
+            PositiveTriggerChance = ReadSkillEffectDouble(
+                produce, "产生充能球", "连锁概率", defaults.PositiveTriggerChance),
+            YellowMaxDistance = ReadSkillEffectDouble(
+                produce, "产生充能球", "黄球最远距离", defaults.YellowMaxDistance),
+            YellowDelay = ReadConstantDouble(data, "CHARGE_BALL_YELLOW_DELAY", defaults.YellowDelay),
+            IndirectChance = ReadSkillEffectDouble(
+                produce, "产生充能球", "额外蓝球概率", defaults.IndirectChance),
+            IndirectCooldown = ReadConstantDouble(
+                data, "INDIRECT_BALL_COOLDOWN_SECONDS", defaults.IndirectCooldown),
+            NegativeBoostSeconds = ReadSkillEffectDouble(
+                boost, "充能加成", "持续时间", defaults.NegativeBoostSeconds),
+            ElectricBallSpeed = ReadSkillEffectDouble(electric, "电球", "速度", defaults.ElectricBallSpeed),
+            ElectricBallDamage = ReadSkillEffectDouble(electric, "电球", "伤害", defaults.ElectricBallDamage),
+            ElectricBallHomingSeconds = ReadSkillEffectDouble(
+                electric, "电球", "追踪秒数", defaults.ElectricBallHomingSeconds),
+            ElectricBallRadius = ReadSkillEffectDouble(electric, "电球", "半径", defaults.ElectricBallRadius),
+            ElectricBallHeatSeconds = ReadSkillEffectDouble(
+                electric, "电球", "连发惩罚秒数", defaults.ElectricBallHeatSeconds),
+            ElectricBallHeatFailChance = ReadSkillEffectDouble(
+                electric, "电球", "连发失败概率", defaults.ElectricBallHeatFailChance),
+            GrowthChance = ReadSkillTriggerDouble(grow, "产球后", "概率", defaults.GrowthChance),
+            GrowthAmount = ReadSkillEffectDouble(grow, "长大", "每次尺寸", defaults.GrowthAmount),
+            GrowthTimes = (int)Math.Round(ReadSkillEffectDouble(grow, "长大", "次数", defaults.GrowthTimes)),
+            GrowthChildSpeedBonus = ReadSkillEffectDouble(
+                grow, "长大", "分裂冲刺速度", defaults.GrowthChildSpeedBonus),
+            GrowthChildSpeedDecay = ReadSkillEffectDouble(
+                grow, "长大", "冲刺衰减", defaults.GrowthChildSpeedDecay),
+            SpawnChargeMin = ReadConstantDouble(data, "SPAWN_CHARGE_MIN", defaults.SpawnChargeMin),
+            SpawnChargeMax = ReadConstantDouble(data, "SPAWN_CHARGE_MAX", defaults.SpawnChargeMax),
+            FactionPositiveThreshold = (int)Math.Round(
+                ReadSkillTriggerDouble(bonusPositive, "阵营数量", "数量", defaults.FactionPositiveThreshold)),
+            FactionPositiveHpBonus = ReadSkillEffectDouble(
+                bonusPositive, "阵营增幅", "生命上限", defaults.FactionPositiveHpBonus),
+            FactionNegativeThreshold = (int)Math.Round(
+                ReadSkillTriggerDouble(bonusNegative, "阵营数量", "数量", defaults.FactionNegativeThreshold)),
+            FactionNegativeHpBonus = ReadSkillEffectDouble(
+                bonusNegative, "阵营增幅", "生命上限", defaults.FactionNegativeHpBonus),
+            YellowStartChance = ReadConstantDouble(
+                data, "POSITIVE_YELLOW_CHARGE_CHANCE_START", defaults.YellowStartChance),
+            YellowStep = ReadConstantDouble(data, "POSITIVE_YELLOW_CHARGE_STEP", defaults.YellowStep),
+            YellowFailBonus = ReadConstantDouble(
+                data, "POSITIVE_YELLOW_CHARGE_FAIL_BONUS", defaults.YellowFailBonus),
+            YellowRecoverDelay = ReadConstantDouble(
+                data, "POSITIVE_YELLOW_CHARGE_RECOVER_DELAY", defaults.YellowRecoverDelay),
+            YellowRecoverSpeed = ReadConstantDouble(
+                data, "POSITIVE_YELLOW_CHARGE_RECOVER_SPEED", defaults.YellowRecoverSpeed),
+            PassChargePositive = ReadPassCharge(data, "block_positive", defaults.PassChargePositive),
+            PassChargeNegative = ReadPassCharge(data, "block_negative", defaults.PassChargeNegative),
+        };
+    }
+
+    /// <summary>读“充能球穿过某类方块时充能的概率”表（INDIRECT_BALL_PASS_CHARGE_CHANCE）。</summary>
+    private static double ReadPassCharge(ConfigData data, string blockId, double fallback)
+    {
+        if (!data.Constants.TryGetValue("INDIRECT_BALL_PASS_CHARGE_CHANCE", out JsonNode? node) ||
+            node is not JsonObject table || !table.TryGetPropertyValue(blockId, out JsonNode? value) ||
+            value is not JsonValue number || !number.TryGetValue(out double result))
+        {
+            return fallback;
+        }
+
+        return result;
+    }
+
+    /// <summary>按 id 取技能定义（config.json 的 skills 段）。</summary>
+    private static JsonObject? GetSkill(ConfigData data, string skillId)
+        => data.Skills.TryGetValue(skillId, out JsonObject? skill) ? skill : null;
+
+    /// <summary>从技能的某个效果里读数字参数（例如“闪避”的“最多次数”）。</summary>
+    private static double ReadSkillEffectDouble(
+        JsonObject? skill,
+        string effectType,
+        string parameterKey,
+        double fallback)
+    {
+        if (!TryGetSection(skill, "效果", out JsonArray effects))
+        {
+            return fallback;
+        }
+
+        foreach (JsonNode? item in effects)
+        {
+            if (item is not JsonObject effect || ReadString(effect, "类型") != effectType)
+            {
+                continue;
+            }
+
+            if (effect.TryGetPropertyValue("参数", out JsonNode? parametersNode) &&
+                parametersNode is JsonObject parameters)
+            {
+                return ReadDouble(parameters, parameterKey, fallback);
+            }
+        }
+
+        return fallback;
+    }
+
+    /// <summary>从技能的某个效果里读字符串参数（例如 spawn_electrode 的“正极方块”）。</summary>
+    private static string ReadSkillEffectString(
+        JsonObject? skill,
+        string effectType,
+        string parameterKey,
+        string fallback)
+    {
+        if (!TryGetSection(skill, "效果", out JsonArray effects))
+        {
+            return fallback;
+        }
+
+        foreach (JsonNode? item in effects)
+        {
+            if (item is not JsonObject effect || ReadString(effect, "类型") != effectType)
+            {
+                continue;
+            }
+
+            if (effect.TryGetPropertyValue("参数", out JsonNode? parametersNode) &&
+                parametersNode is JsonObject parameters)
+            {
+                return ReadStringOrDefault(parameters, parameterKey, fallback);
+            }
+        }
+
+        return fallback;
+    }
+
+    /// <summary>从技能的某个触发条件里读数字参数（例如“等待”的“时间”）。</summary>
+    private static double ReadSkillTriggerDouble(
+        JsonObject? skill,
+        string triggerType,
+        string parameterKey,
+        double fallback)
+    {
+        if (!TryGetSection(skill, "触发条件", out JsonArray triggers))
+        {
+            return fallback;
+        }
+
+        foreach (JsonNode? item in triggers)
+        {
+            if (item is not JsonObject trigger || ReadString(trigger, "类型") != triggerType)
+            {
+                continue;
+            }
+
+            if (trigger.TryGetPropertyValue("参数", out JsonNode? parametersNode) &&
+                parametersNode is JsonObject parameters)
+            {
+                return ReadDouble(parameters, parameterKey, fallback);
+            }
+        }
+
+        return fallback;
+    }
+
+    /// <summary>取技能定义里的“触发条件”或“效果”数组。</summary>
+    private static bool TryGetSection(JsonObject? skill, string propertyName, out JsonArray array)
+    {
+        array = null!;
+        if (skill is null || !skill.TryGetPropertyValue(propertyName, out JsonNode? node) ||
+            node is not JsonArray result)
+        {
+            return false;
+        }
+
+        array = result;
+        return true;
+    }
+
+    // ------------------------------------------------------------------
     // 读取小工具
     // ------------------------------------------------------------------
 
@@ -448,6 +678,17 @@ public static class BattleRulesFactory
         }
 
         return number;
+    }
+
+    private static string ReadConstantString(ConfigData data, string name, string fallback)
+    {
+        if (!data.Constants.TryGetValue(name, out JsonNode? node) || node is not JsonValue value ||
+            !value.TryGetValue(out string? text) || text is null)
+        {
+            return fallback;
+        }
+
+        return text;
     }
 
     private static double ReadStatusDouble(ConfigData data, string statusId, string key, double fallback)

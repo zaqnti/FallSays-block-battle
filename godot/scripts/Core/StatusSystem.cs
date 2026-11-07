@@ -197,15 +197,17 @@ public static class StatusSystem
             });
 
         bool pendingChargeHeal = FlushPendingEffects(world, ball);
-        if (pendingChargeHeal && ball.Hp < ball.MaxHp)
+        if (pendingChargeHeal && ball.Hp < ball.MaxHp && ball.IsNegative)
         {
-            // P2-4：负极方块“充满回血”在充能系统接入后再补；这里先保留账本语义。
+            // 负极冻住期间收到的“充满回血”，解冻那一刻补做一次。
+            ball.Hp = Math.Min(ball.MaxHp, ball.Hp + world.Rules.Pole.NegativeFullHeal);
         }
 
         while (ball.PendingFullCount > 0)
         {
+            // 正极冻住期间记下的“充满效果”，解冻后补做：给整条电集团的正极回血。
             ball.PendingFullCount -= 1;
-            // P2-4：heal_positive_group（充满时给同电集团回血）在充能系统接入后实现。
+            ChargeSystem.HealPositiveGroup(world, ball);
         }
 
         if (ball.PendingSkills.Count > 0)

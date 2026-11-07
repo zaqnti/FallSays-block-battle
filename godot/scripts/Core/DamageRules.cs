@@ -196,6 +196,9 @@ public sealed class BattleRules
     public Dictionary<string, Dictionary<string, double>> EffectNumbers { get; } =
         new(StringComparer.Ordinal);
 
+    /// <summary>电极 / 充能球 / 电球 / 长大分裂的规则参数（P2-4b / P2-4c）。</summary>
+    public PoleRules Pole { get; set; } = PoleRules.CreateDefault();
+
     /// <summary>取特殊效果的数字参数（没有就回退 default）。</summary>
     public double GetEffectNumber(string effectId, string key, double fallback)
     {

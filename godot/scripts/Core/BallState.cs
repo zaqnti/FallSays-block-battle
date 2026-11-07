@@ -19,6 +19,7 @@ public sealed class BallState
         X = x;
         Y = y;
         Size = size;
+        InitialSize = size;
         Mass = mass;
         CruisingSpeed = cruisingSpeed;
         IsCircle = isCircle;
@@ -78,6 +79,9 @@ public sealed class BallState
 
     /// <summary>尺寸：正方形 = 边长，圆形 = 半径。</summary>
     public double Size { get; set; }
+
+    /// <summary>创建时的初始尺寸：长大分裂重置尺寸时回到这个值。</summary>
+    public double InitialSize { get; set; }
 
     // ---- 以下状态 P2-1 先只作为标记；真正的状态计时与效果在 P2-3 实现。----
 
@@ -149,6 +153,56 @@ public sealed class BallState
 
     /// <summary>只沿导线（wire）算的连接距离：电集团内部判断用。</summary>
     public Dictionary<BallState, int> WireDistances { get; } = new();
+
+    // ---- 以下字段 P2-4b（电极 / 充能球）与 P2-4c（电球 / 长大）接入。----
+
+    /// <summary>电荷：正极 +2、负极 -1，其它方块 0。电集团电荷取团内代数和。</summary>
+    public double Charge { get; set; }
+
+    /// <summary>充满需要的充能次数（正极 / 负极从技能参数读）。</summary>
+    public int ChargeMax { get; set; } = 5;
+
+    /// <summary>产球倒计时：正极每满一轮（2.4 秒）产一次充能球。</summary>
+    public double ChargeTimer { get; set; }
+
+    /// <summary>收到球后的冷却（秒）：为 0 才能被间接蓝球选中。</summary>
+    public double ChargeRecvCooldown { get; set; }
+
+    /// <summary>作为终点发过球后的冷却（秒）：为 0 才能被间接蓝球选中。</summary>
+    public double ChargeTargetCooldown { get; set; }
+
+    /// <summary>正极收黄球的成功概率（每次成功下降、失败回升、闲置后恢复）。</summary>
+    public double YellowChargeChance { get; set; } = 1.0;
+
+    /// <summary>距离上次成功收黄球过了多少秒（决定概率恢复）。</summary>
+    public double YellowChargeIdle { get; set; }
+
+    /// <summary>已经长大了几次（达到次数后分裂）。</summary>
+    public int GrowCount { get; set; }
+
+    /// <summary>电球“发热”列表：每颗电球记 0.5 秒，叠得越多发射越容易失败。</summary>
+    public List<double> ElectricHeat { get; } = new();
+
+    /// <summary>来自哪个电极方块（隐藏阵营胜利文字要显示电极原名）。</summary>
+    public string? ElectrodeParentName { get; set; }
+
+    /// <summary>隐藏阵营的唯一 id（一对正负极共用）。</summary>
+    public string? ElectrodeFaction { get; set; }
+
+    /// <summary>隐藏阵营的显示名（电极原名 + “电极阵营”）。</summary>
+    public string? ElectrodeFactionName { get; set; }
+
+    /// <summary>成对的另一个极（正极 ↔ 负极），初始自动连导线用。</summary>
+    public BallState? ElectrodePartner { get; set; }
+
+    /// <summary>是否是正极方块。</summary>
+    public bool IsPositive => Id == "block_positive";
+
+    /// <summary>是否是负极方块。</summary>
+    public bool IsNegative => Id == "block_negative";
+
+    /// <summary>是否是正极或负极方块。</summary>
+    public bool IsPoleBlock => IsPositive || IsNegative;
 
     /// <summary>是否有某个技能。</summary>
     public bool HasSkill(string skillId) => SkillIds.Contains(skillId);

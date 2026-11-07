@@ -72,6 +72,120 @@ public sealed class BattleWorld
     /// <summary>场上的绳子列表（P2-4a 接入；创建 / 移除请走 RopeSystem，保证连接距离同步更新）。</summary>
     public List<RopeState> Ropes { get; } = new();
 
+    /// <summary>飞行中的充能球（P2-4b 充能系统）。</summary>
+    public List<ChargeBallState> ChargeBalls { get; } = new();
+
+    /// <summary>排队等待出发的黄球（延迟 0.6 秒）。</summary>
+    public List<PendingYellowBallState> PendingYellowBalls { get; } = new();
+
+    /// <summary>飞行中的电球（P2-4c 电球系统）。</summary>
+    public List<ElectricBallState> ElectricBalls { get; } = new();
+
+    /// <summary>场上的地面火焰区（P2-4c 火焰区系统）。</summary>
+    public List<FireZoneState> FireZones { get; } = new();
+
+    /// <summary>按图鉴 id 在指定位置造一个新方块的工厂（电极分裂克隆体时用；由启动层绑定）。</summary>
+    public Func<string, double, double, BallState>? BlockFactory { get; set; }
+
+    /// <summary>已经触发过“阵营数量增幅”的阵营（键：positive:队伍 / negative:队伍），每种极只触发一次。</summary>
+    public HashSet<string> MilestoneApplied { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>阵营 id → 显示名（普通队「A队」、隐藏电极阵营显示电极原名）；由启动层填充。</summary>
+    public Dictionary<string, string> FactionDisplayNames { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>本局胜负结果（还没分出胜负时为 null）。</summary>
+    public VictoryResult? Victory { get; private set; }
+
+    // 电极隐藏阵营 / 分裂克隆体名字的递增编号。
+    private int _electrodeFactionCounter;
+    private int _poleIndexCounter;
+
+    /// <summary>给一对新电极分配唯一的隐藏阵营编号。</summary>
+    public int NextElectrodeFactionId() => ++_electrodeFactionCounter;
+
+    /// <summary>分裂出的极方块名字里的递增编号。</summary>
+    public int NextPoleIndex() => ++_poleIndexCounter;
+
+    /// <summary>开始对战：给每个方块一个随机方向的初始速度（大小 = 巡航速度）。</summary>
+    public void StartBattle()
+    {
+        Started = true;
+        foreach (BallState ball in Balls)
+        {
+            double angle = Random.NextDouble() * Math.PI * 2.0;
+            ball.Vx = ball.CruisingSpeed * Math.Cos(angle);
+            ball.Vy = ball.CruisingSpeed * Math.Sin(angle);
+        }
+    }
+
+    /// <summary>
+    /// 胜负判定（对应 Python 版每步结算后的结局检查）：
+    /// 场上“有阵营的队数 + 无阵营的散方块数”≤ 1 时才分胜负——
+    /// 剩一支队 → 该队胜；只剩一个散方块 → 该方块胜；一个不剩 → 平局。
+    /// 队名取自 FactionDisplayNames（没有则用阵营 id），隐藏电极阵营显示电极原名。
+    /// </summary>
+    private void CheckVictory()
+    {
+        if (Victory is not null)
+        {
+            return;
+        }
+
+        var aliveTeams = new List<string>();
+        var loneBalls = new List<BallState>();
+        foreach (BallState ball in Balls)
+        {
+            if (!ball.IsAlive)
+            {
+                continue;
+            }
+
+            if (ball.Team is null)
+            {
+                loneBalls.Add(ball);
+            }
+            else if (!aliveTeams.Contains(ball.Team))
+            {
+                aliveTeams.Add(ball.Team);
+            }
+        }
+
+        int sideCount = aliveTeams.Count + loneBalls.Count;
+        if (sideCount > 1)
+        {
+            return;
+        }
+
+        if (aliveTeams.Count == 1)
+        {
+            string team = aliveTeams[0];
+            string displayName = FactionDisplayNames.TryGetValue(team, out string? name) ? name : team;
+            if (!FactionDisplayNames.ContainsKey(team))
+            {
+                // 隐藏电极阵营（id 形如「电极A#1」）：显示电极原名，不带后缀。
+                foreach (BallState ball in Balls)
+                {
+                    if (ball.Team == team && ball.ElectrodeParentName is not null)
+                    {
+                        displayName = ball.ElectrodeParentName;
+                        break;
+                    }
+                }
+            }
+
+            Victory = VictoryResult.ForTeam(team, displayName);
+            return;
+        }
+
+        if (loneBalls.Count == 1)
+        {
+            Victory = VictoryResult.ForBall(loneBalls[0]);
+            return;
+        }
+
+        Victory = VictoryResult.Draw();
+    }
+
     /// <summary>
     /// “种下地面火焰区”的回调（P2-4 火焰区系统接入后由它实现）。
     /// 参数：施术者、圆心 x、圆心 y、是否撞墙种下（撞墙的火焰区更大更久）。
@@ -160,8 +274,25 @@ public sealed class BattleWorld
         // 4. 绳子物理：拉近、断裂、僵持换向。
         RopeSystem.ApplyRopePhysics(this, dt);
 
-        // 5. 清理死亡方块（生命 ≤ 0）：先移除方块，再清掉它的碰撞/贴墙记录。
-        RemoveDeadBalls();
+        // 5. 电极自动接线：成对的极 / 附近满足规则的极自动连导线。
+        PoleSystem.AutoConnectElectrodeWires(this);
+
+        // 6. 充能球：正极产出、黄球延迟、飞行、到达结算。
+        ChargeSystem.Update(this, dt);
+
+        // 7. 电球：追踪 / 直线飞行 / 撞墙消失 / 命中敌方扣血。
+        ElectricBallSystem.Update(this, dt);
+
+        // 8. 地面火焰区：倒计时熄灭 + 刚走进来的敌方方块叠烧伤。
+        FireZoneSystem.Update(this, dt);
+
+        // 9. 清理死亡方块；有方块死亡时检查阵营数量增幅与胜负。
+        if (RemoveDeadBalls())
+        {
+            PoleSystem.TryMilestones(this);
+        }
+
+        CheckVictory();
     }
 
     /// <summary>
@@ -171,12 +302,15 @@ public sealed class BattleWorld
     public RopeState CreateRope(string ropeId, BallState a, BallState b)
         => RopeSystem.CreateRope(this, ropeId, a, b);
 
-    /// <summary>把生命 ≤ 0 的方块移出战场，并清掉它们相关的状态记录。</summary>
-    private void RemoveDeadBalls()
+    /// <summary>
+    /// 把生命 ≤ 0 的方块移出战场，并清掉它们相关的状态记录。
+    /// 返回是否真的有方块被移除（用来决定要不要更新阵营数量增幅 / 胜负）。
+    /// </summary>
+    private bool RemoveDeadBalls()
     {
         if (!Balls.Exists(ball => !ball.IsAlive))
         {
-            return;
+            return false;
         }
 
         Balls.RemoveAll(ball => !ball.IsAlive);
@@ -227,6 +361,8 @@ public sealed class BattleWorld
         {
             _wallTouching.Remove(ball);
         }
+
+        return true;
     }
 
     /// <summary>
@@ -312,12 +448,18 @@ public sealed class BattleWorld
                 contactY = Area.Bottom;
             }
 
-            // 种火技能：撞墙时在接触点种下一团更大的火焰区（P2-4 接火焰区系统）。
-            if (FireZoneSpawner is not null &&
-                ball.HasSkill("plant_fire") &&
+            // 种火技能：撞墙时在接触点种下一团更大的火焰区（P2-4c 火焰区系统）。
+            if (ball.HasSkill("plant_fire") &&
                 !StatusSystem.FrozenBlocksSkill(Rules, ball, "plant_fire"))
             {
-                FireZoneSpawner(ball, contactX, contactY, true);
+                if (FireZoneSpawner is not null)
+                {
+                    FireZoneSpawner(ball, contactX, contactY, true);
+                }
+                else
+                {
+                    FireZoneSystem.Spawn(this, ball, contactX, contactY, fromWall: true);
+                }
             }
 
             // 通用技能的“撞墙”触发条件。
