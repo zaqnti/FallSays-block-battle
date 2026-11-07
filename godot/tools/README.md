@@ -1,9 +1,16 @@
 # godot/tools —— 对拍与验证脚本目录
 
-这里留给迁移过程中使用的临时脚本，按 `.dsh/memory/MIGRATION.md` §3 的约定：
+迁移过程中使用的验证工具，按 `.dsh/memory/MIGRATION.md` §3 的约定：只用于验证，不参与游戏运行，不污染主程序。
 
-- Python 侧的对拍脚本放仓库根目录的 `tools/`（以后新建）；
-- C# / Godot 侧的对拍、截图脚本放这里；
-- 这些脚本只用于验证，不参与游戏运行，不污染主程序。
+## P1Verify（P1 数据层对拍工具）
 
-当前 P0 阶段还没有脚本，此文件仅占位。
+- 独立 `net8.0` 控制台工程（`godot/tools/P1Verify/`），直接编译 `godot/scripts/Domain/*.cs`，**不启动 Godot**，所以跑得快、输出稳定。
+- `BallGame.csproj` 已用 `<Compile Remove="tools/**/*.cs" />` 把它排除在游戏程序集之外，不影响游戏本体编译。
+- 用法：`P1Verify.exe <cases.json> <out.json>`；实际由仓库根目录的 `tools/p1_verify.py` 调用，一般不用手动跑。
+- 一键对拍：在仓库根目录运行 `runtime\python.exe tools\p1_verify.py`，看到 `P1 VERIFY OK` 即全部一致。
+- 生成物（用例 + C# 结果）写在 `godot/tools/.generated/`，已 gitignore。
+
+## 其它
+
+- Python 侧的对拍脚本放仓库根目录 `tools/`（目前有 `p1_verify.py`）。
+- 以后战斗 / 渲染切片的 Godot headless 场景与截图脚本也放这里。
