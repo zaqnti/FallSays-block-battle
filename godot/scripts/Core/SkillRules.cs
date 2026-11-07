@@ -39,6 +39,12 @@ public sealed class SkillRule
     /// <summary>是否是内置技能（内置技能有专门的实现，不走通用引擎）。</summary>
     public bool IsBuiltin { get; init; }
 
+    /// <summary>技能本身的额外 tag（技能配置顶层写 tag: "sustain"；可选）。</summary>
+    public List<string> Tags { get; } = new();
+
+    /// <summary>技能的特殊效果条目自带的 tag（技能配置 special 里写 tag；可选）。</summary>
+    public List<string> SpecialEffectTags { get; } = new();
+
     public List<TriggerRule> Triggers { get; } = new();
 
     public List<EffectRule> Effects { get; } = new();
@@ -49,6 +55,9 @@ public sealed class TriggerRule
 {
     public string Type { get; init; } = "";
 
+    /// <summary>触发条件的 tag（配置里写 ttag；只用于检索，不进入方块 tag 汇总）。</summary>
+    public List<string> TriggerTags { get; } = new();
+
     public Dictionary<string, object?> Parameters { get; } = new(StringComparer.Ordinal);
 }
 
@@ -56,6 +65,9 @@ public sealed class TriggerRule
 public sealed class EffectRule
 {
     public string Type { get; init; } = "";
+
+    /// <summary>效果自带的 tag（配置里写 tag: "fire,burn"；可选）。</summary>
+    public List<string> Tags { get; } = new();
 
     public Dictionary<string, object?> Parameters { get; } = new(StringComparer.Ordinal);
 }

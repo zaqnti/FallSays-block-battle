@@ -267,6 +267,11 @@ public sealed class GameSession
         };
         ball.SkillIds.AddRange(def.SkillIds);
         ball.EffectIds.AddRange(def.EffectIds);
+        if (Rules.BlockTags.TryGetValue(blockId, out List<string>? tags))
+        {
+            ball.Tags.AddRange(tags);
+        }
+
         return ball;
     }
 
@@ -343,6 +348,22 @@ public sealed class GameSession
     public string BlockDisplayName(string blockId)
     {
         return BlockDisplayNames.TryGetValue(blockId, out string? name) ? name : blockId;
+    }
+
+    /// <summary>把一组 tag 代码名翻译成中文显示名，用中文顿号连接（界面显示“标签：火焰、烧伤”）。</summary>
+    public string TagText(IEnumerable<string> tags)
+    {
+        var names = new List<string>();
+        foreach (string tag in tags)
+        {
+            string name = Data.TagDisplayName(tag);
+            if (!names.Contains(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return string.Join("、", names);
     }
 
     /// <summary>按“价格”随机生成赌斗场一侧的阵容（P5 简化版：随机挑 2 个方块，保证两边价格接近）。</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json.Nodes;
 using BallGame.Core;
 using BallGame.Domain;
 
@@ -40,6 +41,7 @@ internal static class Program
         RunStatusTests();
         RunSkillEngineTests();
         RunStatusConfigTests();
+        RunTagTests();
         RunRopeTests();
         RunPoleTests();
         RunChargeBallTests();
@@ -1283,6 +1285,158 @@ internal static class Program
         CheckTrue(
             defaults.FlameUpgradeLevels.Count == rules.FlameUpgradeLevels.Count,
             "默认规则与配置一致：烈焰升级级数");
+    }
+
+    // ------------------------------------------------------------------
+    // 新增：tag（标签）数据校验
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 校验 tag 数据链：config.json 的 TAG_DISPLAY_NAMES 覆盖全部使用中的 tag；
+    /// 方块合并 tag（自身 + 技能 + 特殊效果）与特殊效果 tag 按规则汇总正确；
+    /// 技能配置.txt 的自定义技能（rehealth）带来的 sustain / restriction 也能被识别。
+    /// 对应 Python 版 block_tags() / collect_tag_errors() 的职责。
+    /// </summary>
+    private static void RunTagTests()
+    {
+        string? configPath = FindConfigPath();
+        if (configPath is null)
+        {
+            _failures.Add("找不到 godot/assets/data/config.json，无法验证 tag 数据");
+            return;
+        }
+
+        string dataDir = Path.GetDirectoryName(configPath)!;
+        GameDataResult gameData = GameDataLoader.LoadFromFiles(
+            configPath,
+            Path.Combine(dataDir, "技能配置.txt"),
+            Path.Combine(dataDir, "技能说明配置.txt"));
+        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
+        ConfigData data = gameData.Data;
+
+        CheckTrue(data.TagDisplayNames.Count == 34, "TAG_DISPLAY_NAMES 有 34 个中文名");
+        CheckTrue(data.TagDisplayName("fire") == "火焰", "fire 的中文名是「火焰」");
+        CheckTrue(data.TagDisplayName("not_a_tag") == "not_a_tag", "没登记的 tag 原样返回代码名");
+
+        // 所有使用中的 tag 都必须有中文名（含自定义技能 rehealth 的 sustain / restriction）。
+        var usedTags = new HashSet<string>(StringComparer.Ordinal);
+        foreach (BlockDef block in data.Blocks.Values)
+        {
+            foreach (string tag in TagSystem.SplitTagNames(block.Tag))
+            {
+                usedTags.Add(tag);
+            }
+
+            foreach (string skillId in block.SkillIds)
+            {
+                if (rules.Skills.TryGetValue(skillId, out SkillRule? skill))
+                {
+                    AddSkillTags(skill, usedTags);
+                }
+            }
+        }
+
+        foreach (KeyValuePair<string, JsonObject> effect in data.Effects)
+        {
+            if (rules.EffectTags.TryGetValue(effect.Key, out List<string>? effectTags))
+            {
+                foreach (string tag in effectTags)
+                {
+                    usedTags.Add(tag);
+                }
+            }
+        }
+
+        foreach (SkillRule skill in rules.Skills.Values)
+        {
+            AddSkillTags(skill, usedTags);
+        }
+
+        var missing = new List<string>();
+        foreach (string tag in usedTags)
+        {
+            if (!data.TagDisplayNames.ContainsKey(tag))
+            {
+                missing.Add(tag);
+            }
+        }
+
+        CheckTrue(missing.Count == 0, "所有使用中的 tag 都有中文名" + (missing.Count == 0 ? "" : "（缺：" + string.Join(",", missing) + "）"));
+        CheckTrue(usedTags.Contains("sustain"), "自定义技能 rehealth 的 tag sustain 进入汇总");
+        CheckTrue(usedTags.Contains("restriction"), "自定义技能 rehealth 的特殊效果 tag restriction 进入汇总");
+
+        // 方块合并 tag：自身 + 全部技能 tag + 效果 tag + 特殊效果 tag + 特殊效果图鉴 tag。
+        CheckTrue(rules.BlockTags.Count == 8, "8 个方块都生成合并 tag");
+        CheckTagSet(rules.BlockTags["block_1"], "block_1 只有 basic", "basic");
+        CheckTagSet(rules.BlockTags["block_electrode"], "block_electrode 合并 tag", "summoner", "electric", "summon");
+        CheckTagSet(
+            rules.BlockTags["block_ice"],
+            "block_ice 合并 tag",
+            "controller", "control", "debuff", "freeze", "ice", "immunity", "defense");
+        CheckTrue(
+            rules.BlockTags["block_fire"].Contains("burner") &&
+            rules.BlockTags["block_fire"].Contains("fire") &&
+            rules.BlockTags["block_fire"].Contains("immunity") &&
+            rules.BlockTags["block_fire"].Contains("resist") &&
+            rules.BlockTags["block_fire"].Contains("upgrade") &&
+            rules.BlockTags["block_fire"].Contains("zone"),
+            "block_fire 合并出 burner/fire/immunity/resist/upgrade/zone");
+        CheckTagSet(rules.EffectTags["flame_resist"], "flame_resist 特殊效果 tag", "fire", "resist", "defense");
+        CheckTrue(
+            rules.Skills["dodge_charge"].Tags.Contains("defensive") &&
+            rules.Skills["dodge_charge"].Effects.Exists(e => e.Tags.Contains("dodge")),
+            "dodge_charge 技能 tag defensive + 效果 tag dodge");
+        CheckTrue(
+            rules.Skills["rehealth"].Tags.Contains("sustain") &&
+            rules.Skills["rehealth"].SpecialEffectTags.Contains("restriction"),
+            "rehealth 技能 tag sustain + 特殊效果 tag restriction");
+        CheckTrue(
+            rules.Skills["apply_freeze"].Effects[0].Tags.Contains("ice") &&
+            rules.Skills["apply_freeze"].Effects[0].Tags.Contains("control"),
+            "apply_freeze 效果 tag ice/control");
+
+        // TagSystem 自身：合法 tag 通过，非法 tag 报中文错。
+        CheckTrue(TagSystem.IsValidTag("fire_burn2"), "合法 tag fire_burn2 通过");
+        CheckTrue(!TagSystem.IsValidTag("Fire"), "大写 tag 不合法");
+        CheckTrue(!TagSystem.IsValidTag(""), "空串 tag 不合法");
+        CheckTrue(TagSystem.ValidateTags("fire,burn", "测试").Count == 0, "合法 tag 列表校验无错误");
+        CheckTrue(TagSystem.ValidateTags("Fire", "测试").Count == 1, "非法 tag 列表校验报 1 条错误");
+    }
+
+    private static void AddSkillTags(SkillRule skill, HashSet<string> target)
+    {
+        foreach (string tag in skill.Tags)
+        {
+            target.Add(tag);
+        }
+
+        foreach (string tag in skill.SpecialEffectTags)
+        {
+            target.Add(tag);
+        }
+
+        foreach (EffectRule effect in skill.Effects)
+        {
+            foreach (string tag in effect.Tags)
+            {
+                target.Add(tag);
+            }
+        }
+
+        foreach (TriggerRule trigger in skill.Triggers)
+        {
+            foreach (string tag in trigger.TriggerTags)
+            {
+                target.Add(tag);
+            }
+        }
+    }
+
+    private static void CheckTagSet(IReadOnlyList<string> actual, string label, params string[] expected)
+    {
+        var a = new HashSet<string>(actual, StringComparer.Ordinal);
+        var e = new HashSet<string>(expected, StringComparer.Ordinal);
+        CheckTrue(a.SetEquals(e), label + "（实际：" + string.Join(",", actual) + "）");
     }
 
     /// <summary>构造一条“触发条件 + 效果”的最小通用技能（测试用）。</summary>

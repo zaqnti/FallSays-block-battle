@@ -1,8 +1,8 @@
 {
  "meta": {
-  "source": "config.py",
-  "generator": "tools/export_config_data.py",
-  "note": "迁移产物：由 Python 版 config.py 导出，不要手改；改数值请改 config.py 后重新导出。",
+  "source": "godot/assets/data/config.json",
+  "generator": "手改（原 Python 导出脚本已删除）",
+  "note": "本文件是 Godot 版唯一数值来源，可以直接编辑；改完重新运行游戏或 tools/验收.py 即可生效。",
   "counts": {
    "constants": 528,
    "blocks": 8,

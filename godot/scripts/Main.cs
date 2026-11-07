@@ -66,7 +66,13 @@ public partial class Main : Node2D
                 }
                 else
                 {
-                    ShowBattle(_session.CreateBattleFromRoster(startImmediately: true), autoStart: true);
+                    var shotWorld = _session.CreateBattleFromRoster(startImmediately: true);
+                    BattleScreen battle = ShowBattle(shotWorld, autoStart: true);
+                    if (HasArg(args, "--select"))
+                    {
+                        // 截图验收：选中 1 号方块，验证侧边栏详情里的标签行。
+                        battle.DebugSelectBall("普通方块A1");
+                    }
                 }
             }
             else if (HasArg(args, "--arena"))
@@ -125,13 +131,14 @@ public partial class Main : Node2D
         ShowScreen(editor);
     }
 
-    private void ShowBattle(BattleWorld world, bool autoStart)
+    private BattleScreen ShowBattle(BattleWorld world, bool autoStart)
     {
         var battle = new BattleScreen();
         battle.Setup(_session, autoStart, world);
         battle.BackRequested += ShowMainMenu;
         battle.CreateRequested += ShowEditor;
         ShowScreen(battle);
+        return battle;
     }
 
     /// <summary>截图验收专用：造一个方块很多的战场，用来检查侧边栏滚动条。</summary>

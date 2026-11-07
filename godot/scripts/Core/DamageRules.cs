@@ -196,6 +196,12 @@ public sealed class BattleRules
     public Dictionary<string, Dictionary<string, double>> EffectNumbers { get; } =
         new(StringComparer.Ordinal);
 
+    /// <summary>方块 id → 合并后的 tag 列表（方块自身 + 全部技能 + 全部特殊效果，不含 ttag）。</summary>
+    public Dictionary<string, List<string>> BlockTags { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>特殊效果 id → 该效果自带的 tag 列表（来自 config.json 的 effects[].tag）。</summary>
+    public Dictionary<string, List<string>> EffectTags { get; } = new(StringComparer.Ordinal);
+
     /// <summary>电极 / 充能球 / 电球 / 长大分裂的规则参数（P2-4b / P2-4c）。</summary>
     public PoleRules Pole { get; set; } = PoleRules.CreateDefault();
 

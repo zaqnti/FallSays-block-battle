@@ -50,7 +50,7 @@ public static class SidebarDrawer
         // ③ 方块详情 / 提示
         if (selected is not null)
         {
-            y = DrawDetailCard(target, contentX, y, contentWidth, selected);
+            y = DrawDetailCard(target, contentX, y, contentWidth, selected, session);
         }
         else
         {
@@ -135,7 +135,7 @@ public static class SidebarDrawer
         UiTheme.DrawText(target, text, 14, UiTheme.DetailHintColor, x + width * 0.5f, y + 15, centered: true);
     }
 
-    private static float DrawDetailCard(CanvasItem target, float x, float y, float width, BallState ball)
+    private static float DrawDetailCard(CanvasItem target, float x, float y, float width, BallState ball, GameSession session)
     {
         var lines = new List<string>
         {
@@ -162,6 +162,12 @@ public static class SidebarDrawer
             lines.Add("特殊效果：" + string.Join(",", ball.EffectIds));
         }
 
+        // 标签：用 TAG_DISPLAY_NAMES 翻成中文；太长时按卡片宽度折行（每行去掉前缀后缩进对齐）。
+        if (ball.Tags.Count > 0)
+        {
+            AddWrappedLine(lines, "标签：", session.TagText(ball.Tags), width);
+        }
+
         float height = 12 + 20 + lines.Count * 21 + 10;
         UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, height), UiTheme.CardBackground, UiTheme.CardBorder, 1, 8);
         target.DrawRect(new Rect2(x + 1, y + 1, 4, height - 2), UiTheme.TeamColor(ball.Team));
@@ -175,6 +181,39 @@ public static class SidebarDrawer
         }
 
         return y + height;
+    }
+
+    /// <summary>
+    /// 把“前缀 + 长文本”按卡片宽度折成多行塞进 lines；
+    /// 第一行带前缀，之后的续行缩进 4 个汉字的宽度，读起来像原版侧边栏的自动换行。
+    /// </summary>
+    private static void AddWrappedLine(List<string> lines, string prefix, string text, float cardWidth)
+    {
+        const int fontSize = 15;
+        float limit = Math.Max(60f, cardWidth - 26f);
+        string rest = text;
+        bool first = true;
+        while (rest.Length > 0)
+        {
+            string head = first ? prefix : "    ";
+            string candidate = head + rest;
+            if (UiTheme.MeasureText(candidate, fontSize, 0f, 0f, centered: false).Size.X <= limit || rest.Length == 1)
+            {
+                lines.Add(candidate);
+                return;
+            }
+
+            // 从后往前找能放下的最短前缀，按字符切（tag 名都是中文短词，按字符切不会切坏英文 id）。
+            int take = rest.Length - 1;
+            while (take > 1 && UiTheme.MeasureText(head + rest[..take], fontSize, 0f, 0f, centered: false).Size.X > limit)
+            {
+                take--;
+            }
+
+            lines.Add(head + rest[..take]);
+            rest = rest[take..];
+            first = false;
+        }
     }
 
     private static float DrawTeamCard(CanvasItem target, float x, float y, float width, string team, List<BallState> balls)

@@ -102,6 +102,9 @@ public sealed class BallState
     /// <summary>特殊效果 id 列表（对应 Python 版方块的 effect_ids）。</summary>
     public List<string> EffectIds { get; } = new();
 
+    /// <summary>合并后的 tag 列表（方块自身 + 技能 + 特殊效果；创建时由 GameSession 按 BattleRules.BlockTags 填入）。</summary>
+    public List<string> Tags { get; } = new();
+
     /// <summary>护盾值：先于防御扣，只挡“攻击”类伤害（除非效果带 shield_blocks_all）。</summary>
     public double Shield { get; set; }
 

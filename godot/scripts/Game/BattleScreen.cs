@@ -107,6 +107,25 @@ public partial class BattleScreen : Control
         _sidebarScroll = Math.Max(0f, scroll);
     }
 
+    /// <summary>截图验收用：按名字选中一个方块，让侧边栏显示它的详情（包括标签行）。</summary>
+    public void DebugSelectBall(string name)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        foreach (BallState ball in _world.Balls)
+        {
+            if (ball.Name == name)
+            {
+                _selected = ball;
+                QueueRedraw();
+                return;
+            }
+        }
+    }
+
     /// <summary>切换要显示的战斗（自定义模式点“开始战斗”后调用）。</summary>
     public void SetWorld(BattleWorld world)
     {

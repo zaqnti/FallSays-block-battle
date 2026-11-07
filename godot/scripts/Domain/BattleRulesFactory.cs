@@ -44,6 +44,7 @@ public static class BattleRulesFactory
 
         BuildStatusRules(data, rules);
         BuildSkillRules(data, rules);
+        BuildTagTables(data, rules);
         BuildFlameUpgradeLevels(data, rules);
         BuildEffectNumbers(data, rules);
         BuildDodgeChargeRules(data, rules);
@@ -138,6 +139,19 @@ public static class BattleRulesFactory
                 IsBuiltin = rules.BuiltinSkillIds.Contains(pair.Key),
             };
 
+            // 技能本身的 tag（可选）；特殊效果条目的 tag 单独收进 SpecialEffectTags。
+            skill.Tags.AddRange(ReadTagList(raw, "tag"));
+            if (raw.TryGetPropertyValue("特殊效果", out JsonNode? specials) && specials is JsonArray specialArray)
+            {
+                foreach (JsonNode? specialNode in specialArray)
+                {
+                    if (specialNode is JsonObject specialObject)
+                    {
+                        skill.SpecialEffectTags.AddRange(ReadTagList(specialObject, "tag"));
+                    }
+                }
+            }
+
             if (raw.TryGetPropertyValue("触发条件", out JsonNode? triggers) && triggers is JsonArray triggerArray)
             {
                 foreach (JsonNode? node in triggerArray)
@@ -148,6 +162,7 @@ public static class BattleRulesFactory
                     }
 
                     var trigger = new TriggerRule { Type = ReadString(triggerObject, "类型") };
+                    trigger.TriggerTags.AddRange(ReadTagList(triggerObject, "ttag"));
                     CopyParameters(triggerObject["参数"], trigger.Parameters);
                     skill.Triggers.Add(trigger);
                 }
@@ -163,6 +178,7 @@ public static class BattleRulesFactory
                     }
 
                     var effect = new EffectRule { Type = ReadString(effectObject, "类型") };
+                    effect.Tags.AddRange(ReadTagList(effectObject, "tag"));
                     CopyParameters(effectObject["参数"], effect.Parameters);
                     skill.Effects.Add(effect);
                 }
@@ -176,6 +192,83 @@ public static class BattleRulesFactory
                 rules.SkillPolarities[pair.Key] = polarity;
             }
         }
+    }
+
+    /// <summary>
+    /// 生成 tag 汇总表：
+    ///   EffectTags = 特殊效果自带的 tag（config.json 的 effects[].tag）；
+    ///   BlockTags  = 方块自身 tag + 该方块全部技能（技能 tag + 效果 tag + 特殊效果 tag）
+    ///                + 该方块全部特殊效果（effects[].tag）；不含触发条件的 ttag。
+    /// 对应 Python 版的 block_tags() / effect 标签汇总，运行时侧边栏与后续 tag 检索都查这两张表。
+    /// </summary>
+    private static void BuildTagTables(ConfigData data, BattleRules rules)
+    {
+        foreach (KeyValuePair<string, JsonObject> pair in data.Effects)
+        {
+            rules.EffectTags[pair.Key] = ReadTagList(pair.Value, "tag");
+        }
+
+        foreach (KeyValuePair<string, BlockDef> pair in data.Blocks)
+        {
+            BlockDef def = pair.Value;
+            var sources = new List<object?>();
+            sources.Add(def.Tag);
+
+            foreach (string skillId in def.SkillIds)
+            {
+                if (!rules.Skills.TryGetValue(skillId, out SkillRule? skill))
+                {
+                    continue;
+                }
+
+                sources.Add(skill.Tags);
+                foreach (EffectRule effect in skill.Effects)
+                {
+                    sources.Add(effect.Tags);
+                }
+
+                sources.Add(skill.SpecialEffectTags);
+            }
+
+            foreach (string effectId in def.EffectIds)
+            {
+                if (rules.EffectTags.TryGetValue(effectId, out List<string>? effectTags))
+                {
+                    sources.Add(effectTags);
+                }
+            }
+
+            rules.BlockTags[pair.Key] = TagSystem.MergeTags(sources.ToArray());
+        }
+    }
+
+    /// <summary>读一个 tag 字段：支持单个字符串（英文逗号分隔）或字符串数组；没有就返回空列表。</summary>
+    private static List<string> ReadTagList(JsonObject obj, string key)
+    {
+        var tags = new List<string>();
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return tags;
+        }
+
+        if (node is JsonValue value && value.TryGetValue(out string? text))
+        {
+            tags.AddRange(TagSystem.SplitTagNames(text));
+            return tags;
+        }
+
+        if (node is JsonArray array)
+        {
+            foreach (JsonNode? item in array)
+            {
+                if (item is JsonValue itemValue && itemValue.TryGetValue(out string? itemText))
+                {
+                    tags.AddRange(TagSystem.SplitTagNames(itemText));
+                }
+            }
+        }
+
+        return tags;
     }
 
     /// <summary>把 JSON 参数对象转成 Core 的 Dictionary（数字→double、字符串→string、布尔→bool）。</summary>

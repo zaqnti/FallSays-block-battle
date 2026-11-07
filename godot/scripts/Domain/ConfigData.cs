@@ -1,23 +1,22 @@
-// ConfigData.cs —— P1 数据层：config.py 的 C# 侧数据容器。
+﻿// ConfigData.cs —— 数据层：config.json 的 C# 侧数据容器。
 //
 // 数据来源：
-//     Python 版仓库根的 config.py（Python 版是行为基准 / oracle）。
-//     迁移期由 tools/export_config_data.py 把它导出成 godot/assets/data/config.json，
-//     本类负责解析这份 JSON。对拍脚本 tools/p1_verify.py 会把“Python 现场读 config.py”
-//     和“C# 读 config.json 后加载出来的数据”逐字段比较，全一致才算这片迁移完成。
+//     godot/assets/data/config.json（Godot 版唯一的数值来源，可以直接改）。
+//     原 Python 版 config.py 已于 2026-11-07 删除（tag python-version-final 可恢复），
+//     本类负责解析这份 JSON，并在启动时把 技能配置.txt / 技能说明配置.txt 合并进来。
 //
 // 为什么用“JSON 数据文件 + 强类型读取”而不是把 500 多个常量手抄成 C# 代码：
-//     1. 数值全部由 Python 侧导出，避免手抄出错；
-//     2. 导出文件可以进 git，C# 版不依赖 Python 就能启动；
-//     3. 以后 P2 战斗、P3 界面用到哪个常量，在 C# 里加一个读取方法即可，不用一次抄完；
-//     4. 手改 C# 常量容易和 Python 版不一致，而 JSON 一旦被手改会被对拍脚本当场发现。
+//     1. 数值集中在一个可读文件里，改数值不需要改代码、也不需要重新编译；
+//     2. JSON 可以进 git，C# 版不依赖 Python 就能启动；
+//     3. 战斗、界面用到哪个常量，在 C# 里加一个读取方法即可，不用一次抄完；
+//     4. 手改 C# 常量容易和数据文件不一致，统一从 JSON 读可以避免两套数值。
 //
 // 区块说明（JSON 最外层）：
-//     constants —— 528 条普通常量（颜色、字号、位置、玩法数值……），按 config.py 定义顺序；
-//     blocks    —— 方块图鉴（小球图鉴），本类把它解析成强类型 BlockDef；
-//     skills    —— 技能图鉴（SKILL_DEFS）的“内置原始数据”，保持 JSON 结构，P2/P3 再逐步强类型化；
-//     effects   —— 特殊效果图鉴（EFFECT_DEFS），同上；
-//     statuses  —— 状态图鉴（STATUS_DEFS），同上。
+//     constants —— 528 条普通常量（颜色、字号、位置、玩法数值……），按 config.json 里的顺序；
+//     blocks    —— 方块图鉴，本类把它解析成强类型 BlockDef；
+//     skills    —— 技能图鉴的“内置原始数据”，保持 JSON 结构，由 SkillBuilder / BattleRulesFactory 解释；
+//     effects   —— 特殊效果图鉴，同上；
+//     statuses  —— 状态图鉴，同上。
 //
 // 注意：技能配置.txt / 技能说明配置.txt 里的自定义技能和说明**不在**这份 JSON 里，
 // 它们由 P1 切片 3b 的 C# 版 skill_loader 在启动时解析并合并，所以玩家照样能改配置文件。
@@ -33,7 +32,7 @@ using System.Text.Json.Nodes;
 namespace BallGame.Domain;
 
 /// <summary>
-/// 方块图鉴里的一个方块（对应 config.py 的 小球图鉴[方块 id]）。
+/// 方块图鉴里的一个方块（对应 config.json 的 blocks[方块 id]）。
 /// 字段顺序与 Python 版图鉴约定一致：speed → size → mass → hitbox_type → texture →
 /// max_hp → hp → attack → defense → price → 技能 → 特殊效果 → tag。
 /// </summary>
@@ -151,8 +150,8 @@ public sealed class BlockDef
 }
 
 /// <summary>
-/// 游戏配置数据（config.py 的 C# 侧只读视图）。加载一次，全局共用；
-/// 数据在运行期间不允许修改（要调节数值请改 config.py 后重新导出 JSON）。
+/// 游戏配置数据（config.json 的 C# 侧只读视图）。加载一次，全局共用；
+/// 数据在运行期间不允许修改（要调节数值请直接改 godot/assets/data/config.json）。
 /// </summary>
 public sealed class ConfigData
 {
@@ -192,6 +191,38 @@ public sealed class ConfigData
 
     /// <summary>普通常量：名字 → 原始 JSON 值（数字 / 字符串 / 布尔 / 列表 / 对象 / null）。</summary>
     public IReadOnlyDictionary<string, JsonNode?> Constants => _constants;
+
+    private Dictionary<string, string>? _tagDisplayNames;
+
+    /// <summary>tag 代码名 → 中文显示名（来自 constants.TAG_DISPLAY_NAMES，界面显示 tag 用）。</summary>
+    public IReadOnlyDictionary<string, string> TagDisplayNames => _tagDisplayNames ??= ParseTagDisplayNames();
+
+    /// <summary>把 tag 代码名翻成中文；没登记就原样返回（方便在界面上至少看到代码名）。</summary>
+    public string TagDisplayName(string tag)
+        => TagDisplayNames.TryGetValue(tag, out string? name) ? name : tag;
+
+    private Dictionary<string, string> ParseTagDisplayNames()
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!_constants.TryGetValue("TAG_DISPLAY_NAMES", out JsonNode? node) || node is not JsonObject raw)
+        {
+            throw new FormatException("配置常量“TAG_DISPLAY_NAMES”不存在或不是对象（应有 tag 代码名到中文名的对照表）。");
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> pair in raw)
+        {
+            if (pair.Value is JsonValue value && value.TryGetValue(out string? name) && name is not null)
+            {
+                result[pair.Key] = name;
+            }
+            else
+            {
+                throw new FormatException($"配置常量“TAG_DISPLAY_NAMES”里的 tag“{pair.Key}”不是字符串。");
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// 从一段 JSON 文本加载配置数据（对应 tools/export_config_data.py 的产物）。
@@ -247,7 +278,7 @@ public sealed class ConfigData
             return node;
         }
 
-        throw new KeyNotFoundException($"配置常量“{name}”不存在（检查 config.py 里有没有这个名字）。");
+        throw new KeyNotFoundException($"配置常量“{name}”不存在（检查 godot/assets/data/config.json 里有没有这个名字）。");
     }
 
     /// <summary>取一个普通常量并按数字读取（整数 60 和 60.0 都算数字）。</summary>
@@ -299,7 +330,7 @@ public sealed class ConfigData
     }
 
     // ======================================================================
-    // 启动时合并（对应 config.py 在 import 阶段做的两段覆盖）
+    // 启动时合并（技能配置.txt 的自定义技能、技能说明配置.txt 的说明，都并进图鉴）
     // ======================================================================
 
     /// <summary>
@@ -356,7 +387,7 @@ public sealed class ConfigData
 
     /// <summary>
     /// 把 技能说明配置.txt 的中文说明写进技能图鉴 / 特殊效果图鉴 / 状态图鉴的 description 字段。
-    /// id 在对应图鉴里不存在时记一条中文错误（对应 config.py 里追加的 DESCRIPTION_ERRORS）。
+    /// id 在对应图鉴里不存在时记一条中文错误（启动合并阶段会把这些错误统一收集）。
     /// </summary>
     public List<string> ApplyDescriptions(SkillDescriptionResult descriptions)
     {
