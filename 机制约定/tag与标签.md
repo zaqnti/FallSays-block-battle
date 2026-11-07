@@ -1,76 +1,62 @@
-# tag（标签）约定
+# tag（标签）约定（Godot 版）
 
-> 常驻规则见 `AGENTS.md` §4；本文写实现细节和 tag 中文名对照表，不重复术语定义。
+> 常驻规则见 `AGENTS.md` §4；本文写实现细节，不重复术语定义。
+> 中文名 ↔ 代码名对照表、每个方块/技能实际带的 tag，见 `机制约定/tag列表.md`。
+> 原 Python 版实现（`tag_system.py`、`block_tags()` / `skill_tags()`）已于 2026-11-07 删除，
+> 恢复参考：`git show python-version-final:tag_system.py`、`git show python-version-final:主程序.py`。
 
-- 触发时机：启动时 `collect_tag_errors()` 校验所有 tag；创建方块时 `block_tags()` 一次算好，存进 `球["tags"]`。
-- 数据字段：
-  - 效果 tag：`SKILL_DEFS[技能id]["效果"][i]["tag"]`，`技能配置.txt` 里写 `effect: { type: ..., tag: "fire,burn", { ... } }`；可选，不写 = 没有 tag。
-  - 技能额外 tag：`SKILL_DEFS[技能id]["tag"]`，技能配置顶层写 `tag: "sustain"`；可选。
-  - 特殊效果额外 tag：`SKILL_DEFS[技能id]["特殊效果"][i]["tag"]`（技能配置的 `special` 里写）、`EFFECT_DEFS[效果id]["tag"]`；可选。
-  - 方块额外 tag：`小球图鉴[方块id]["tag"]`，字符串（英文逗号分隔），没有写 `""`；字段必须保留，值可以为空。
-  - 触发条件 ttag：`SKILL_DEFS[技能id]["触发条件"][i]["ttag"]`，技能配置的 `condition` 里写 `ttag: fire`（不是 `tag`）；可选。只有极少数“文字明确说明带有某某 tag”的触发条件才写。ttag 会进入 `skill_tags()`，但**不进入** `block_tags()`，也不参与战斗判断。
-- 自动继承：`skill_tags()` = 技能额外 tag + 全部效果 tag + 全部特殊效果 tag + 全部触发条件 ttag；`block_tags()` = 方块额外 tag + 全部技能 tag（**不含 ttag**）+ 全部特殊效果（`EFFECT_DEFS`）tag。自动得到的 tag 不写进任何 `tag:` 栏。
-- 唯一入口：查询走 `has_tag(方块或 id, tag)`，批量检索走 `find_balls_with_tag(方块列表, tag)`；合并规则只在 `skill_tags()` / `block_tags()` 里写，禁止另写一套。
-- 禁止事项：tag 只能用小写英文字母、数字、下划线，必须以小写字母开头，最长 32 个字符；中文、大写、空格启动报中文错。tag 本身不产生战斗效果。触发条件用 `ttag`，不要用 `tag`；没有“带有某某 tag”的文字说明时不要写 ttag。
-- 怎么测：`runtime\python.exe 主程序.py --selftest`；想看某个方块的自动 tag，调用 `block_tags("block_fire")`。
-- 界面显示：侧边栏“当前方块”详情的“标签”一栏用 `config.TAG_DISPLAY_NAMES` 把 tag id 翻成中文；新增/删除 tag 时同步本表与这个字典。
+## 数据写在哪
 
-## tag 中文名 ↔ 代码名（文字规范）
+- 方块额外 tag：`godot/assets/data/config.json` 的 `blocks[方块id].tag`，字符串（英文逗号分隔），
+  没有就写 `""`。
+- 技能额外 tag：`config.json` 的 `skills[技能id].tag`；自定义技能写
+  `godot/assets/data/技能配置.txt` 的 `skill:` 顶层 `tag`。
+- 效果 tag：`config.json` 的 `skills[技能id].效果[i].tag`；自定义技能写 `effect: { type: ..., tag: "fire,burn", { ... } }`。
+- 特殊效果 tag：`config.json` 的 `skills[技能id].特殊效果[i].tag` 与 `effects[效果id].tag`；
+  自定义技能写 `special: { type: ..., tag: "..." }`。
+- 触发条件 ttag：`config.json` 的 `skills[技能id].触发条件[i].ttag`；自定义技能在 `condition:` 里写
+  `ttag: fire`（不是 `tag`）。只有“文字明确说明带有某某 tag”的触发条件才写。
+- 中文名：`config.json` 的 `constants.TAG_DISPLAY_NAMES`（tag 代码名 → 中文名）；新增 tag 必须在这里补中文名，
+  否则启动加载时报中文错误。
 
-后续写技能描述、日志、作战记录，或把中文需求翻译成配置时，一律按这张表找代码名；表里没有的中文名先补进本表，再写进代码/配置，不要临时自造。看到代码名也可以在同一行反查中文名。
+## 自动汇总（与 Python 版规则等价）
 
-本表共 34 个 tag，必须和 `config.py` / `技能配置.txt` 当前实际使用的 tag 保持一致；新增或删除 tag 时同步改本表。
+启动加载时由 `godot/scripts/Domain/BattleRulesFactory.cs` 的 `BuildTagTables()` 一次性算好：
 
-### 元素与伤害
+- `BattleRules.EffectTags`：特殊效果 id → 该效果自带的 tag（来自 `effects[].tag`）。
+- `BattleRules.SkillRule.Tags / Effects[].Tags / SpecialEffectTags / Triggers[].TriggerTags`：
+  技能额外 tag / 效果 tag / 特殊效果 tag / 触发 ttag。
+- `BattleRules.BlockTags`：方块合并 tag = 方块自己的 `tag` + 该方块全部技能（技能 tag + 效果 tag + 特殊效果 tag）
+  + 该方块全部特殊效果 tag；**触发条件的 ttag 不进入方块 tag**。
+- 运行时方块：`GameSession.CreateBall()` 把 `BattleRules.BlockTags[方块id]` 拷进 `BallState.Tags`，
+  侧边栏详情卡读它并翻成中文（`GameSession.TagText` + `ConfigData.TagDisplayNames`）。
 
-| 中文名 | 代码名 | 说明 |
-| --- | --- | --- |
-| 火焰 | `fire` | 火属性、火系 |
-| 冰 | `ice` | 冰属性、冰系 |
-| 雷电 | `lightning` | 雷电伤害 |
-| 电 | `electric` | 电极、电系、充能相关 |
-| 烧伤 | `burn` | 烧伤状态、火焰持续伤害 |
-| 冰冻 | `freeze` | 冰冻状态 |
-| 伤害 | `damage` | 直接造成伤害 |
+规则只在 `BuildTagTables()` 里写一份，禁止在界面或战斗代码里另写合并逻辑。
 
-### 战斗作用
+## 校验与格式
 
-| 中文名 | 代码名 | 说明 |
-| --- | --- | --- |
-| 控制 | `control` | 减速、冰冻等限制行动 |
-| 负面 | `debuff` | 对目标不利的效果 |
-| 正面强化 | `buff` | 对自己有利的强化 |
-| 回复 | `heal` | 回血、治疗 |
-| 生命 | `life` | 生命值、生命上限 |
-| 防御 | `defense` | 护盾、减伤、免疫等防御手段 |
-| 闪避 | `dodge` | 让本次伤害无效 |
-| 免疫 | `immunity` | 免疫某种效果或伤害 |
-| 减伤 | `resist` | 按倍率降低受到的伤害 |
+- 格式：只用小写英文字母、数字、下划线，以小写字母开头，最长 32 个字符；多个 tag 用英文逗号分隔。
+- 启动校验：技能配置解析时 `SkillBuilder` 对技能 tag、特殊效果 tag（`tag`）和触发条件 tag（`ttag`）调用
+  `TagSystem.ValidateTags`；方块/技能/特殊效果的 `tag` 字段在 `config.json` 加载时按同样规则读取。
+- 一致性校验：`godot/tools/P2Verify` 的 `RunTagTests()` 断言
+  「全部使用中的 tag 都在 `TAG_DISPLAY_NAMES` 里」、方块合并结果、特殊效果 tag、自定义技能 rehealth 的
+  sustain / restriction，以及 `TagSystem.IsValidTag` / `ValidateTags` 的正反例。
+- ttag 只进技能汇总、不进方块汇总，也不参与战斗判断（当前没有任何按 tag 触发的规则）。
 
-### 机制与行为
+## 唯一入口
 
-| 中文名 | 代码名 | 说明 |
-| --- | --- | --- |
-| 充能 | `charge` | 充能球、电荷、充能次数 |
-| 生成 | `summon` | 生成电极、充能球等 |
-| 地面区域 | `zone` | 火焰区等留在地上的区域 |
-| 飞行物 | `projectile` | 电球等飞出去的东西 |
-| 长大 | `grow` | 体型变大、分裂 |
-| 阵营增益 | `team_bonus` | 给同阵营的方块加成 |
-| 升级 | `upgrade` | 烈焰升级等强化 |
-| 产能 | `generator` | 定期产出东西 |
-| 持续回复 | `sustain` | 长时间反复回血 |
+- 拆分字符串标签：`TagSystem.SplitTagNames`；合并去重：`TagSystem.MergeTags`；
+  取某字段的 tag：`TagSystem.SectionTags` / `SectionTriggerTags`；校验：`TagSystem.ValidateTags`。
+- 运行时按 tag 查方块：用 `BallState.Tags`（或 `BattleRules.BlockTags` 查图鉴定义）；
+  需要“这个方块有没有某个 tag”时用 `BallState.Tags.Contains(tag)`，不要临时再拼一遍技能/效果。
 
-### 定位与用途
+## 界面显示
 
-| 中文名 | 代码名 | 说明 |
-| --- | --- | --- |
-| 防御向 | `defensive` | 偏防御的定位 |
-| 佩戴限制 | `restriction` | 只能给指定方块佩戴 |
-| 基础 | `basic` | 普通基础方块 |
-| 训练 | `training` | 测试、靶子 |
-| 控制型 | `controller` | 以控制为主的定位 |
-| 灼烧型 | `burner` | 以烧伤为主的定位 |
-| 召唤型 | `summoner` | 以召唤/生成方块为主的定位 |
-| 辅助 | `support` | 以支援队友为主的定位 |
-| 远程 | `ranged` | 以远程攻击为主的定位 |
+侧边栏“方块属性”详情卡最后一行是「标签：火焰、烧伤、…」，按 `TAG_DISPLAY_NAMES` 翻成中文，太长自动折行。
+修改 tag 后不需要改界面代码，它会跟着数据走。
+
+## 怎么测
+
+1. `dotnet run --project godot/tools/P2Verify/P2Verify.csproj` → `P2 VERIFY OK`（含 tag 断言）；
+2. `runtime\python.exe tools\验收.py` → 四步验收全过；
+3. 打开游戏 → 自定义模式/普通界面点选一个方块 → 看侧边栏标签行是否和 `机制约定/tag列表.md` 一致。
