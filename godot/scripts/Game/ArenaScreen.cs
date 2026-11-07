@@ -54,6 +54,8 @@ public partial class ArenaScreen : Control
     private bool _paused;
     private bool _protectionApplied;
     private BallState? _selected;
+    private float _sidebarScroll;
+    private float _sidebarContentHeight;
 
     private Rect2 _entryRect;
     private Rect2 _entryBackRect;
@@ -446,6 +448,22 @@ public partial class ArenaScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
+        // 侧边栏滚轮滚动
+        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        {
+            if (wheel.ButtonIndex == MouseButton.WheelUp)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
+                return;
+            }
+
+            if (wheel.ButtonIndex == MouseButton.WheelDown)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
+                return;
+            }
+        }
+
         if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
         {
             return;
@@ -556,7 +574,8 @@ public partial class ArenaScreen : Control
         }
 
         DrawPanel();
-        SidebarDrawer.Draw(this, _session, _world, _selected);
+        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebarScroll);
+        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
     }
 
     private void DrawEntry()

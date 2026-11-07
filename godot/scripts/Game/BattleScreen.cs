@@ -33,6 +33,8 @@ public partial class BattleScreen : Control
     private double _victoryElapsed;
     private BallState? _selected;
     private readonly List<FloatingNumber> _floats = new();
+    private float _sidebarScroll;
+    private float _sidebarContentHeight;
 
     private Rect2 _pauseRect;
     private Rect2 _homeRect;
@@ -97,6 +99,12 @@ public partial class BattleScreen : Control
         }
 
         QueueRedraw();
+    }
+
+    /// <summary>截图验收专用：设置侧边栏的滚动位置，用来检查滚动条与标题栏固定效果。</summary>
+    public void DebugSetSidebarScroll(float scroll)
+    {
+        _sidebarScroll = Math.Max(0f, scroll);
     }
 
     /// <summary>切换要显示的战斗（自定义模式点“开始战斗”后调用）。</summary>
@@ -274,6 +282,22 @@ public partial class BattleScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
+        // 侧边栏滚轮滚动（Python 原版侧边栏支持滚轮）
+        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        {
+            if (wheel.ButtonIndex == MouseButton.WheelUp)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
+                return;
+            }
+
+            if (wheel.ButtonIndex == MouseButton.WheelDown)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
+                return;
+            }
+        }
+
         if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
         {
             return;
@@ -352,7 +376,8 @@ public partial class BattleScreen : Control
     public override void _Draw()
     {
         DrawPanel();
-        SidebarDrawer.Draw(this, _session, _world, _selected);
+        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebarScroll);
+        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
     }
 
     private void DrawPanel()

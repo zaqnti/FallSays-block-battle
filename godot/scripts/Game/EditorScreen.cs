@@ -14,10 +14,10 @@ namespace BallGame.Game;
 public partial class EditorScreen : Control
 {
     private const float WallThickness = 16f;
-    private const float TileSize = 86f;
+    private const float TileSize = 88f;
     private const float TileGap = 12f;
     private const float TileLeft = 8f;
-    private const float TileTop = 670f;
+    private const float TileTop = 668f;
 
     public event Action? BackRequested;
     public event Action? HomeRequested;
@@ -41,6 +41,8 @@ public partial class EditorScreen : Control
     private bool _draggingBall;
     private string _dragBlockId = "";
     private BallState? _dragBall;
+    private float _sidebarScroll;
+    private float _sidebarContentHeight;
     private Vector2 _dragOffset;
 
     public void Setup(GameSession session)
@@ -201,7 +203,8 @@ public partial class EditorScreen : Control
     {
         DrawPanel();
         DrawPalette();
-        SidebarDrawer.Draw(this, _session, _world, null);
+        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, null, _sidebarScroll);
+        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
     }
 
     private void DrawPanel()
@@ -209,7 +212,7 @@ public partial class EditorScreen : Control
         DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
         UiTheme.DrawButton(this, _backRect, "返回", UiTheme.EditorBackButton, _backRect.HasPoint(GetLocalMousePosition()));
         UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _homeRect.HasPoint(GetLocalMousePosition()));
-        UiTheme.DrawText(this, "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收", 18, Color.Color8(60, 60, 90), 400, 880, centered: true);
+        UiTheme.DrawTextBold(this, "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收", 18, Color.Color8(60, 60, 90), 400, 880, centered: true);
     }
 
     private void DrawPalette()
@@ -218,20 +221,45 @@ public partial class EditorScreen : Control
         {
             string blockId = _paletteBlockIds[i];
             Rect2 rect = _paletteRects[i];
-            DrawRect(rect, Color.Color8(210, 210, 210));
+
+            // 和 Python 原版一致：槽位只用来对齐，格子背景完全透明，
+            // 方块贴图按它自己的真实尺寸画在槽位正中，不再撑满整个槽位。
+            if (_draggingBlock && blockId == _dragBlockId)
+            {
+                continue; // 正在拖走的格子先不画
+            }
+
+            float displaySize = GetDisplaySize(blockId);
+            var textureRect = new Rect2(
+                rect.Position.X + (rect.Size.X - displaySize) * 0.5f,
+                rect.Position.Y + (rect.Size.Y - displaySize) * 0.5f,
+                displaySize,
+                displaySize);
             Texture2D? texture = UiTheme.LoadTexture(ResolveTexture(blockId) ?? "");
             if (texture is not null)
             {
-                DrawTextureRect(texture, rect, false);
+                DrawTextureRect(texture, textureRect, false);
             }
             else
             {
-                DrawRect(rect, Color.Color8(60, 60, 66));
+                DrawRect(textureRect, Color.Color8(60, 60, 66));
             }
 
-            DrawRect(rect, Color.Color8(120, 120, 120), false, 1.0f);
-            UiTheme.DrawText(this, blockId, 12, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
+            // 方块 id 小字：Python 原版是 16 号加粗，画在槽位正下方。
+            UiTheme.DrawTextBold(this, blockId, 16, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
         }
+    }
+
+    /// <summary>图鉴里画多大：取方块真实尺寸，但不能超过槽位（对应 Python 的 min(size, slot_px)）。</summary>
+    private float GetDisplaySize(string blockId)
+    {
+        float size = TileSize;
+        if (_session.Data.Blocks.TryGetValue(blockId, out BlockDef? def))
+        {
+            size = Math.Min((float)def.Size, TileSize);
+        }
+
+        return Math.Max(16.0f, size);
     }
 
     private void DrawOverlayContent(DrawOverlay overlay)
@@ -239,12 +267,13 @@ public partial class EditorScreen : Control
         // 开始游戏文字
         UiTheme.DrawText(overlay, "开始游戏", 60, UiTheme.StartTextColor, 400, 300, centered: true);
 
-        // 从图鉴拖拽时的半透明幽灵
+        // 从图鉴拖拽时的半透明幽灵（按方块真实尺寸，和原版一致）
         if (_draggingBlock)
         {
             Texture2D? texture = UiTheme.LoadTexture(ResolveTexture(_dragBlockId) ?? "");
             Vector2 mouse = GetLocalMousePosition();
-            var rect = new Rect2(mouse.X - TileSize * 0.5f, mouse.Y - TileSize * 0.5f, TileSize, TileSize);
+            float displaySize = GetDisplaySize(_dragBlockId);
+            var rect = new Rect2(mouse.X - displaySize * 0.5f, mouse.Y - displaySize * 0.5f, displaySize, displaySize);
             if (texture is not null)
             {
                 overlay.DrawTextureRect(texture, rect, false, new Color(1f, 1f, 1f, 0.65f));
@@ -258,6 +287,22 @@ public partial class EditorScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
+        // 侧边栏滚轮滚动
+        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        {
+            if (wheel.ButtonIndex == MouseButton.WheelUp)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
+                return;
+            }
+
+            if (wheel.ButtonIndex == MouseButton.WheelDown)
+            {
+                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
+                return;
+            }
+        }
+
         if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
         {
             Vector2 point = mouseButton.Position;

@@ -53,7 +53,21 @@ public partial class Main : Node2D
             _shotFrames = 0;
             if (HasArg(args, "--battle"))
             {
-                ShowBattle(_session.CreateBattleFromRoster(startImmediately: true), autoStart: true);
+                if (HasArg(args, "--scroll"))
+                {
+                    // 截图验收：多放几块方块，验证侧边栏滚动条
+                    BattleWorld demoWorld = BuildSidebarDemoWorld();
+                    var battle = new BattleScreen();
+                    battle.Setup(_session, autoStart: true, demoWorld);
+                    battle.DebugSetSidebarScroll(240f);
+                    battle.BackRequested += ShowMainMenu;
+                    battle.CreateRequested += ShowEditor;
+                    ShowScreen(battle);
+                }
+                else
+                {
+                    ShowBattle(_session.CreateBattleFromRoster(startImmediately: true), autoStart: true);
+                }
             }
             else if (HasArg(args, "--arena"))
             {
@@ -118,6 +132,29 @@ public partial class Main : Node2D
         battle.BackRequested += ShowMainMenu;
         battle.CreateRequested += ShowEditor;
         ShowScreen(battle);
+    }
+
+    /// <summary>截图验收专用：造一个方块很多的战场，用来检查侧边栏滚动条。</summary>
+    private BattleWorld BuildSidebarDemoWorld()
+    {
+        BattleWorld world = _session.CreateWorld();
+        string[] ids =
+        {
+            "block_1", "block_guard", "block_ice", "block_fire", "block_electrode",
+            "block_positive", "block_negative", "bazi",
+        };
+        string[] teams = { "A", "B", "C", "D" };
+        for (int i = 0; i < 24; i++)
+        {
+            string id = ids[i % ids.Length];
+            string team = teams[i / 6];
+            double x = 30 + (i % 6) * 120;
+            double y = 70 + (i / 6) * 150;
+            _session.SpawnBlock(world, id, x, y, $"{team}方{id}{i + 1}", team);
+        }
+
+        world.StartBattle();
+        return world;
     }
 
     private ArenaScreen ShowArena(bool autoPlay = false)

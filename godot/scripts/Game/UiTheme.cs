@@ -106,6 +106,15 @@ public static class UiTheme
         FontNames = new[] { "Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun" },
     };
 
+    private static SystemFont? _boldFont;
+
+    /// <summary>加粗中文字体（原版图鉴 id、提示文字用的是加粗体）。</summary>
+    public static SystemFont FontBold => _boldFont ??= new SystemFont
+    {
+        FontNames = new[] { "Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun" },
+        FontWeight = 700,
+    };
+
     // ---------- 贴图缓存 ----------
     private static readonly Dictionary<string, Texture2D?> Textures = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, ImageTexture> Gradients = new(StringComparer.Ordinal);
@@ -184,6 +193,26 @@ public static class UiTheme
         }
 
         target.DrawString(Font, new Vector2(px, py), text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    /// <summary>用加粗字体画一段文字（原版图鉴 id、底部提示用加粗）。</summary>
+    public static void DrawTextBold(
+        CanvasItem target,
+        string text,
+        int fontSize,
+        Color color,
+        float x,
+        float y,
+        bool centered = false)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        Vector2 size = FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float px = centered ? x - size.X * 0.5f : x;
+        target.DrawString(FontBold, new Vector2(px, y + fontSize * 0.35f), text, HorizontalAlignment.Left, -1, fontSize, color);
     }
 
     /// <summary>画一段文字并返回它占的矩形（用于按钮文字/判定区）。</summary>
@@ -282,26 +311,26 @@ public static class UiTheme
 
     public static readonly ButtonStyle PauseButton = new(
         Color.Color8(170, 220, 170), Color.Color8(140, 200, 140), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24,
-        active: Color.Color8(230, 190, 120), activeHover: Color.Color8(215, 170, 100));
+        radius: 0, active: Color.Color8(230, 190, 120), activeHover: Color.Color8(215, 170, 100));
 
     public static readonly ButtonStyle HomeButton = new(
-        Color.Color8(120, 160, 210), Color.Color8(100, 140, 195), Color.Color8(40, 55, 80), Color.Color8(20, 28, 42), 20);
+        Color.Color8(120, 160, 210), Color.Color8(100, 140, 195), Color.Color8(40, 55, 80), Color.Color8(20, 28, 42), 20, radius: 0);
 
     public static readonly ButtonStyle ResetButton = new(
-        Color.Color8(240, 170, 170), Color.Color8(225, 140, 140), Color.Color8(90, 50, 50), Color.Color8(50, 20, 20), 24);
+        Color.Color8(240, 170, 170), Color.Color8(225, 140, 140), Color.Color8(90, 50, 50), Color.Color8(50, 20, 20), 24, radius: 0);
 
     public static readonly ButtonStyle RecordButton = new(
         Color.Color8(250, 215, 150), Color.Color8(240, 195, 120), Color.Color8(90, 75, 40), Color.Color8(55, 40, 10), 22,
-        active: Color.Color8(170, 225, 190), activeHover: Color.Color8(140, 200, 165));
+        radius: 0, active: Color.Color8(170, 225, 190), activeHover: Color.Color8(140, 200, 165));
 
     public static readonly ButtonStyle CreateRopeButton = new(
-        Color.Color8(170, 230, 180), Color.Color8(130, 205, 145), Color.Color8(50, 80, 60), Color.Color8(20, 40, 25), 22);
+        Color.Color8(170, 230, 180), Color.Color8(130, 205, 145), Color.Color8(50, 80, 60), Color.Color8(20, 40, 25), 22, radius: 0);
 
     public static readonly ButtonStyle CreateBlockButton = new(
-        Color.Color8(175, 200, 245), Color.Color8(140, 170, 225), Color.Color8(70, 70, 90), Color.Color8(30, 30, 45), 22);
+        Color.Color8(175, 200, 245), Color.Color8(140, 170, 225), Color.Color8(70, 70, 90), Color.Color8(30, 30, 45), 22, radius: 0);
 
     public static readonly ButtonStyle EditorBackButton = new(
-        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 22, radius: 6);
+        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 22, radius: 0);
 
     public static readonly ButtonStyle GrayButton = new(
         Color.Color8(70, 82, 100), Color.Color8(98, 114, 138), Color.Color8(150, 165, 185), Color.Color8(232, 240, 250), 22, borderWidth: 2, radius: 10);
@@ -331,7 +360,7 @@ public static class UiTheme
         borderWidth: 3, radius: 14);
 
     public static readonly ButtonStyle ArenaBackButton = new(
-        Color.Color8(200, 150, 235), Color.Color8(218, 175, 248), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24,
+        Color.Color8(200, 150, 235), Color.Color8(218, 175, 248), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24, radius: 0,
         disabled: Color.Color8(185, 185, 185), disabledText: Color.Color8(120, 120, 120));
 
     /// <summary>画一个按钮（带悬停/禁用/激活三种状态）。</summary>
