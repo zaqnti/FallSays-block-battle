@@ -39,6 +39,7 @@ internal static class Program
                 Plain(element.GetProperty("raw")),
                 element.GetProperty("label").GetString() ?? string.Empty)),
             ["parameter"] = MapParameter(root.GetProperty("parameter")),
+            ["skilltext"] = MapSkillText(root.GetProperty("skilltext")),
         };
 
         // 第三个参数可选：传了 config.json 就额外跑一遍“配置数据加载”对拍（P1 切片 3a）。
@@ -257,6 +258,91 @@ internal static class Program
             default:
                 return null;
         }
+    }
+
+    // ======================================================================
+    // 技能配置文本（skill_loader.py 的词法器/解析器）的对拍输出
+    // ======================================================================
+
+    /// <summary>把每条技能文本用例喂给 C# 词法器/解析器，按对拍形状输出结果。</summary>
+    private static Dictionary<string, object?> MapSkillText(JsonElement skillTextCases)
+    {
+        var tokenCases = new List<object?>();
+        foreach (JsonElement element in skillTextCases.GetProperty("token_cases").EnumerateArray())
+        {
+            string text = element.GetProperty("text").GetString() ?? string.Empty;
+            try
+            {
+                List<SkillToken> tokens = SkillTokenizer.Tokenize(text);
+                var dump = new List<object?>();
+                foreach (SkillToken token in tokens)
+                {
+                    dump.Add(new List<object?> { token.Kind, token.Value, (long)token.Line });
+                }
+
+                tokenCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["tokens"] = dump,
+                });
+            }
+            catch (ParseError error)
+            {
+                // 报错文字不要求和 Python 逐字一致，只对拍“哪一行报错”。
+                tokenCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["error_line"] = (long)error.Line,
+                    ["error_message"] = error.Message,
+                });
+            }
+        }
+
+        var documentCases = new List<object?>();
+        foreach (JsonElement element in skillTextCases.GetProperty("document_cases").EnumerateArray())
+        {
+            string text = element.GetProperty("text").GetString() ?? string.Empty;
+            try
+            {
+                SkillParseResult result = new SkillParser(SkillTokenizer.Tokenize(text)).ParseDocument();
+                documentCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["skills"] = ToPlainValue(result.Skills),
+                    ["parameters"] = ToPlainValue(result.Parameters),
+                });
+            }
+            catch (ParseError error)
+            {
+                documentCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["error_line"] = (long)error.Line,
+                    ["error_message"] = error.Message,
+                });
+            }
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["token_cases"] = tokenCases,
+            ["document_cases"] = documentCases,
+        };
+    }
+
+    /// <summary>把技能文本解析出的原始值转成 JSON 友好的普通值（QuotedString → 去掉引号的字符串）。</summary>
+    private static object? ToPlainValue(object? value)
+    {
+        return value switch
+        {
+            null => null,
+            QuotedString quoted => quoted.Value,
+            Dictionary<string, object?> dictionary => dictionary.ToDictionary(
+                pair => pair.Key,
+                pair => ToPlainValue(pair.Value)),
+            List<object?> list => list.Select(ToPlainValue).ToList(),
+            _ => value,
+        };
     }
 
     /// <summary>把 JSON 数组转成调用 params 方法用的 object?[]。</summary>

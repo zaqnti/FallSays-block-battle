@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))  # 必须先把仓库根目录加进 import 路径
 
 import tag_system  # noqa: E402
 import parameter_types  # noqa: E402
+import skill_loader  # noqa: E402
 
 # config.py 的导出脚本也在 tools 目录里，导入它来生成“C# 应加载到的数据”的 Python 期望值。
 TOOLS = Path(__file__).resolve().parent
@@ -117,6 +118,7 @@ def build_cases():
             {"raw": "fire,bad tag", "label": LABEL},
         ],
         "parameter": parameter_cases(),
+        "skilltext": skilltext_cases(),
     }
 
 
@@ -164,6 +166,7 @@ def python_results(cases):
             list(tag_system.validate_tags(case["raw"], case["label"])) for case in cases["validate"]
         ],
         "parameter": parameter_results(cases["parameter"]),
+        "skilltext": skilltext_results(cases["skilltext"]),
         "config": config_expected(),
     }
 
@@ -272,6 +275,226 @@ def parameter_results(cases):
     }
 
 
+def skilltext_cases():
+    """技能文本（词法器 / 语法解析器，对应 skill_loader.py）的对拍用例：只放输入文本。"""
+    token_texts = [
+        'skill: rehealth, { display_name: "回血" }',
+        "# 这是注释\n// 这也是注释\nskill: demo { }",
+        "skill： demo，｛ display_name：“回血” ｝",
+        "{ 4, -3, 2.5, 007, 0 }",
+        "'abc' \"def\" \"a\\\"b\" 'c\\'d'",
+        "true false null",
+        "中文没引号",
+        "\"没有结束",
+        "\"跨行\n字符串\"",
+        "x @ y",
+        "a\nb\n  c1  ",
+        "tag: [fire, burn]",
+        "3.5.6",
+        "\\",
+    ]
+    document_texts = [
+        # 1. 常见完整写法：触发条件/效果/特殊效果 + 技能自己的 tag
+        """
+skill: rehealth, {
+    display_name: "回血",
+    description: "每隔 4 秒回复 6 点生命",
+    tag: "sustain, heal",
+    condition: [
+        { type: wait, { time: 4 } },
+    ],
+    effect: { type: heal, tag: "heal,life", { amount: 6, target: self } },
+    special: { type: bind, tag: "restriction", { bind: "火焰方块" } }
+}
+""",
+        # 2. 中文键名（必须加引号）也能读
+        """
+skill: demo {
+    display_name: "演示",
+    description: "演示技能",
+    "触发条件": { type: wait, { time: 1 } },
+    "效果": { type: heal, { amount: 3, target: self } }
+}
+""",
+        # 3. 一行写法 + 省略逗号
+        """
+skill: demo { display_name: "演示" description: "说明" condition: { type: wait { time: 2 } } effect: { type: heal { amount: 1, target: self } } }
+""",
+        # 4. parameter 别名定义 + 技能里引用别名
+        """
+parameter: my_target, {
+    type: target_selector,
+    { target: self }
+}
+skill: demo {
+    display_name: "演示",
+    description: "说明",
+    condition: { type: wait, { time: 1 } },
+    effect: { type: heal, { amount: 3, target: my_target } }
+}
+""",
+        # 5. 各种标量值：小数 / 布尔 / null / 负数
+        """
+skill: demo {
+    display_name: "演示",
+    description: "说明",
+    condition: { type: wait, { time: 2.5, flag: true, empty: null, negative: -4 } },
+    effect: { type: heal, { amount: 3, target: self } }
+}
+""",
+        # 6. bind 一次写多个方块名
+        """
+skill: demo {
+    display_name: "演示",
+    description: "说明",
+    condition: { type: wait, { time: 1 } },
+    effect: { type: heal, { amount: 1 } },
+    special: { type: bind, { bind: "火焰方块", "冰块" } }
+}
+""",
+        # 7. 报错：技能重复
+        """
+skill: demo { display_name: "演示" }
+skill: demo { display_name: "演示2" }
+""",
+        # 8. 报错：参数别名重复
+        """
+parameter: same { type: damage_set, { } }
+parameter: same { type: damage_set, { } }
+""",
+        # 9. 报错：字段后面少写冒号
+        """
+skill: demo {
+    display_name "演示"
+}
+""",
+        # 10. 报错：英文技能名不要加引号
+        'skill: "demo" { }\n',
+        # 11. 报错：技能内容缺少结束的 }
+        'skill: demo { display_name: "演示"\n',
+        # 12. 报错：触发条件缺少 type
+        """
+skill: demo {
+    display_name: "演示",
+    condition: { { time: 2 } },
+    effect: { type: heal, { amount: 1 } }
+}
+""",
+        # 13. 真实文件：技能配置.txt 全文
+        (ROOT / "技能配置.txt").read_text(encoding="utf-8-sig"),
+    ]
+    return {
+        "token_cases": [{"text": text} for text in token_texts],
+        "document_cases": [{"text": text} for text in document_texts],
+    }
+
+
+def skilltext_results(cases):
+    """用 Python 版 skill_loader 算技能文本用例的期望结果。"""
+    token_results = []
+    for case in cases["token_cases"]:
+        try:
+            tokens = skill_loader.tokenize(case["text"])
+            token_results.append({
+                "ok": True,
+                "tokens": [
+                    [token.kind, _jsonable(token.value), token.line] for token in tokens
+                ],
+            })
+        except skill_loader.ParseError as exc:
+            token_results.append({
+                "ok": False,
+                "error_line": exc.line,
+                "error_message": str(exc),
+            })
+
+    document_results = []
+    for case in cases["document_cases"]:
+        try:
+            parser = skill_loader.Parser(skill_loader.tokenize(case["text"]))
+            skills, parameters = parser.parse_document()
+            document_results.append({
+                "ok": True,
+                "skills": _jsonable(skills),
+                "parameters": _jsonable(parameters),
+            })
+        except skill_loader.ParseError as exc:
+            document_results.append({
+                "ok": False,
+                "error_line": exc.line,
+                "error_message": str(exc),
+            })
+
+    return {"token_cases": token_results, "document_cases": document_results}
+
+
+def _jsonable(value):
+    """把 Python 解析结果转成 JSON 能表示的形状：QuotedString → str、元组 → 列表、字典键 → str。"""
+    if isinstance(value, skill_loader.QuotedString):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def compare_skilltext(expected, actual):
+    """比技能文本用例：正常用例逐条深度比较；报错用例只比“是否报错 + 行号”。"""
+    problems = []
+    if not isinstance(actual, dict):
+        return ["skilltext: C# 结果缺少这一项"]
+
+    for group in ("token_cases", "document_cases"):
+        expected_list = expected.get(group, [])
+        actual_list = actual.get(group, [])
+        if len(expected_list) != len(actual_list):
+            problems.append(
+                "skilltext.{}: 用例数不一致：Python={} C#={}".format(
+                    group, len(expected_list), len(actual_list)))
+            continue
+
+        for index, (expected_item, actual_item) in enumerate(
+                zip(expected_list, actual_list)):
+            path = "skilltext.{}[{}]".format(group, index)
+            expected_ok = bool(expected_item.get("ok"))
+            actual_ok = bool(actual_item.get("ok")) if isinstance(actual_item, dict) else False
+            if expected_ok != actual_ok:
+                problems.append(
+                    "{}: 是否报错不一致：Python={} C#={}".format(
+                        path, expected_ok, actual_ok))
+                continue
+
+            if not expected_ok:
+                # 用户 2026-11-07 拍板：报错文字不要求逐字一致，只比行号。
+                if expected_item.get("error_line") != actual_item.get("error_line"):
+                    problems.append(
+                        "{}: 报错行号不一致：Python={!r} C#={!r}".format(
+                            path,
+                            expected_item.get("error_line"),
+                            actual_item.get("error_line")))
+                continue
+
+            if group == "token_cases":
+                if expected_item.get("tokens") != actual_item.get("tokens"):
+                    problems.append(
+                        "{}: token 序列不一致：Python={!r} C#={!r}".format(
+                            path,
+                            expected_item.get("tokens"),
+                            actual_item.get("tokens")))
+            else:
+                problems.extend(compare_section(
+                    path + ".skills",
+                    expected_item.get("skills"),
+                    actual_item.get("skills")))
+                problems.extend(compare_section(
+                    path + ".parameters",
+                    expected_item.get("parameters"),
+                    actual_item.get("parameters")))
+
+    return problems
+
+
 def build_cs_side():
     """编译 C# 对拍工具并运行，读回它算出的结果。"""
     dotnet = shutil.which("dotnet")
@@ -343,7 +566,11 @@ def compare(expected, actual):
     """逐组比较；返回差异列表（空列表 = 全部一致）。"""
     problems = []
     for section in expected:
+        if section == "skilltext":
+            # 技能文本用例单独比：报错文字不要求逐字一致，只比行号。
+            continue
         problems.extend(compare_section(section, expected[section], actual.get(section)))
+    problems.extend(compare_skilltext(expected.get("skilltext", {}), actual.get("skilltext")))
     return problems
 
 
@@ -354,6 +581,10 @@ def main():
 
     parts = []
     for name, items in cases.items():
+        if name == "skilltext":
+            parts.append("skilltext 词法 {} / 解析 {}".format(
+                len(items["token_cases"]), len(items["document_cases"])))
+            continue
         count = sum(len(value) for value in items.values()) if isinstance(items, dict) else len(items)
         parts.append("{} {}".format(name, count))
     config = expected.get("config", {})
