@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using BallGame.Core;
 using BallGame.Domain;
 
 /// <summary>
@@ -54,6 +55,15 @@ public partial class Main : Node2D
                 $"特殊效果 {result.Descriptions.EffectDescriptions.Count} 条 / " +
                 $"buff {result.Descriptions.BuffDescriptions.Count} 条 / " +
                 $"参数别名 {result.ParameterAliases.Count} 个 / 配置错误 {result.Errors.Count} 条");
+
+            // P2-2 起：把图鉴数据翻译成战斗规则，证明“配置 → 规则”这条链路是通的。
+            // P2-3 开始真正创建战斗世界（BattleWorld）时直接复用这份规则。
+            BattleRules rules = BattleRulesFactory.FromConfig(config);
+            GD.Print(
+                $"[P2] 伤害规则：闪避技能 {rules.DodgeChargeSkills.Count} 个 / " +
+                $"减伤效果 {rules.DamageReductions.Count} 个 / " +
+                $"护盾类效果 {rules.ShieldBlocksAllEffects.Count} 个 / " +
+                $"背面撞击 ×{rules.BackHitFactor}");
 
             // 配置写错时不中断启动，但要逐条打出来（Python 版会把错误显示在界面上）。
             foreach (string error in result.Errors)

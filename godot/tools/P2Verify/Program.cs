@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using BallGame.Core;
+using BallGame.Domain;
 
 namespace P2Verify;
 
 /// <summary>
-/// P2-1（运动与碰撞）规则断言测试。
+/// P2-1（运动与碰撞）/ P2-2（伤害与数值乘区）规则断言测试。
 ///
 /// 用法：dotnet run --project godot/tools/P2Verify/P2Verify.csproj
 /// 全部通过时打印 P2 VERIFY OK 并以 0 退出；有失败时打印 P2 VERIFY FAILED 并以 1 退出。
@@ -26,7 +28,15 @@ internal static class Program
         RunSquareCollisionTests();
         RunCircleCollisionTests();
         RunSpeedReturnTests();
-        RunScopeTests();
+        RunCollisionDamageTests();
+        RunDodgeTests();
+        RunShieldTests();
+        RunImmunityTests();
+        RunValueBonusTests();
+        RunCollisionFormulaTests();
+        RunFrozenKnockTests();
+        RunDeathTests();
+        RunConfigFactoryTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -331,20 +341,55 @@ internal static class Program
         }
         CheckTrue(diagBall.Speed > 100, "斜向速度回归后速度变大");
         CheckClose(diagBall.Vx / diagBall.Vy, 60.0 / 80.0, "速度回归保持方向（vx:vy 不变）");
+
+        // 充能加成：巡航速度 +10（来自规则）。
+        var chargeWorld = new BattleWorld { Started = true };
+        var chargeBall = Square("block_1", 200, 300);
+        chargeBall.Vx = 100;
+        chargeBall.ChargeBoosted = true;
+        chargeWorld.Balls.Add(chargeBall);
+        for (int i = 0; i < 60; i++)
+        {
+            chargeWorld.Step(BattleWorld.FixedDt);
+        }
+        double expectedCharge = 210.0 - (210.0 - 100.0) * Math.Pow(1.0 - 0.05, 60);
+        CheckClose(chargeBall.Speed, expectedCharge, "充能加成时速度回归目标是 210");
     }
 
     // ------------------------------------------------------------------
-    // 7. 本切片范围：P2-1 只做物理，不扣血（伤害在 P2-2 接入）
+    // 7. P2-2：碰撞伤害（同队不互伤、不同队互相扣血）
     // ------------------------------------------------------------------
 
-    private static void RunScopeTests()
+    private static void RunCollisionDamageTests()
     {
+        // 同队：只推挤、不扣血。
+        var sameTeamWorld = new BattleWorld();
+        var sameA = Square("block_1", 100, 300);
+        sameA.Team = "A";
+        sameA.Attack = 30;
+        sameA.Vx = 120;
+        var sameB = Square("block_1", 250, 300);
+        sameB.Team = "A";
+        sameB.Attack = 30;
+        sameB.Vx = -120;
+        sameTeamWorld.Balls.Add(sameA);
+        sameTeamWorld.Balls.Add(sameB);
+        for (int i = 0; i < 40; i++)
+        {
+            sameTeamWorld.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(sameA.Hp, 600, "同队碰撞不扣血（a）");
+        CheckClose(sameB.Hp, 600, "同队碰撞不扣血（b）");
+
+        // 不同队：撞一次双方各扣 30（攻击力 30、防御 0）。
         var world = new BattleWorld();
         var a = Square("block_1", 100, 300);
         a.Team = "A";
+        a.Attack = 30;
         a.Vx = 120;
         var b = Square("block_1", 250, 300);
         b.Team = "B";
+        b.Attack = 30;
         b.Vx = -120;
         world.Balls.Add(a);
         world.Balls.Add(b);
@@ -352,14 +397,441 @@ internal static class Program
         {
             world.Step(BattleWorld.FixedDt);
         }
-        CheckClose(a.Hp, 600, "P2-1 碰撞不扣血（a 仍是 600）");
-        CheckClose(b.Hp, 600, "P2-1 碰撞不扣血（b 仍是 600）");
-        CheckTrue(a.Vx > 0 || b.Vx > 0 || a.Vx < 0 || b.Vx < 0, "P2-1 碰撞已经发生（速度被改变）");
+        CheckClose(a.Hp, 570, "不同队碰撞后 a 掉 30 血");
+        CheckClose(b.Hp, 570, "不同队碰撞后 b 掉 30 血");
+
+        // 没分队（Team = null）的两个方块也按“不同队”互伤。
+        var nullTeamWorld = new BattleWorld();
+        var nullA = Square("block_1", 100, 300);
+        nullA.Attack = 30;
+        nullA.Vx = 120;
+        var nullB = Square("block_1", 250, 300);
+        nullB.Attack = 30;
+        nullB.Vx = -120;
+        nullTeamWorld.Balls.Add(nullA);
+        nullTeamWorld.Balls.Add(nullB);
+        for (int i = 0; i < 40; i++)
+        {
+            nullTeamWorld.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(nullA.Hp, 570, "未分队方块被撞也会掉血（a）");
+        CheckClose(nullB.Hp, 570, "未分队方块被撞也会掉血（b）");
+    }
+
+    // ------------------------------------------------------------------
+    // 8. P2-2：充能闪避
+    // ------------------------------------------------------------------
+
+    private static void RunDodgeTests()
+    {
+        // 闪避成功：伤害为 0，消耗 1 层充能，闪避次数 +1。
+        var dodgeWorld = new BattleWorld { Rules = DodgeRules(chance: 1.0, maxTimes: 5, shield: 40) };
+        var dodger = Square("block_1", 100, 100);
+        dodger.SkillIds.Add("dodge_charge");
+        dodger.ChargeCount = 1;
+        dodgeWorld.Balls.Add(dodger);
+        DamageResult dodged = DamageSystem.ApplyDamageToBall(dodgeWorld, dodger, 30, new DamageContext());
+        CheckTrue(dodged.Dodged, "闪避成功时返回 Dodged = true");
+        CheckClose(dodger.Hp, 600, "闪避成功不扣血");
+        CheckTrue(dodger.ChargeCount == 0, "闪避成功消耗 1 层充能");
+        CheckTrue(dodger.ChargeDodgeTimes == 1, "闪避成功后闪避次数 +1");
+
+        // 概率为 0：不闪避、不消耗充能、不增加次数。
+        var failWorld = new BattleWorld { Rules = DodgeRules(chance: 0.0, maxTimes: 5, shield: 40) };
+        var failBall = Square("block_1", 100, 100);
+        failBall.SkillIds.Add("dodge_charge");
+        failBall.ChargeCount = 1;
+        failWorld.Balls.Add(failBall);
+        DamageResult failed = DamageSystem.ApplyDamageToBall(failWorld, failBall, 30, new DamageContext());
+        CheckTrue(!failed.Dodged, "概率为 0 时不闪避");
+        CheckClose(failBall.Hp, 570, "不闪避时正常扣血");
+        CheckTrue(failBall.ChargeCount == 1 && failBall.ChargeDodgeTimes == 0, "不闪避不消耗充能/不计数");
+
+        // 达到最多次数：不再闪避。
+        var limitWorld = new BattleWorld { Rules = DodgeRules(chance: 1.0, maxTimes: 1, shield: 40) };
+        var limitBall = Square("block_1", 100, 100);
+        limitBall.SkillIds.Add("dodge_charge");
+        limitBall.ChargeCount = 1;
+        limitBall.ChargeDodgeTimes = 1;
+        limitWorld.Balls.Add(limitBall);
+        DamageResult limited = DamageSystem.ApplyDamageToBall(limitWorld, limitBall, 30, new DamageContext());
+        CheckTrue(!limited.Dodged, "达到最多次数后不能再闪避");
+        CheckClose(limitBall.Hp, 570, "达到次数上限后正常扣血");
+
+        // 没有充能层数：不能闪避。
+        var emptyWorld = new BattleWorld { Rules = DodgeRules(chance: 1.0, maxTimes: 5, shield: 40) };
+        var emptyBall = Square("block_1", 100, 100);
+        emptyBall.SkillIds.Add("dodge_charge");
+        emptyWorld.Balls.Add(emptyBall);
+        DamageResult empty = DamageSystem.ApplyDamageToBall(emptyWorld, emptyBall, 30, new DamageContext());
+        CheckTrue(!empty.Dodged, "没有充能层数时不能闪避");
+        CheckClose(emptyBall.Hp, 570, "没有充能时正常扣血");
+
+        // 闪避成功给直接相连的方块加护盾。
+        var linked = Square("block_1", 300, 100);
+        var connectedDodger = Square("block_1", 100, 100);
+        connectedDodger.SkillIds.Add("dodge_charge");
+        connectedDodger.ChargeCount = 1;
+        var grantWorld = new BattleWorld
+        {
+            Rules = DodgeRules(chance: 1.0, maxTimes: 5, shield: 40),
+            ConnectionDistanceProvider = (a, b) =>
+                (ReferenceEquals(a, connectedDodger) && ReferenceEquals(b, linked)) ||
+                (ReferenceEquals(a, linked) && ReferenceEquals(b, connectedDodger))
+                    ? 1
+                    : 99,
+        };
+        grantWorld.Balls.Add(connectedDodger);
+        grantWorld.Balls.Add(linked);
+        DamageSystem.ApplyDamageToBall(grantWorld, connectedDodger, 30, new DamageContext());
+        CheckClose(linked.Shield, 40, "闪避成功给相连方块加 40 护盾");
+
+        // 没有直接相连的方块：不加护盾、不报错。
+        var isolated = Square("block_1", 100, 100);
+        isolated.SkillIds.Add("dodge_charge");
+        isolated.ChargeCount = 1;
+        var isolatedWorld = new BattleWorld { Rules = DodgeRules(chance: 1.0, maxTimes: 5, shield: 40) };
+        isolatedWorld.Balls.Add(isolated);
+        DamageSystem.ApplyDamageToBall(isolatedWorld, isolated, 30, new DamageContext());
+        CheckClose(isolated.Shield, 0, "没有相连方块时不会凭空加护盾");
+    }
+
+    // ------------------------------------------------------------------
+    // 9. P2-2：护盾
+    // ------------------------------------------------------------------
+
+    private static void RunShieldTests()
+    {
+        // 护盾吸收攻击伤害：先扣护盾、溢出的才扣血。
+        var world = new BattleWorld();
+        var target = Square("block_1", 100, 100);
+        target.Shield = 100;
+        world.Balls.Add(target);
+        DamageResult result = DamageSystem.ApplyDamageToBall(world, target, 30, new DamageContext());
+        CheckClose(target.Shield, 70, "护盾吸收 30 后剩 70");
+        CheckClose(target.Hp, 600, "护盾够用时生命不变");
+        CheckClose(result.AbsorbedByShield, 30, "记录护盾吸收 30");
+
+        // 护盾不够：扣光护盾、剩余扣血。
+        var partialWorld = new BattleWorld();
+        var partial = Square("block_1", 100, 100);
+        partial.Shield = 10;
+        partialWorld.Balls.Add(partial);
+        DamageSystem.ApplyDamageToBall(partialWorld, partial, 30, new DamageContext());
+        CheckClose(partial.Shield, 0, "护盾不够时扣到 0");
+        CheckClose(partial.Hp, 580, "护盾 10 挡 10 点，剩余 20 扣血");
+
+        // “失去生命”类伤害绕过护盾。
+        var loseLifeWorld = new BattleWorld();
+        var loseLifeTarget = Square("block_1", 100, 100);
+        loseLifeTarget.Shield = 100;
+        loseLifeWorld.Balls.Add(loseLifeTarget);
+        DamageSystem.ApplyDamageToBall(
+            loseLifeWorld, loseLifeTarget, 30, new DamageContext { Kind = DamageKind.LoseLife });
+        CheckClose(loseLifeTarget.Hp, 570, "失去生命伤害绕过护盾直接扣血");
+        CheckClose(loseLifeTarget.Shield, 100, "失去生命伤害不消耗护盾");
+
+        // 特殊效果带 shield_blocks_all：护盾也能挡“失去生命”伤害。
+        var allRules = new BattleRules();
+        allRules.ShieldBlocksAllEffects.Add("god_shield");
+        var allWorld = new BattleWorld { Rules = allRules };
+        var allTarget = Square("block_1", 100, 100);
+        allTarget.Shield = 100;
+        allTarget.EffectIds.Add("god_shield");
+        allWorld.Balls.Add(allTarget);
+        DamageSystem.ApplyDamageToBall(
+            allWorld, allTarget, 30, new DamageContext { Kind = DamageKind.LoseLife });
+        CheckClose(allTarget.Shield, 70, "shield_blocks_all 生效时护盾能挡失去生命伤害");
+    }
+
+    // ------------------------------------------------------------------
+    // 10. P2-2：伤害减免（免疫）
+    // ------------------------------------------------------------------
+
+    private static void RunImmunityTests()
+    {
+        var rules = new BattleRules();
+        rules.DamageReductions["flame_resist"] = new DamageReductionRule
+        {
+            EffectId = "flame_resist",
+            DamageTypes = new[] { DamageType.Fire },
+            Multiplier = 0.8,
+        };
+
+        // 火焰伤害 30 → 24。
+        var fireWorld = new BattleWorld { Rules = rules };
+        var fireTarget = Square("block_1", 100, 100);
+        fireTarget.EffectIds.Add("flame_resist");
+        fireWorld.Balls.Add(fireTarget);
+        DamageResult fireResult = DamageSystem.ApplyDamageToBall(
+            fireWorld, fireTarget, 30,
+            new DamageContext { Type = DamageType.Fire, Subtype = DamageSubtype.Collision });
+        CheckClose(fireResult.Remaining, 24, "烈焰：火焰伤害 30 降为 24");
+        CheckClose(fireTarget.Hp, 576, "烈焰：生命减少 24");
+
+        // 普通伤害不受“烈焰”影响。
+        var normalWorld = new BattleWorld { Rules = rules };
+        var normalTarget = Square("block_1", 100, 100);
+        normalTarget.EffectIds.Add("flame_resist");
+        normalWorld.Balls.Add(normalTarget);
+        DamageSystem.ApplyDamageToBall(
+            normalWorld, normalTarget, 30,
+            new DamageContext { Type = DamageType.Normal, Subtype = DamageSubtype.Collision });
+        CheckClose(normalTarget.Hp, 570, "烈焰只减火焰伤害，普通伤害仍扣 30");
+
+        // 额外伤害不参与减伤：火焰 30 × 0.8 + 额外 5 = 29。
+        var extraWorld = new BattleWorld { Rules = rules };
+        var extraTarget = Square("block_1", 100, 100);
+        extraTarget.EffectIds.Add("flame_resist");
+        extraWorld.Balls.Add(extraTarget);
+        DamageResult extraResult = DamageSystem.ApplyDamageToBall(
+            extraWorld, extraTarget, 35,
+            new DamageContext
+            {
+                Type = DamageType.Fire,
+                Subtype = DamageSubtype.Collision,
+                ExtraDamage = 5,
+            });
+        CheckClose(extraResult.Remaining, 29, "额外伤害不参与减伤：30×0.8+5=29");
+
+        // 防御先减、再减伤：火焰 30、防御 10 → 基础 20 → ×0.8 = 16。
+        var defenseWorld = new BattleWorld { Rules = rules };
+        var defenseTarget = Square("block_1", 100, 100);
+        defenseTarget.EffectIds.Add("flame_resist");
+        defenseTarget.Defense = 10;
+        defenseWorld.Balls.Add(defenseTarget);
+        DamageResult defenseResult = DamageSystem.ApplyDamageToBall(
+            defenseWorld, defenseTarget, 30,
+            new DamageContext { Type = DamageType.Fire, Subtype = DamageSubtype.Collision });
+        CheckClose(defenseResult.Remaining, 16, "防御 → 减伤顺序： (30-10)×0.8 = 16");
+
+        // “失去生命”伤害不参与减伤（只对攻击类伤害生效）。
+        var loseLifeWorld = new BattleWorld { Rules = rules };
+        var loseLifeTarget = Square("block_1", 100, 100);
+        loseLifeTarget.EffectIds.Add("flame_resist");
+        loseLifeWorld.Balls.Add(loseLifeTarget);
+        DamageSystem.ApplyDamageToBall(
+            loseLifeWorld, loseLifeTarget, 30,
+            new DamageContext { Type = DamageType.Fire, Kind = DamageKind.LoseLife });
+        CheckClose(loseLifeTarget.Hp, 570, "失去生命伤害不吃减伤");
+    }
+
+    // ------------------------------------------------------------------
+    // 11. P2-2：数值乘区
+    // ------------------------------------------------------------------
+
+    private static void RunValueBonusTests()
+    {
+        var rules = BattleRules.CreateDefault();
+
+        var ball = Square("block_1", 0, 0);
+        ball.Attack = 30;
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 30, "基础攻击力 30");
+
+        ball.Frozen = true;
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 0, "冻住时攻击力为 0");
+        ball.Frozen = false;
+
+        ball.ChargeBoosted = true;
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 33, "充能加成时攻击力 +3");
+        ball.ChargeBoosted = false;
+
+        ball.IceSlowed = true;
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 24, "冰-减速时攻击力 ×0.8");
+        ball.IceSlowed = false;
+
+        ball.AddStandardBonus(ValueMath.ValueAttack, 0.26);
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 37.8, "标准乘区 +0.26：30×1.26=37.8");
+
+        ball.AddSpecialZone(ValueMath.ValueAttack, "zone1", 1.09);
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 37.8 * 1.09, "特殊乘区 ×1.09 后连乘");
+
+        ball.AddFinalMultiplier(ValueMath.ValueAttack, 1.2);
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 37.8 * 1.09 * 1.2, "最终乘区 ×1.2 最后乘");
+
+        ball.AddExtraDamage(ValueMath.ValueAttack, 2);
+        CheckClose(ValueMath.CurrentAttackValue(ball, rules), 37.8 * 1.09 * 1.2 + 2, "额外伤害最后加");
+
+        var bonusBall = Square("block_1", 0, 0);
+        bonusBall.Attack = 30;
+        bonusBall.AddExtraBonus(ValueMath.ValueAttack, 0.5);
+        CheckClose(ValueMath.CurrentAttackValue(bonusBall, rules), 45, "额外倍率 +0.5：30×1.5=45");
+    }
+
+    // ------------------------------------------------------------------
+    // 12. P2-2：碰撞伤害公式（正面 / 背面 / 减免）
+    // ------------------------------------------------------------------
+
+    private static void RunCollisionFormulaTests()
+    {
+        var world = new BattleWorld();
+
+        // 正面撞击：攻击力 30。
+        var attacker = Square("block_1", 200, 300);
+        attacker.Attack = 30;
+        attacker.Vx = 100;
+        var frontTarget = Square("block_1", 250, 300);
+        CheckClose(
+            DamageSystem.CollideDamage(world, attacker, frontTarget, 100, 0),
+            30,
+            "正面撞击伤害 = 攻击力 30");
+
+        // 背面撞击：目标是“背后” → ×0.5 = 15。
+        var backTarget = Square("block_1", 150, 300);
+        CheckClose(
+            DamageSystem.CollideDamage(world, attacker, backTarget, 100, 0),
+            15,
+            "背面撞击伤害 ×0.5 = 15");
+
+        // 撞击方静止（速度为 0）不做背面判定。
+        CheckClose(
+            DamageSystem.CollideDamage(world, attacker, backTarget, 0, 0),
+            30,
+            "撞击方静止时不判背面，伤害仍为 30");
+
+        // 被打方有 collision_damage_reduce：额外伤害 = 0 - 4 = -4 → 26。
+        var reducedTarget = Square("block_1", 250, 300);
+        reducedTarget.CollisionDamageReduce = 4;
+        CheckClose(
+            DamageSystem.CollideDamage(world, attacker, reducedTarget, 100, 0),
+            26,
+            "collision_damage_reduce 4 → 碰撞伤害 26");
+
+        // 碰撞伤害类型由攻击方技能决定。
+        var burner = Square("block_1", 0, 0);
+        burner.SkillIds.Add("apply_burn");
+        CheckTrue(DamageSystem.CollisionDamageType(burner) == DamageType.Fire, "带烧伤技能的碰撞是火焰伤害");
+
+        var freezer = Square("block_1", 0, 0);
+        freezer.SkillIds.Add("apply_freeze");
+        CheckTrue(DamageSystem.CollisionDamageType(freezer) == DamageType.Ice, "带冰冻技能的碰撞是冰冻伤害");
+
+        var extender = Square("block_1", 0, 0);
+        extender.SkillIds.Add("extend_freeze");
+        CheckTrue(DamageSystem.CollisionDamageType(extender) == DamageType.Ice, "带延长冰冻技能的碰撞是冰冻伤害");
+
+        CheckTrue(DamageSystem.CollisionDamageType(Square("block_1", 0, 0)) == DamageType.Normal, "普通方块是普通伤害");
+    }
+
+    // ------------------------------------------------------------------
+    // 13. P2-2：冻住的方块被撞（反弹 + 额外伤害）
+    // ------------------------------------------------------------------
+
+    private static void RunFrozenKnockTests()
+    {
+        var world = new BattleWorld();
+        var frozenBall = Square("block_1", 100, 300);
+        frozenBall.Frozen = true;
+        frozenBall.Attack = 30;
+        frozenBall.Vx = 120;
+        var hitter = Square("block_1", 140, 300);
+        hitter.Attack = 30;
+        hitter.Vx = -120;
+        world.Balls.Add(frozenBall);
+        world.Balls.Add(hitter);
+
+        world.Step(BattleWorld.FixedDt);
+
+        // 冻结方被撞开：速度 = 撞击方碰撞前速度 × 0.6；撞击方原速反弹。
+        CheckClose(frozenBall.Vx, -72, "冻住的方块被撞后按 0.6 倍速度被撞开");
+        CheckClose(hitter.Vx, 120, "撞击方原速反弹");
+        // 冻住的方块被撞时对方多造成 5 点伤害：30 + 5 = 35。
+        CheckClose(frozenBall.Hp, 565, "冻住的方块被撞多掉 5 点（30+5=35）");
+        // 冻住的方块攻击力为 0（当前攻击力规则），所以撞击方这次不掉血。
+        CheckClose(hitter.Hp, 600, "冻住的方块攻击力为 0，撞击方不掉血");
+    }
+
+    // ------------------------------------------------------------------
+    // 14. P2-2：死亡清理
+    // ------------------------------------------------------------------
+
+    private static void RunDeathTests()
+    {
+        var world = new BattleWorld();
+        var doomed = Square("block_1", 100, 100);
+        doomed.Hp = 20;
+        world.Balls.Add(doomed);
+        DamageSystem.ApplyDamageToBall(world, doomed, 30, new DamageContext());
+        CheckTrue(doomed.Hp <= 0, "生命被打到 0 以下");
+        world.Step(BattleWorld.FixedDt);
+        CheckTrue(world.Balls.Count == 0, "生命 ≤0 的方块在下一步被移出战场");
+    }
+
+    // ------------------------------------------------------------------
+    // 15. P2-2：从 config.json 生成战斗规则（数据驱动）
+    // ------------------------------------------------------------------
+
+    private static void RunConfigFactoryTests()
+    {
+        string? configPath = FindConfigPath();
+        if (configPath is null)
+        {
+            _failures.Add("找不到 godot/assets/data/config.json，无法验证配置 → 规则");
+            return;
+        }
+
+        ConfigData data = ConfigData.LoadFromFile(configPath);
+        BattleRules rules = BattleRulesFactory.FromConfig(data);
+        BattleRules defaults = BattleRules.CreateDefault();
+
+        CheckTrue(rules.DodgeChargeSkills.ContainsKey("dodge_charge"), "配置里能读出充能闪避技能");
+        DodgeChargeRule dodge = rules.DodgeChargeSkills["dodge_charge"];
+        CheckClose(dodge.Chance, 0.6, "dodge_charge 概率 = 0.6");
+        CheckTrue(dodge.MaxTimes == 5, "dodge_charge 最多次数 = 5");
+        CheckClose(dodge.Shield, 40, "dodge_charge 护盾 = 40");
+
+        CheckTrue(rules.DamageReductions.ContainsKey("flame_resist"), "配置里能读出烈焰减伤");
+        DamageReductionRule flame = rules.DamageReductions["flame_resist"];
+        CheckTrue(flame.DamageTypes.Count == 1 && flame.DamageTypes[0] == DamageType.Fire, "烈焰只对火焰伤害生效");
+        CheckClose(flame.Multiplier, 0.8, "烈焰倍率 = 0.8");
+
+        CheckClose(rules.BackHitFactor, 0.5, "背面撞击倍率 = 0.5");
+        CheckClose(rules.FrozenFreezeHitDamage, 5, "冰冻被撞额外伤害 = 5");
+        CheckClose(rules.FrozenKnockRatio, 0.6, "冰冻撞飞倍率 = 0.6");
+        CheckClose(rules.ChargeBoostAttackBonus, 3, "充能加成攻击力 = 3");
+        CheckClose(rules.ChargeBoostSpeedBonus, 10, "充能加成速度 = 10");
+        CheckClose(rules.IceSlowAttackBonus, -0.2, "冰-减速攻击力加成 = -0.2");
+        CheckClose(rules.SpeedReturnRate, 3, "速度回归速率 = 3.0");
+        CheckTrue(rules.ShieldBlocksAllEffects.Count == 0, "当前没有 shield_blocks_all 效果");
+
+        // 默认规则必须和配置读出来的一致（防止两处数值分叉）。
+        CheckClose(defaults.BackHitFactor, rules.BackHitFactor, "默认规则与配置一致：背面撞击");
+        CheckClose(defaults.FrozenFreezeHitDamage, rules.FrozenFreezeHitDamage, "默认规则与配置一致：冰冻被撞伤害");
+        CheckClose(defaults.FrozenKnockRatio, rules.FrozenKnockRatio, "默认规则与配置一致：冰冻撞飞");
+        CheckClose(defaults.ChargeBoostAttackBonus, rules.ChargeBoostAttackBonus, "默认规则与配置一致：充能攻击");
+        CheckClose(defaults.ChargeBoostSpeedBonus, rules.ChargeBoostSpeedBonus, "默认规则与配置一致：充能速度");
+        CheckClose(defaults.IceSlowAttackBonus, rules.IceSlowAttackBonus, "默认规则与配置一致：冰-减速");
+        CheckClose(defaults.SpeedReturnRate, rules.SpeedReturnRate, "默认规则与配置一致：速度回归");
+        DodgeChargeRule defaultDodge = defaults.DodgeChargeSkills["dodge_charge"];
+        CheckClose(defaultDodge.Chance, dodge.Chance, "默认规则与配置一致：闪避概率");
+        CheckTrue(defaultDodge.MaxTimes == dodge.MaxTimes, "默认规则与配置一致：闪避次数");
+        CheckClose(defaultDodge.Shield, dodge.Shield, "默认规则与配置一致：闪避护盾");
+        CheckClose(defaults.DamageReductions["flame_resist"].Multiplier, flame.Multiplier, "默认规则与配置一致：烈焰倍率");
+    }
+
+    /// <summary>测试工程在 godot/tools/P2Verify/bin/... 下运行：往上 5 层就是 godot 目录。</summary>
+    private static string? FindConfigPath()
+    {
+        string path = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "..", "assets", "data", "config.json"));
+        return File.Exists(path) ? path : null;
     }
 
     // ------------------------------------------------------------------
     // 工具方法
     // ------------------------------------------------------------------
+
+    private static BattleRules DodgeRules(double chance, int maxTimes, double shield)
+    {
+        var rules = new BattleRules();
+        rules.DodgeChargeSkills["dodge_charge"] = new DodgeChargeRule
+        {
+            Chance = chance,
+            MaxTimes = maxTimes,
+            Shield = shield,
+        };
+        return rules;
+    }
 
     private static BallState Square(string id, double x, double y, double size = 50, double mass = 100, double speed = 200)
     {

@@ -1,7 +1,11 @@
+using System.Collections.Generic;
+using System.Linq;
+
 namespace BallGame.Core;
 
 /// <summary>
-/// 战斗中的一个方块（P2-1 运动与碰撞阶段先只放需要的字段）。
+/// 战斗中的一个方块（P2-1 运动与碰撞阶段先只放需要的字段；
+/// P2-2 补充伤害 / 护盾 / 技能相关的字段）。
 ///
 /// 坐标约定和 Python 版一致：x / y 是碰撞箱外接正方形的左上角，
 /// (0, 0) 是战斗场景左上角，y 越大越靠下。圆形方块的“外接正方形”
@@ -85,6 +89,78 @@ public sealed class BallState
 
     /// <summary>是否处于充能加成状态（巡航速度 +N）。</summary>
     public bool ChargeBoosted { get; set; }
+
+    // ---- 以下字段 P2-2（伤害与数值乘区）接入。----
+
+    /// <summary>技能 id 列表（对应 Python 版方块的 skill_ids）。</summary>
+    public List<string> SkillIds { get; } = new();
+
+    /// <summary>特殊效果 id 列表（对应 Python 版方块的 effect_ids）。</summary>
+    public List<string> EffectIds { get; } = new();
+
+    /// <summary>护盾值：先于防御扣，只挡“攻击”类伤害（除非效果带 shield_blocks_all）。</summary>
+    public double Shield { get; set; }
+
+    /// <summary>充能层数：充能闪避每成功一次消耗一层。</summary>
+    public int ChargeCount { get; set; }
+
+    /// <summary>已经闪避成功的次数（达到技能上限后不能再闪）。</summary>
+    public int ChargeDodgeTimes { get; set; }
+
+    /// <summary>碰撞伤害减免：从碰撞额外伤害里 1:1 扣掉（对应 Python 的 collision_damage_reduce）。</summary>
+    public double CollisionDamageReduce { get; set; }
+
+    /// <summary>数值加成记录：数值 id（attack / collision_damage…）→ 加成。</summary>
+    public Dictionary<string, ValueBonus> ValueBonuses { get; } = new(System.StringComparer.Ordinal);
+
+    /// <summary>是否有某个技能。</summary>
+    public bool HasSkill(string skillId) => SkillIds.Contains(skillId);
+
+    /// <summary>是否有某个特殊效果。</summary>
+    public bool HasEffect(string effectId) => EffectIds.Contains(effectId);
+
+    /// <summary>取某个数值的加成记录；不存在就建一条空的（全 0 / 全 1）。</summary>
+    public ValueBonus GetValueBonus(string valueId)
+    {
+        if (!ValueBonuses.TryGetValue(valueId, out ValueBonus? record))
+        {
+            record = new ValueBonus();
+            ValueBonuses[valueId] = record;
+        }
+
+        return record;
+    }
+
+    /// <summary>加标准乘区加成（对应 Python 的 add_standard_bonus）。</summary>
+    public void AddStandardBonus(string valueId, double amount)
+    {
+        GetValueBonus(valueId).StandardBonus += amount;
+    }
+
+    /// <summary>乘一个特殊乘区（对应 Python 的 add_special_zone：同区域连乘）。</summary>
+    public void AddSpecialZone(string valueId, string zoneId, double multiplier)
+    {
+        ValueBonus record = GetValueBonus(valueId);
+        record.SpecialZones[zoneId] = (record.SpecialZones.TryGetValue(zoneId, out double old) ? old : 1.0) * multiplier;
+    }
+
+    /// <summary>乘最终乘区（对应 Python 的 add_final_multiplier）。</summary>
+    public void AddFinalMultiplier(string valueId, double multiplier)
+    {
+        GetValueBonus(valueId).FinalMultiplier *= multiplier;
+    }
+
+    /// <summary>加额外伤害（最后相加，不参与减伤）。</summary>
+    public void AddExtraDamage(string valueId, double amount)
+    {
+        GetValueBonus(valueId).ExtraDamage += amount;
+    }
+
+    /// <summary>加额外倍率（参与基本倍率计算）。</summary>
+    public void AddExtraBonus(string valueId, double amount)
+    {
+        GetValueBonus(valueId).ExtraBonus += amount;
+    }
 
     /// <summary>生命是否大于 0（死亡方块会在 P2-2 从列表里移除）。</summary>
     public bool IsAlive => Hp > 0;

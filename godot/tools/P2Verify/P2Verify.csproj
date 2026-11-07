@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\..\scripts\Core\**\*.cs" />
+    <Compile Include="..\..\scripts\Domain\**\*.cs" />
   </ItemGroup>
 </Project>

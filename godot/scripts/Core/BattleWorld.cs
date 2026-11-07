@@ -4,15 +4,16 @@ using System.Collections.Generic;
 namespace BallGame.Core;
 
 /// <summary>
-/// 战斗世界（P2-1：方块运动、撞墙反弹、方块互撞、速度回归）。
+/// 战斗世界（P2-1：方块运动、撞墙反弹、方块互撞、速度回归；
+/// P2-2：接入碰撞伤害与数值乘区）。
 ///
-/// 规则来源：Python 版 主程序.py 的 step_physics(dt)（运动/撞墙/互撞/速度回归部分），
-/// 按“功能与逻辑复述”原则重新用 C# 设计，不是逐行翻译。
-/// 每步顺序固定：
+/// 规则来源：Python 版 主程序.py 的 step_physics(dt)，按“功能与逻辑复述”原则
+/// 重新用 C# 设计，不是逐行翻译。每步顺序固定：
 ///   1. 每个方块：按速度移动 → 撞墙反弹 → 首次贴墙时偏转正横/正竖方向；
-///   2. 两两检查方块碰撞：重叠就推开 + 按质量弹性交换速度；
+///   2. 两两检查方块碰撞：重叠就推开 + 按质量弹性交换速度；本轮刚撞上的一对
+///      再结算伤害（同队不扣血）、冰冻被撞的反弹、死亡清理；
 ///   3. 战斗已开始时：把速度大小拉回巡航速度（方向不变）。
-/// 伤害、状态、绳子、电极等子系统在后续切片接入，P2-1 不实现。
+/// 状态计时、技能触发、绳子、电极等子系统在后续切片接入。
 /// </summary>
 public sealed class BattleWorld
 {
@@ -50,16 +51,22 @@ public sealed class BattleWorld
     /// <summary>活动范围，默认整个战场；测试可以传更小的区域。</summary>
     public RectF Area { get; init; } = PlayArea;
 
-    /// <summary>速度回归强度；0 = 不回归。</summary>
-    public double SpeedReturnRate { get; init; } = DefaultSpeedReturnRate;
-
     /// <summary>战斗是否已开始：只有开始后才做速度回归。</summary>
     public bool Started { get; set; }
 
-    /// <summary>随机源：撞墙偏转正横/正竖方向时用。</summary>
+    /// <summary>随机源：撞墙偏转、充能闪避、护盾目标选择时用。</summary>
     public IRandomSource Random { get; init; } = new SystemRandomSource();
 
-    /// <summary>场上的方块列表（顺序就是创建顺序，P2-1 不删方块）。</summary>
+    /// <summary>战斗规则参数（伤害倍率、闪避、减伤等）；默认值与 config.py 出厂值一致。</summary>
+    public BattleRules Rules { get; init; } = BattleRules.CreateDefault();
+
+    /// <summary>
+    /// “两个方块之间隔了几条绳子”的查询回调（P2-4 绳索系统接入后由它提供）。
+    /// 返回 1 表示直接相连；null = 还没有连接系统，充能闪避不会给任何方块加护盾。
+    /// </summary>
+    public System.Func<BallState, BallState, int>? ConnectionDistanceProvider { get; init; }
+
+    /// <summary>场上的方块列表（顺序就是创建顺序；生命 ≤0 的方块会在每一步末尾移除）。</summary>
     public List<BallState> Balls { get; } = new();
 
     // 碰撞状态：上一步这一对是否叠在一起（P2-1 只记录，供 P2-2 判断“刚撞上”用）。
@@ -91,6 +98,50 @@ public sealed class BattleWorld
         if (Started)
         {
             ApplySpeedReturn(dt);
+        }
+
+        // 4. 清理死亡方块（生命 ≤ 0）：先移除方块，再清掉它的碰撞/贴墙记录。
+        RemoveDeadBalls();
+    }
+
+    /// <summary>把生命 ≤ 0 的方块移出战场，并清掉它们相关的状态记录。</summary>
+    private void RemoveDeadBalls()
+    {
+        if (!Balls.Exists(ball => !ball.IsAlive))
+        {
+            return;
+        }
+
+        Balls.RemoveAll(ball => !ball.IsAlive);
+
+        // 只清掉涉及死亡方块的记录：活着的方块之间“上一步是否叠着”的信息要保留，
+        // 否则同一对活方块下一帧会被误判成“刚撞上”而重复扣血。
+        var stalePairs = new List<(BallState A, BallState B)>();
+        foreach ((BallState A, BallState B) pair in _colliding.Keys)
+        {
+            if (!pair.A.IsAlive || !pair.B.IsAlive)
+            {
+                stalePairs.Add(pair);
+            }
+        }
+
+        foreach ((BallState A, BallState B) pair in stalePairs)
+        {
+            _colliding.Remove(pair);
+        }
+
+        var staleWalls = new List<BallState>();
+        foreach (BallState ball in _wallTouching.Keys)
+        {
+            if (!ball.IsAlive)
+            {
+                staleWalls.Add(ball);
+            }
+        }
+
+        foreach (BallState ball in staleWalls)
+        {
+            _wallTouching.Remove(ball);
         }
     }
 
@@ -189,30 +240,97 @@ public sealed class BattleWorld
     /// 检查并处理两个方块的碰撞。
     /// 正方形对正方形：按 x/y 重叠量较小的一轴推开，再按质量弹性交换该轴速度。
     /// 任一方是圆形：按圆心距离推开，再按法线方向弹性交换速度。
+    /// 本轮“刚撞上”（上一步没叠着）时，再结算碰撞伤害与冰冻被撞反弹。
     /// </summary>
     private void ResolvePairCollision(BallState a, BallState b)
     {
         var pairKey = (a, b);
 
-        // 已经死掉的方块不参与碰撞计算（P2-1 暂不会死，留着接口）。
+        // 已经死掉的方块不参与碰撞计算（等本步末尾统一移除）。
         if (!a.IsAlive || !b.IsAlive)
         {
             _colliding[pairKey] = false;
             return;
         }
 
-        bool collidingNow;
-        if (!a.IsCircle && !b.IsCircle)
+        // 碰撞前的速度：伤害公式要按“撞上之前”的朝向判断正面 / 背面，
+        // 所以必须在推开、弹性换速之前记下来。
+        double aVx0 = a.Vx;
+        double aVy0 = a.Vy;
+        double bVx0 = b.Vx;
+        double bVy0 = b.Vy;
+
+        bool collidingNow = (!a.IsCircle && !b.IsCircle)
+            ? ResolveSquareSquare(a, b)
+            : ResolveCircleCircle(a, b);
+
+        bool wasColliding = _colliding.TryGetValue(pairKey, out bool previous) && previous;
+        if (collidingNow && !wasColliding)
         {
-            collidingNow = ResolveSquareSquare(a, b);
-        }
-        else
-        {
-            collidingNow = ResolveCircleCircle(a, b);
+            HandleNewContact(a, b, aVx0, aVy0, bVx0, bVy0);
         }
 
-        // P2-2 会在这里接入“刚撞上时结算伤害/技能”；P2-1 只记录碰撞状态。
         _colliding[pairKey] = collidingNow;
+    }
+
+    /// <summary>
+    /// 一对方块“刚撞上”时的结算（对应 Python 版 step_physics 的 contact 分支）：
+    /// 先处理“冻住的方块被撞”的速度反弹，再给非同队双方各结算一次碰撞伤害。
+    /// 同队方块只做物理推挤，不扣血。
+    /// </summary>
+    private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
+    {
+        // 冰冻被撞：冻住的一方被撞开（速度按 freeze_knock_ratio 缩放），
+        // 撞它的一方原速反弹。这条规则在同队 / 不同队都生效。
+        if (a.Frozen && !b.Frozen)
+        {
+            b.Vx = -bVx0;
+            b.Vy = -bVy0;
+            a.Vx = bVx0 * Rules.FrozenKnockRatio;
+            a.Vy = bVy0 * Rules.FrozenKnockRatio;
+        }
+        else if (b.Frozen && !a.Frozen)
+        {
+            a.Vx = -aVx0;
+            a.Vy = -aVy0;
+            b.Vx = aVx0 * Rules.FrozenKnockRatio;
+            b.Vy = aVy0 * Rules.FrozenKnockRatio;
+        }
+
+        bool sameTeam = a.Team is not null && a.Team == b.Team;
+        if (sameTeam)
+        {
+            return; // 同队不互伤（P2-3 再接“同队碰撞也叠烧伤”的细节）
+        }
+
+        // 双方各结算一次：谁打谁用各自的碰撞前速度。
+        ApplyCollisionDamage(target: a, attacker: b, attackerVx0: bVx0, attackerVy0: bVy0);
+        ApplyCollisionDamage(target: b, attacker: a, attackerVx0: aVx0, attackerVy0: aVy0);
+    }
+
+    /// <summary>
+    /// 一个方块被另一个方块撞到的伤害结算（含冰冻加成、碰撞伤害减免、伤害类型）。
+    /// </summary>
+    private void ApplyCollisionDamage(BallState target, BallState attacker, double attackerVx0, double attackerVy0)
+    {
+        // 冻住的方块被撞：对方这次碰撞会多造成 freeze_hit_damage 点伤害。
+        double freezeBonus = target.Frozen && !attacker.Frozen ? Rules.FrozenFreezeHitDamage : 0.0;
+
+        double collideDamage = DamageSystem.CollideDamage(
+            this, attacker, target, attackerVx0, attackerVy0, extraDamage: freezeBonus);
+        double collideExtra = DamageSystem.CollisionExtraDamage(target, freezeBonus);
+
+        var context = new DamageContext
+        {
+            Type = DamageSystem.CollisionDamageType(attacker),
+            Kind = DamageKind.Attack,
+            Source = DamageSource.Block,
+            Subtype = DamageSubtype.Collision,
+            Attacker = attacker,
+            ExtraDamage = collideExtra,
+        };
+
+        DamageSystem.ApplyDamageToBall(this, target, collideDamage, context);
     }
 
     /// <summary>正方形对正方形的碰撞：返回这一步是否叠在一起。</summary>
@@ -351,14 +469,12 @@ public sealed class BattleWorld
             }
 
             double cruisingSpeed = ball.CruisingSpeed + ball.SpeedBonusLeft;
-            // 充能加成的数值来自 config.STATUS_DEFS["charge_boost"]，P2-1 先留字段，
-            // 加成数值随状态系统在 P2-3 接入。
             if (ball.ChargeBoosted)
             {
-                cruisingSpeed += ChargeBoostSpeedBonus;
+                cruisingSpeed += Rules.ChargeBoostSpeedBonus;
             }
 
-            double adjustRatio = Math.Min(1.0, SpeedReturnRate * dt);
+            double adjustRatio = Math.Min(1.0, Rules.SpeedReturnRate * dt);
             double newSpeed = currentSpeed + (cruisingSpeed - currentSpeed) * adjustRatio;
             double scale = newSpeed / currentSpeed;
 
@@ -367,9 +483,6 @@ public sealed class BattleWorld
             ball.Vy *= scale;
         }
     }
-
-    /// <summary>充能加成时巡航速度额外增加的数值（P2-3 从 config 接入，先给默认值）。</summary>
-    public double ChargeBoostSpeedBonus { get; init; } = 10.0;
 
     /// <summary>冲刺速度每秒衰减量：优先读方块的 grow_positive 技能参数，P2-1 先用默认值。</summary>
     private static double DecaySpeedBonus(BallState ball) => 100.0;
