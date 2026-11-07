@@ -6,14 +6,15 @@
 
 ## 0 项目速览
 
-- Python 3.11 + pygame 2.6.1 的“方块战斗”自动对战模拟器：方块自动互撞，玩家只观战；双击 `启动游戏.bat` 运行。
+- **Godot 4.7.2 .NET + C#** 的“方块战斗”自动对战模拟器：方块自动互撞，玩家只观战；双击 `启动游戏.bat` 运行（需要本机装有 Godot 4.7.2 .NET 版，脚本默认路径见 `启动游戏.bat`；也可用 Godot 编辑器打开 `godot/project.godot` 后按 F5）。
+- 原 Python/pygame 版已于 2026-11-07 迁移完成后删除；需要查看旧实现时切 git tag `python-version-final`。`机制约定/`、`日志规范.md` 是 Python 时代留下的设计文档，机制规则仍可参考，具体实现以 `godot/` 代码为准。
 - 窗口分三块：左上战斗场景、左下方面板、右侧全高侧边栏（参战名单栏）。侧边栏顶部标题栏固定，内容区按阵营分组显示方块名单，用滚轮或拖拽滚动；侧边栏只显示信息，不参与战斗。
 - 打开游戏先显示**游戏主界面**（铺满窗口）：主按钮“自定义模式”进入原来的编辑/对战界面；面板左上角“主界面”按钮随时回到主界面，当前阵容保留，再点“自定义模式”接着玩。
 - 主界面的“赌斗场”按钮进入“赌斗场入场”，再点“初级场”进入赌斗场对战：每场按“价格”随机生成左右两边阵容，共 3 场；生成后先押注（x 金币、左右“就你了”、顶部红线倒计时），选边后红线仍继续走，点“开始对赌”可提前开打、不点则到点自动开打；战斗阶段保留暂停。押对 +x、押错 -x，面板底部显示“当前已积累金币”，三场结束统一结算。方块和绳子都有 `price`，规则见 `机制约定/赌斗场.md`。
-- 金币数量存在**游戏外文件夹**的 `coins.txt`（启动时读取）；主界面右上角显示金币数字 + 金币图标。赌斗场三场结束后统一结算加减金币，初级场结算有“初级保护”（金币 ≤0 不扣、会扣成负数时只扣到 0），结算只走 `settle_arena_rewards()` / `save_coin_count()`。
-- 当前开发版本 v1.3。对战单位是**方块**；代码里的 `小球列表`、`小球图鉴`、`球id` 是历史变量名，不要新增“小球”类型。
-- 可调数值集中在 `config.py`（每行有中文行尾注释），技能配置在 `技能配置.txt`，复杂参数类型在 `parameter_types.py`；**参数说明以对应文件注释/说明为准**，文档不重复罗列数值。
-- 功能底线：能加新方块/新技能、能编辑参战名单与初始位置、能编 A/B/C/D 队（同队不互伤）、双击即可玩、启动脚本自带环境检查并在缺 Python/pygame 时给中文提示。
+- 金币数量存在**游戏外文件夹**的 `coins.txt`（启动时读取）；主界面右上角显示金币数字 + 金币图标。赌斗场三场结束后统一结算加减金币，初级场结算有“初级保护”（金币 ≤0 不扣、会扣成负数时只扣到 0），结算只走 `ArenaScreen.FinishArena()` → `GameSession.AddCoins()` / `SaveCoins()`。
+- 当前开发版本 v1.3（Godot 版）。对战单位是**方块**；Godot 代码标识符一律用英文（`BallState`、`BattleWorld` 等），数据字段名（`"技能"`、`"特殊效果"`）与玩家文字用中文。
+- 可调数值集中在 `godot/assets/data/config.json`（方块图鉴 / 常量 / 技能数据），技能配置在 `godot/assets/data/技能配置.txt`，技能说明在 `godot/assets/data/技能说明配置.txt`；**参数说明以对应文件与 `机制约定/` 为准**，文档不重复罗列数值。
+- 功能底线：能加新方块/新技能、能编辑参战名单与初始位置、能编 A/B/C/D 队（同队不互伤）、双击即可玩、启动脚本自带环境检查并在缺 Godot 时给中文提示。
 
 ### 用户画像
 
@@ -27,7 +28,7 @@
 每条指令（包括“继续”“你看着办”）动手前：
 
 1. `git log --oneline -15` + `git status --short`：看有没有别的对话/别人/用户自己刚提交、或还没提交的改动；
-2. 读本次要改的文件当前内容（`主程序.py`、`config.py`、`help.md`、`日志规范.md`）；
+2. 读本次要改的文件当前内容（Godot 侧：`godot/scripts/` 里对应 C#、`godot/assets/data/` 里的 `config.json` / `技能配置.txt`、`help.md`、`.dsh/memory/MIGRATION.md`）；
 3. 以磁盘最新内容为准；与别人的改动冲突时用更新后的那份，并在回复里说明按哪份做的。
 
 不做这三步就动手 = 覆盖别人的工作；本轮结束不提交 = 下一轮读不到这次的改动（见 §2）。
@@ -35,7 +36,7 @@
 ## 2 提交规范
 
 - 每轮对话结束（或完成一个完整任务）必须提交一次：`git status` → `git add` → `git commit`。
-- 说明格式固定为 `动词 + 对象：做了什么（为什么）`，例：`修改：config.py 冰冻持续 3 秒→5 秒，更平衡`；禁止“更新了”“改了一点”。
+- 说明格式固定为 `动词 + 对象：做了什么（为什么）`，例：`修改：config.json 冰冻持续 3 秒→5 秒，更平衡`；禁止“更新了”“改了一点”。
 - 一次改了几类东西就分开提交（代码一次、文档一次），每个提交只含一类改动。
 - 本项目说的“上传 git” = **完成一次本地提交**，没有远程仓库：不要 `git remote add` / `push` / `fetch` / `pull`。
 - 备份范围由 `.gitignore` 定义，要看范围直接读它，不要在文档里另抄一份。
@@ -47,23 +48,23 @@
 
 ## 4 代码铁律（违反就会出事）
 
-1. 只用 `runtime\python.exe`；改完必须跑 `runtime\python.exe 主程序.py --selftest`，看到 `SELFTEST OK` 才算完成。
-2. 技能/特殊效果必须**字段驱动**：用 `has_skill` / `has_effect` 判定、参数读 `SKILL_DEFS` / `EFFECT_DEFS`；禁止按方块 id 写死分支。内置技能在 `IMPLEMENTED_SKILL_IDS` 登记；通用技能写在 `技能配置.txt`，只要按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在主程序实现并登记类型表，否则启动报错。
-3. 每个状态、每个主动技能都必须写 `polarity`（`bad` / `good` / `delay`），漏写或拼错启动即报中文错。
-4. 唯一入口：掉血走 `apply_damage_to_ball`；建/删绳子走 `create_rope` / `remove_rope`；改阵营走 `set_ball_team`；发充能球走 `produce_charge_balls`；日志复用四个公共零件。不要在各处重写一份。
-5. 图鉴字段顺序与数量固定；`"技能"` / `"特殊效果"` 写英文逗号分隔的 id（没有就写空串）；参战名单写 `("显示名字", (x, y), 'id')`，创建方块统一走 `创建球()`。
-6. 坐标 = 碰撞箱外接正方形左上角，`(0, 0)` 是窗口左上角，y 越大越靠下。
-7. 源码用 UTF-8；`.bat` 必须 GBK + CRLF（不要 chcp 65001）。嵌入 Python 下 import 同目录模块前先 `sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))`。
-8. 改图鉴/配置必须同步 `config.py` 行尾中文注释；改机制说明要检查 `help.md` 是否同步，并按 §8 同步本文件与 `机制约定/`；**改本文件前先用 ASK 向用户申明改动内容**。
-9. 测试代码用完删除、恢复原状；新机制必须在代码里真正接上并实跑验证（`--selftest` 或 `SDL_VIDEODRIVER=dummy` 无头），不许只改配置或只写文档就算完成。
-10. 不删 `runtime\`、不动 `.git` 内部、不做过度设计；代码要有详细中文注释，能放进 `help.md` 的解释不要堆在代码里。
-11. 程序内标识符一律用英文：新增的变量、函数、类、参数、循环变量和模块名不得含中文，也不要用 `ball列表` 这类中英混拼；存量中文标识符（`球`、`小球列表`、`创建球`）保持不动。面向玩家的文字、注释、技能 id、图鉴字段名（`"技能"`、`"特殊效果"`）照常用中文。
-12. 新增技能 / 特殊效果前先给命名候选：至少一组「英文 id + 中文显示名」，另给一个纯中文 id 备选，写清各自含义，让用户选定后再写进 `技能配置.txt` / `SKILL_DEFS`；不得自己直接定名。
-13. 复杂参数必须走“参数别名”：程序在 `parameter_types.py` 登记参数类型（英文 id、中文显示名、字段模板、固定选项或数字范围、解析函数）；`技能配置.txt` 用 `parameter: 别名, { type: 类型, { ... } }` 定义别名，通用技能效果参数可写该别名。英文变量/枚举值/方块 id 裸写，中文文字/中文选项/中文方块名必须加引号；`display_name`、`description` 始终加引号。禁止在设置文件里重复写复杂选择逻辑；新增参数类型/字段必须先实现并登记，未知类型/字段/可选值启动报中文错。
+1. 改完必须能构建并验收：`dotnet build godot\BallGame.csproj` 0 错误，再跑 `runtime\python.exe tools\验收.py`（P2 规则断言 → 构建 → 无头自测 → 赌斗场演示）全通过才算完成。
+2. 技能/特殊效果必须**字段驱动**：C# 用 `BallState.HasSkill` / `HasEffect` 判定，参数读 `BattleRules.Skills` / `BattleRules.Effects`（由 `BattleRulesFactory` 从 `config.json` 构建）；禁止按方块 id 写死分支。内置技能在 `BattleRules.BuiltinSkillIds` 登记；通用技能写在 `godot/assets/data/技能配置.txt`，按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被 `SkillEngine` 调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在 `SkillEngine` / `StatusSystem` 实现并登记，否则启动报中文错。
+3. 每个状态、每个主动技能都必须写 `polarity`（`bad` / `good` / `delay`），漏写或拼错启动即报中文错（缺省按 `bad` 处理）。
+4. 唯一入口：掉血走 `DamageSystem.ApplyDamageToBall`；建/删绳子走 `RopeSystem.CreateRope` / `RemoveRope`；改阵营走 `PoleSystem.ApplyTeamToElectrodePair` / `RopeSystem.SetTeam`；充能球走 `ChargeSystem`；电球走 `ElectricBallSystem`；地面火焰区走 `FireZoneSystem`；日志走 `GameLog.Write`。不要在各处重写一份。
+5. 图鉴字段顺序与数量固定（`config.json` 的 blocks 每块 13 字段）；`"技能"` / `"特殊效果"` 写英文逗号分隔的 id（没有就写空串）；参战名单用 `GameSession.Roster`（`RosterEntry`），创建方块统一走 `GameSession.CreateBall` / `SpawnBlock`。
+6. 坐标 = 碰撞箱外接正方形左上角，`(0, 0)` 是窗口左上角，y 越大越靠下（与 pygame 一致）。
+7. 源码用 UTF-8；`.bat` 必须 GBK + CRLF（不要 chcp 65001）；C# 文件用 4 空格缩进。
+8. 改图鉴/数值必须同步 `godot/assets/data/config.json`；改机制说明要检查 `help.md` 是否同步，并按 §8 同步本文件与 `机制约定/`；**改本文件前先用 ASK 向用户申明改动内容**。
+9. 测试代码用完删除；新机制必须在 C# 里真正接上并实跑验证（`tools\验收.py`、`--selftest`、`--shot` 截图），不许只改配置或只写文档就算完成。
+10. 不删 `runtime\`（旧版遗留，`tools/验收.py` 仍用它执行 Python 脚本；删除需用户单独确认）、不动 `.git` 内部、不做过度设计；代码要有详细中文注释，能写进 `help.md` 的解释不要堆在代码里。
+11. 程序内标识符一律用英文：新增变量、函数、类、参数、成员名不得含中文；面向玩家的文字、注释、技能 id、图鉴字段名（`"技能"`、`"特殊效果"`）用中文。
+12. 新增技能 / 特殊效果前先给命名候选：至少一组「英文 id + 中文显示名」，另给一个纯中文 id 备选，写清各自含义，让用户选定后再写进 `技能配置.txt` / `config.json`；不得自己直接定名。
+13. 复杂参数必须走“参数别名”：`godot/assets/data/技能配置.txt` 用 `parameter: 别名, { type: 类型, { ... } }` 定义别名，通用技能效果参数可写该别名；C# 侧由 `SkillBuilder` / `ParameterTypes` 解析。英文变量/枚举值/方块 id 裸写，中文文字/中文选项/中文方块名必须加引号；`display_name`、`description` 始终加引号。禁止在设置文件里重复写复杂选择逻辑；新增参数类型/字段必须先实现并登记，未知类型/字段/可选值启动报中文错。
 14. 伤害关键词必须区分，不能混用：`造成…伤害` = 攻击，`失去…生命` = 失去生命，`减少…生命` = 生命减少；`xx伤害`（如火焰/冰冻/雷电伤害）算特殊伤害，没写类型的是普通伤害。判定与类型/子类型细则见 `机制约定/战斗与状态.md` 的“伤害分类”“伤害类型”两节。
-15. tag（标签）只用英文小写 id（小写字母/数字/下划线），可以为空；效果、技能、特殊效果、方块用 `tag`，触发条件用 `ttag`（只有文字明确说明“带有某某 tag”时才写）。`ttag` 进入技能 tag 汇总、不进入方块 tag 汇总，且暂不参与战斗判断。`skill_tags()` / `block_tags()` 负责自动汇总，检索只用 `has_tag()` / `find_balls_with_tag()`，禁止另写合并逻辑。细则见 `机制约定/tag与标签.md`。
-16. `defense`（防御）是方块的数值属性，只减“攻击”类伤害；结算顺序固定为“闪避 → 护盾 → 防御 → 【免疫】乘区”；护盾和方块的防御互不作用。细则见 `机制约定/战斗与状态.md` 的“防御（defense）约定”。
-17. 赌斗场价格只由 `arena_effective_prices()` 计算；生成走 `generate_arena_side()` / `arena_spawn_block()`，禁止另写正负极连接加成或孤独正极折扣。开战只走 `start_arena_round()` → `select_arena_side()` → `start_arena_fight()`，禁止生成后直接调 `start_battle()`；战斗阶段保留暂停。奖励/结算只走 `settle_arena_rewards()` / `save_coin_count()`，禁止在 UI 或其它地方另写扣钱/写金币文件逻辑；初级保护规则只在 `settle_arena_rewards()` 里。细则见 `机制约定/赌斗场.md`。
+15. tag（标签）只用英文小写 id（小写字母/数字/下划线），可以为空；效果、技能、特殊效果、方块用 `tag`，触发条件用 `ttag`（只有文字明确说明“带有某某 tag”时才写）。`ttag` 进入技能 tag 汇总、不进入方块 tag 汇总，且暂不参与战斗判断。C# 汇总与校验只用 `TagSystem`（`MergeTags` / `SplitTagNames` / `ValidateTags`），检索用 `BallState.SkillIds` / `BallState.EffectIds` 与 `TagSystem`，禁止另写合并逻辑。细则见 `机制约定/tag与标签.md`。
+16. `defense`（防御）是方块的数值属性，只减“攻击”类伤害；结算顺序固定为“闪避 → 护盾 → 防御 → 【免疫】乘区”；护盾和方块的防御互不作用。C# 实现见 `DamageSystem.ApplyDamageToBall`；细则见 `机制约定/战斗与状态.md` 的“防御（defense）约定”。
+17. 赌斗场随机阵容只由 `GameSession.RollArenaSide()` 生成；开战走 `ArenaScreen` 的流程，禁止生成后直接调 `StartBattle()`；战斗阶段保留暂停。奖励/结算只走 `ArenaScreen.FinishArena()` → `GameSession.AddCoins()` / `SaveCoins()`，禁止在 UI 或其它地方另写扣钱/写金币文件逻辑；初级保护规则只在 `FinishArena()` 里。细则见 `机制约定/赌斗场.md`。
 
 ## 5 文档地图：改什么，先读哪一节
 
@@ -78,7 +79,11 @@
 | 赌斗场（初级场）、价格、随机阵容、三场、赌斗场入场、押注、奖励结算、初级保护 | `机制约定/赌斗场.md` |
 | 运行日志、作战记录（格式标准是 `日志规范.md`） | `机制约定/日志与记录.md` |
 | 打包发布、运行环境、selftest、无头测试 | `机制约定/发布与运行环境.md` |
-| 某个数值怎么调 | `config.py` 对应节的行尾注释；技能/参数类型看 `技能配置.txt` / `parameter_types.py` |
+| 某个数值怎么调 | `godot/assets/data/config.json` 对应数据；技能/参数别名看 `godot/assets/data/技能配置.txt` |
+| 战斗规则与数值计算在代码哪 | `godot/scripts/Core/`（`BattleWorld` / `DamageRules` / `StatusSystem` / `SkillEngine` / `RopeSystem` / `PoleSystem` / `ChargeSystem` / `ElectricBallSystem` / `FireZoneSystem`） |
+| 图鉴与文本配置怎么加载 | `godot/scripts/Domain/`（`ConfigData` / `GameDataLoader` / `BattleRulesFactory` / `SkillBuilder`） |
+| 界面、渲染、按钮与布局 | `godot/scripts/Game/`（`UiTheme` / `MainMenu` / `BattleScreen` / `BattleView` / `SidebarDrawer` / `EditorScreen` / `ArenaScreen` / `GameSession`） |
+| 规则断言与一键验收 | `godot/tools/P2Verify/`（335 条断言）；`tools/验收.py`（4 步） |
 | 玩家怎么玩、怎么改配置 | `help.md` |
 | 以前的改动、踩过的坑 | `往期更新日志/`（只作参考，不作规则） |
 
@@ -115,7 +120,7 @@
 
 配套要求：
 
-- 纯数值调整（只改数字，不新增或改名名词、字段、流程）不算新功能：不写进本文件、`机制约定/`、`help.md`、更新日志或任何报告；只改 `config.py` / `技能配置.txt` 的数值（行尾注释必要时应同步）并提交，提交说明写清改了哪个值、为什么。
+- 纯数值调整（只改数字，不新增或改名名词、字段、流程）不算新功能：不写进本文件、`机制约定/`、`help.md`、更新日志或任何报告；只改 `godot/assets/data/config.json` / `技能配置.txt` 的数值并提交，提交说明写清改了哪个值、为什么。
 - 文字规范要成对写清近义术语的差别，并给出判定口径；日志、作战记录、技能描述必须用同一套说法。
 - 本文件禁止贴具体参数值和长流程；机制约定禁止重复术语定义，只能引用本文件。
 - 只改代码不同步文档、或只写“详见某文件”却不给名词和路径，都算没完成。
