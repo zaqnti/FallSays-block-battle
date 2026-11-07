@@ -84,7 +84,8 @@
 | 图鉴与文本配置怎么加载 | `godot/scripts/Domain/`（`ConfigData` / `GameDataLoader` / `BattleRulesFactory` / `SkillBuilder`） |
 | 界面、渲染、按钮与布局 | `godot/scripts/Game/`（`UiTheme` / `MainMenu` / `BattleScreen` / `BattleView` / `SidebarDrawer` / `EditorScreen` / `ArenaScreen` / `GameSession`） |
 | 规则断言与一键验收 | `godot/tools/P2Verify/`（335 条断言）；`tools/验收.py`（4 步） |
-| 玩家怎么玩、怎么改配置 | `help.md` |
+| 玩家怎么玩、效果与规则（含数值） | `help.md` |
+| 改数值、开发版启动（制作者用，不随玩家包分发） | `游戏设置说明.md` |
 | 以前的改动、踩过的坑 | `往期更新日志/`（只作参考，不作规则） |
 
 ## 6 写文档三问（防止规范再膨胀）
@@ -121,6 +122,7 @@
 配套要求：
 
 - 纯数值调整（只改数字，不新增或改名名词、字段、流程）不算新功能：不写进本文件、`机制约定/`、`help.md`、更新日志或任何报告；只改 `godot/assets/data/config.json` / `技能配置.txt` 的数值并提交，提交说明写清改了哪个值、为什么。
+- 玩家向文档（`help.md`）只解释玩法、效果与规则，可写具体数值，**不写**如何修改游戏文件；改数值说明只写在 `游戏设置说明.md`，且不随玩家发布包分发。
 - 文字规范要成对写清近义术语的差别，并给出判定口径；日志、作战记录、技能描述必须用同一套说法。
 - 本文件禁止贴具体参数值和长流程；机制约定禁止重复术语定义，只能引用本文件。
 - 只改代码不同步文档、或只写“详见某文件”却不给名词和路径，都算没完成。
