@@ -1,0 +1,1960 @@
+{
+ "meta": {
+  "source": "config.py",
+  "generator": "tools/export_config_data.py",
+  "note": "迁移产物：由 Python 版 config.py 导出，不要手改；改数值请改 config.py 后重新导出。",
+  "counts": {
+   "constants": 528,
+   "blocks": 8,
+   "skills": 15,
+   "effects": 3,
+   "statuses": 4
+  }
+ },
+ "constants": {
+  "FONT_NAME": "Microsoft YaHei,SimHei,SimSun",
+  "START_TEXT": "开始游戏",
+  "START_TEXT_FONT_SIZE": 60,
+  "START_TEXT_COLOR": [
+   120,
+   120,
+   120
+  ],
+  "START_TEXT_HOVER_COLOR": [
+   40,
+   40,
+   40
+  ],
+  "START_TEXT_SHADOW": null,
+  "FREEZE_INFO_FONT_SIZE": 16,
+  "COORD_TEXT_FONT_SIZE": 24,
+  "VICTORY_TEXT_SHADOW": [
+   1.2,
+   1.2
+  ],
+  "BLOCK_DISPLAY_NAMES": {
+   "block_1": "普通方块",
+   "block_guard": "守卫方块",
+   "bazi": "靶子",
+   "block_ice": "冰冻方块",
+   "block_fire": "火焰方块",
+   "block_electrode": "电极方块",
+   "block_positive": "正极方块",
+   "block_negative": "负极方块"
+  },
+  "ELECTRODE_RADIUS": 100.0,
+  "ELECTRODE_FACTION_SUFFIX": "电极阵营",
+  "CHARGE_BALL_INTERVAL": 2.4,
+  "CHARGE_BALL_SPEED": 300.0,
+  "CHARGE_BALL_RADIUS": 6.0,
+  "CHARGE_BALL_COLOR": [
+   70,
+   150,
+   255
+  ],
+  "CHARGE_BALL_GLOW_COLOR": [
+   185,
+   225,
+   255
+  ],
+  "CHARGE_BALL_CORE_COLOR": [
+   230,
+   245,
+   255
+  ],
+  "CHARGE_BALL_POSITIVE_COLOR": [
+   255,
+   225,
+   60
+  ],
+  "CHARGE_BALL_POSITIVE_GLOW_COLOR": [
+   255,
+   248,
+   190
+  ],
+  "CHARGE_BALL_POSITIVE_CORE_COLOR": [
+   255,
+   255,
+   255
+  ],
+  "POSITIVE_TRIGGER_CHANCE": 0.5,
+  "POSITIVE_FULL_HEAL": 20,
+  "CHARGE_HEAL": 30,
+  "POSITIVE_YELLOW_CHARGE_CHANCE_START": 1.0,
+  "POSITIVE_YELLOW_CHARGE_CHANCE_STEP": 0.05,
+  "POSITIVE_YELLOW_CHARGE_FAIL_BONUS": 0.025,
+  "POSITIVE_YELLOW_CHARGE_RECOVER_DELAY": 6.0,
+  "POSITIVE_YELLOW_CHARGE_RECOVER_SPEED": 0.05,
+  "CHARGE_NUM_FONT_RATIO": 0.75,
+  "CHARGE_NUM_COLOR": [
+   55,
+   130,
+   255
+  ],
+  "CHARGE_NUM_OUTLINE_COLOR": [
+   10,
+   35,
+   80
+  ],
+  "CHARGE_NUM_OUTLINE_WIDTH": 1.3,
+  "INDIRECT_BALL_CHANCE": 0.25,
+  "INDIRECT_BALL_COOLDOWN_SECONDS": 1.0,
+  "INDIRECT_BALL_PASS_CHARGE_CHANCE": {
+   "block_positive": 0.05,
+   "block_negative": 0.15
+  },
+  "NEGATIVE_BOOST_SECONDS": 1.2,
+  "ELECTRIC_BALL_SPEED": 150.0,
+  "ELECTRIC_BALL_DAMAGE": 25,
+  "ELECTRIC_BALL_HOMING_SECONDS": 3.0,
+  "ELECTRIC_BALL_RADIUS": 7.0,
+  "ELECTRIC_BALL_COLOR": [
+   45,
+   105,
+   255
+  ],
+  "ELECTRIC_BALL_GLOW_COLOR": [
+   140,
+   190,
+   255
+  ],
+  "ELECTRIC_BALL_CORE_COLOR": [
+   240,
+   252,
+   255
+  ],
+  "ELECTRIC_BALL_HEAT_SECONDS": 0.5,
+  "ELECTRIC_BALL_HEAT_FAIL_CHANCE": 0.4,
+  "SPAWN_CHARGE_MAX": 4,
+  "SPAWN_CHARGE_MIN": -2,
+  "POSITIVE_CHILD_SPEED_BONUS": 300.0,
+  "POSITIVE_CHILD_SPEED_DECAY": 100.0,
+  "ELECTRODE_AUTO_WIRE_RANGE": 200.0,
+  "POSITIVE_MAX_DIRECT_NEGATIVES": 2,
+  "POSITIVE_YELLOW_BALL_MAX_DISTANCE": 3,
+  "CHARGE_BALL_YELLOW_DELAY": 0.6,
+  "PASS_THROUGH_CHARGE_CHANCE": {
+   "block_negative": 0.0,
+   "block_positive": 0.0
+  },
+  "NEGATIVE_NEG_CHARGE_LIMIT": 2,
+  "GROUP_CHARGE_HIGH": 4,
+  "GROUP_CHARGE_LOW": -2,
+  "ELECTRODE_SHORTCUT_MIN_DISTANCE": 2,
+  "TAG_DISPLAY_NAMES": {
+   "fire": "火焰",
+   "ice": "冰",
+   "lightning": "雷电",
+   "electric": "电",
+   "burn": "烧伤",
+   "freeze": "冰冻",
+   "damage": "伤害",
+   "control": "控制",
+   "debuff": "负面",
+   "buff": "正面强化",
+   "heal": "回复",
+   "life": "生命",
+   "defense": "防御",
+   "dodge": "闪避",
+   "immunity": "免疫",
+   "resist": "减伤",
+   "charge": "充能",
+   "summon": "生成",
+   "zone": "地面区域",
+   "projectile": "飞行物",
+   "grow": "长大",
+   "team_bonus": "阵营增益",
+   "upgrade": "升级",
+   "generator": "产能",
+   "sustain": "持续回复",
+   "defensive": "防御向",
+   "restriction": "佩戴限制",
+   "basic": "基础",
+   "training": "训练",
+   "controller": "控制型",
+   "burner": "灼烧型",
+   "summoner": "召唤型",
+   "support": "辅助",
+   "ranged": "远程"
+  },
+  "BUFFBAR_ENABLED": true,
+  "BUFFBAR_ROWS": 3,
+  "BUFFBAR_ROWS_IN_BLOCK": 1,
+  "BUFFBAR_COLUMNS": 3,
+  "BUFFBAR_TILE_MIN_SIZE": 24.0,
+  "BUFFBAR_TILE_MAX_SIZE": 35.0,
+  "BURN_ICON_GRID_RATIO": 1.5,
+  "BURN_NUM_FONT_SIZE_RATIO": 0.8,
+  "BURN_NUM_COLOR": [
+   200,
+   130,
+   30
+  ],
+  "BURN_NUM_OUTLINE_COLOR": [
+   20,
+   20,
+   45
+  ],
+  "BURN_NUM_OUTLINE_WIDTH": 2.2,
+  "ROPE_DEFS": {
+   "default_rope_0": {
+    "display_name": "默认绳子0",
+    "default_length": 150.0,
+    "toughness": 0.5,
+    "pull_exponent": 1.7,
+    "will_break": 0,
+    "price": 6,
+    "texture": "ropes/default_rope_0.png"
+   },
+   "default_rope_1": {
+    "display_name": "默认绳子1",
+    "default_length": 150.0,
+    "toughness": 0.5,
+    "pull_exponent": 1.1,
+    "will_break": 1,
+    "price": 7,
+    "texture": "ropes/default_rope_1.png"
+   },
+   "wire": {
+    "display_name": "导线",
+    "default_length": 200.0,
+    "toughness": 0.4,
+    "pull_exponent": 1.5,
+    "will_break": 0,
+    "price": 6,
+    "texture": "ropes/wire.png"
+   }
+  },
+  "ROPE_PULL_COEF": 2.8,
+  "ROPE_DIRECTION_CHANGE_RATIO": 0.5,
+  "ROPE_DIRECTION_CHANGE_INTERVAL": 1.2,
+  "ROPE_STUCK_SPIN_TAN_SPEED": 20.0,
+  "ROPE_STUCK_SPIN_CM_SPEED": 20.0,
+  "ROPE_STUCK_STOP_CM_SPEED": 10.0,
+  "ROPE_STUCK_STOP_AVG_SPEED": 20.0,
+  "FLAME_UPGRADE": [
+   {
+    "needs_level": 15,
+    "needs_stacks": 5,
+    "speed_bonus": 50,
+    "hp_cost": 30,
+    "glow_radius": 0.4,
+    "glow_strength": 0.45
+   },
+   {
+    "needs_level": 20,
+    "needs_stacks": 10,
+    "max_hp_bonus": 60,
+    "hp_bonus": 60,
+    "attack_bonus": 7.5,
+    "glow_radius": 0.75,
+    "glow_strength": 0.6
+   },
+   {
+    "needs_level": 60,
+    "needs_stacks": 20,
+    "collision_damage_reduce": 5,
+    "burn_heal_hp": 10,
+    "glow_radius": 1.35,
+    "glow_strength": 0.8
+   }
+  ],
+  "SUPERSCALE": 2,
+  "MAIN_MENU_BG_TOP_COLOR": [
+   34,
+   46,
+   68
+  ],
+  "MAIN_MENU_BG_BOTTOM_COLOR": [
+   92,
+   118,
+   156
+  ],
+  "MAIN_MENU_TITLE_TEXT": "方块战斗",
+  "MAIN_MENU_TITLE_FONT_SIZE": 92,
+  "MAIN_MENU_TITLE_COLOR": [
+   255,
+   255,
+   255
+  ],
+  "MAIN_MENU_TITLE_CENTER_Y": 250,
+  "MAIN_MENU_TITLE_SHADOW": [
+   1.5,
+   1.5
+  ],
+  "MAIN_MENU_SUBTITLE_TEXT": "自动对战模拟器",
+  "MAIN_MENU_SUBTITLE_FONT_SIZE": 26,
+  "MAIN_MENU_SUBTITLE_COLOR": [
+   205,
+   220,
+   240
+  ],
+  "MAIN_MENU_SUBTITLE_CENTER_Y": 332,
+  "CUSTOM_MODE_BUTTON_TEXT": "自定义模式",
+  "CUSTOM_MODE_BUTTON_WIDTH": 340,
+  "CUSTOM_MODE_BUTTON_HEIGHT": 86,
+  "CUSTOM_MODE_BUTTON_CENTER_Y": 500,
+  "CUSTOM_MODE_BUTTON_FONT_SIZE": 38,
+  "CUSTOM_MODE_BUTTON_COLOR": [
+   245,
+   190,
+   95
+  ],
+  "CUSTOM_MODE_BUTTON_HOVER_COLOR": [
+   255,
+   212,
+   125
+  ],
+  "CUSTOM_MODE_BUTTON_BORDER_COLOR": [
+   110,
+   75,
+   20
+  ],
+  "CUSTOM_MODE_BUTTON_BORDER_WIDTH": 3,
+  "CUSTOM_MODE_BUTTON_TEXT_COLOR": [
+   45,
+   30,
+   5
+  ],
+  "CUSTOM_MODE_BUTTON_RADIUS": 14,
+  "ARENA_MODE_BUTTON_TEXT": "赌斗场",
+  "ARENA_MODE_BUTTON_WIDTH": 200,
+  "ARENA_MODE_BUTTON_HEIGHT": 86,
+  "ARENA_MODE_BUTTON_GAP": 30,
+  "ARENA_MODE_BUTTON_FONT_SIZE": 34,
+  "ARENA_MODE_BUTTON_COLOR": [
+   190,
+   120,
+   235
+  ],
+  "ARENA_MODE_BUTTON_HOVER_COLOR": [
+   210,
+   150,
+   250
+  ],
+  "ARENA_MODE_BUTTON_BORDER_COLOR": [
+   75,
+   40,
+   105
+  ],
+  "ARENA_MODE_BUTTON_BORDER_WIDTH": 3,
+  "ARENA_MODE_BUTTON_TEXT_COLOR": [
+   32,
+   16,
+   48
+  ],
+  "ARENA_MODE_BUTTON_RADIUS": 14,
+  "MAIN_MENU_TIPS_TEXT": "自定义模式自由摆阵，赌斗场按价格随机组队对战",
+  "MAIN_MENU_TIPS_FONT_SIZE": 20,
+  "MAIN_MENU_TIPS_COLOR": [
+   215,
+   228,
+   245
+  ],
+  "MAIN_MENU_TIPS_CENTER_Y": 582,
+  "QUIT_BUTTON_TEXT": "退出游戏",
+  "QUIT_BUTTON_WIDTH": 180,
+  "QUIT_BUTTON_HEIGHT": 48,
+  "QUIT_BUTTON_CENTER_Y": 668,
+  "QUIT_BUTTON_FONT_SIZE": 22,
+  "QUIT_BUTTON_COLOR": [
+   70,
+   82,
+   100
+  ],
+  "QUIT_BUTTON_HOVER_COLOR": [
+   98,
+   114,
+   138
+  ],
+  "QUIT_BUTTON_BORDER_COLOR": [
+   150,
+   165,
+   185
+  ],
+  "QUIT_BUTTON_BORDER_WIDTH": 2,
+  "QUIT_BUTTON_TEXT_COLOR": [
+   232,
+   240,
+   250
+  ],
+  "QUIT_BUTTON_RADIUS": 10,
+  "MAIN_MENU_HINT_TEXT": "按 ESC 键也可以退出游戏",
+  "MAIN_MENU_HINT_FONT_SIZE": 18,
+  "MAIN_MENU_HINT_COLOR": [
+   170,
+   186,
+   208
+  ],
+  "MAIN_MENU_HINT_BOTTOM_MARGIN": 30,
+  "MAIN_MENU_HOME_BUTTON_TEXT": "主界面",
+  "MAIN_MENU_HOME_BUTTON_WIDTH": 96,
+  "MAIN_MENU_HOME_BUTTON_HEIGHT": 44,
+  "MAIN_MENU_HOME_BUTTON_MARGIN": 16,
+  "MAIN_MENU_HOME_BUTTON_GAP": 12,
+  "MAIN_MENU_HOME_BUTTON_FONT_SIZE": 20,
+  "MAIN_MENU_HOME_BUTTON_COLOR": [
+   120,
+   160,
+   210
+  ],
+  "MAIN_MENU_HOME_BUTTON_HOVER_COLOR": [
+   100,
+   140,
+   195
+  ],
+  "MAIN_MENU_HOME_BUTTON_BORDER_COLOR": [
+   40,
+   55,
+   80
+  ],
+  "MAIN_MENU_HOME_BUTTON_BORDER_WIDTH": 1.0,
+  "MAIN_MENU_HOME_BUTTON_TEXT_COLOR": [
+   20,
+   28,
+   42
+  ],
+  "ARENA_ENTRY_TITLE_TEXT": "赌斗场入场",
+  "ARENA_ENTRY_TITLE_FONT_SIZE": 64,
+  "ARENA_ENTRY_TITLE_COLOR": [
+   255,
+   255,
+   255
+  ],
+  "ARENA_ENTRY_TITLE_CENTER_Y": 160,
+  "ARENA_ENTRY_TITLE_SHADOW": [
+   1.5,
+   1.5
+  ],
+  "ARENA_ENTRY_SUBTITLE_TEXT": "初级场：三场随机阵容自动对战",
+  "ARENA_ENTRY_SUBTITLE_FONT_SIZE": 24,
+  "ARENA_ENTRY_SUBTITLE_COLOR": [
+   210,
+   222,
+   240
+  ],
+  "ARENA_ENTRY_SUBTITLE_CENTER_Y": 232,
+  "ARENA_PRIMARY_BUTTON_TEXT": "初级场",
+  "ARENA_PRIMARY_BUTTON_WIDTH": 160,
+  "ARENA_PRIMARY_BUTTON_HEIGHT": 380,
+  "ARENA_PRIMARY_BUTTON_CENTER_Y": 470,
+  "ARENA_PRIMARY_BUTTON_FONT_SIZE": 46,
+  "ARENA_PRIMARY_BUTTON_CHAR_GAP": 92,
+  "ARENA_PRIMARY_BUTTON_RADIUS": 26,
+  "ARENA_PRIMARY_BUTTON_COLOR": [
+   214,
+   120,
+   92
+  ],
+  "ARENA_PRIMARY_BUTTON_HOVER_COLOR": [
+   238,
+   148,
+   116
+  ],
+  "ARENA_PRIMARY_BUTTON_BORDER_COLOR": [
+   92,
+   42,
+   28
+  ],
+  "ARENA_PRIMARY_BUTTON_BORDER_WIDTH": 4,
+  "ARENA_PRIMARY_BUTTON_TEXT_COLOR": [
+   255,
+   246,
+   236
+  ],
+  "ARENA_ENTRY_HINT_TEXT": "点击初级场，开始三场赌斗",
+  "ARENA_ENTRY_HINT_FONT_SIZE": 20,
+  "ARENA_ENTRY_HINT_COLOR": [
+   205,
+   218,
+   236
+  ],
+  "ARENA_ENTRY_HINT_CENTER_Y": 704,
+  "ARENA_ENTRY_BACK_TEXT": "返回主界面",
+  "ARENA_ENTRY_BACK_WIDTH": 180,
+  "ARENA_ENTRY_BACK_HEIGHT": 48,
+  "ARENA_ENTRY_BACK_CENTER_Y": 790,
+  "ARENA_ENTRY_BACK_FONT_SIZE": 22,
+  "ARENA_ENTRY_BACK_COLOR": [
+   70,
+   82,
+   100
+  ],
+  "ARENA_ENTRY_BACK_HOVER_COLOR": [
+   98,
+   114,
+   138
+  ],
+  "ARENA_ENTRY_BACK_BORDER_COLOR": [
+   150,
+   165,
+   185
+  ],
+  "ARENA_ENTRY_BACK_BORDER_WIDTH": 2,
+  "ARENA_ENTRY_BACK_TEXT_COLOR": [
+   232,
+   240,
+   250
+  ],
+  "ARENA_ENTRY_BACK_RADIUS": 10,
+  "ARENA_START_TEXT": "开始赌斗",
+  "ARENA_ROUND_COUNT": 3,
+  "ARENA_ROUND_TEXT_FORMAT": "第{}/{}场",
+  "ARENA_ROUND_TEXT_FONT_SIZE": 30,
+  "ARENA_ROUND_TEXT_COLOR": [
+   70,
+   55,
+   95
+  ],
+  "ARENA_ROUND_TEXT_CENTER_Y": 704,
+  "ARENA_RESULT_FONT_SIZE": 22,
+  "ARENA_RESULT_COLOR": [
+   60,
+   60,
+   60
+  ],
+  "ARENA_RESULT_CENTER_Y": 762,
+  "ARENA_NEXT_ROUND_HINT_TEXT": "下一场准备中…",
+  "ARENA_RESULT_WIN_FORMAT": "赌斗结果：{team} {wins} 胜 {losses} 负 {draws} 平",
+  "ARENA_RESULT_DRAW_TEXT": "赌斗结果：平局",
+  "ARENA_ROUND_BREAK_SECONDS": 2.0,
+  "ARENA_BACK_BUTTON_TEXT": "返回",
+  "ARENA_BACK_BUTTON_DISABLED_COLOR": [
+   185,
+   185,
+   185
+  ],
+  "ARENA_BACK_BUTTON_COLOR": [
+   200,
+   150,
+   235
+  ],
+  "ARENA_BACK_BUTTON_HOVER_COLOR": [
+   218,
+   175,
+   248
+  ],
+  "ARENA_BACK_BUTTON_BORDER_COLOR": [
+   80,
+   80,
+   80
+  ],
+  "ARENA_BACK_BUTTON_BORDER_WIDTH": 1.0,
+  "ARENA_BACK_BUTTON_TEXT_COLOR": [
+   40,
+   40,
+   40
+  ],
+  "ARENA_BLOCK_POOL": [
+   "block_1",
+   "block_guard",
+   "block_ice",
+   "block_fire",
+   "block_electrode",
+   "block_positive",
+   "block_negative",
+   "bazi"
+  ],
+  "ARENA_PRICE_RANGES": [
+   [
+    140,
+    300
+   ],
+   [
+    190,
+    420
+   ],
+   [
+    260,
+    620
+   ]
+  ],
+  "ARENA_PRICE_ERROR": 12,
+  "ARENA_ROUND_MAX_SECONDS": 180,
+  "ARENA_MAX_BLOCKS_PER_SIDE": 14,
+  "ARENA_MAX_ROPES_PER_SIDE": 3,
+  "ARENA_ROPE_CHANCE": 0.1,
+  "ARENA_RANDOM_ROPE_IDS": [
+   "default_rope_0",
+   "default_rope_1"
+  ],
+  "ARENA_SIDE_REGION_RATIO": 0.3,
+  "ARENA_SIDE_PADDING": 8,
+  "ARENA_GENERATE_TRIES": 6,
+  "ARENA_LONELY_POSITIVE_PRICE_FACTOR": 0.3,
+  "ARENA_POLE_CONNECTION_BONUS": 25,
+  "ARENA_TEAM_NAME_PREFIX": {
+   "A": "A方",
+   "B": "B方"
+  },
+  "ARENA_BET_COINS": [
+   50,
+   60,
+   75
+  ],
+  "ARENA_BET_SECONDS": [
+   8.0,
+   10.0,
+   11.0
+  ],
+  "ARENA_BET_LINE_COLOR": [
+   220,
+   45,
+   45
+  ],
+  "ARENA_BET_LINE_HEIGHT": 8,
+  "ARENA_BET_ROW_CENTER_Y": 780,
+  "ARENA_BET_COIN_FONT_SIZE": 38,
+  "ARENA_BET_COIN_TEXT_COLOR": [
+   95,
+   65,
+   20
+  ],
+  "ARENA_BET_COIN_GAP": 12,
+  "ARENA_BET_BUTTON_TEXT": "就你了",
+  "ARENA_BET_BUTTON_WIDTH": 220,
+  "ARENA_BET_BUTTON_HEIGHT": 64,
+  "ARENA_BET_BUTTON_MARGIN": 50,
+  "ARENA_BET_BUTTON_FONT_SIZE": 26,
+  "ARENA_BET_BUTTON_RADIUS": 12,
+  "ARENA_BET_A_COLOR": [
+   235,
+   120,
+   120
+  ],
+  "ARENA_BET_A_HOVER_COLOR": [
+   250,
+   150,
+   150
+  ],
+  "ARENA_BET_A_BORDER_COLOR": [
+   110,
+   45,
+   45
+  ],
+  "ARENA_BET_A_TEXT_COLOR": [
+   60,
+   20,
+   20
+  ],
+  "ARENA_BET_B_COLOR": [
+   120,
+   150,
+   235
+  ],
+  "ARENA_BET_B_HOVER_COLOR": [
+   150,
+   180,
+   250
+  ],
+  "ARENA_BET_B_BORDER_COLOR": [
+   40,
+   55,
+   110
+  ],
+  "ARENA_BET_B_TEXT_COLOR": [
+   20,
+   30,
+   65
+  ],
+  "ARENA_BET_BUTTON_DISABLED_COLOR": [
+   175,
+   175,
+   175
+  ],
+  "ARENA_BET_BUTTON_DISABLED_TEXT_COLOR": [
+   100,
+   100,
+   100
+  ],
+  "ARENA_BET_TEAM_LABEL_FORMAT": "{}队",
+  "ARENA_BET_TEAM_LABEL_FONT_SIZE": 20,
+  "ARENA_BET_TEAM_LABEL_CENTER_Y": 726,
+  "ARENA_PREBATTLE_ROUND_TEXT_CENTER_Y": 648,
+  "ARENA_START_FIGHT_BUTTON_TEXT": "开始对赌",
+  "ARENA_START_FIGHT_BUTTON_WIDTH": 260,
+  "ARENA_START_FIGHT_BUTTON_HEIGHT": 80,
+  "ARENA_START_FIGHT_BUTTON_CENTER_Y": 300,
+  "ARENA_START_FIGHT_BUTTON_FONT_SIZE": 34,
+  "ARENA_START_FIGHT_BUTTON_RADIUS": 16,
+  "ARENA_START_FIGHT_BUTTON_COLOR": [
+   245,
+   200,
+   95
+  ],
+  "ARENA_START_FIGHT_BUTTON_HOVER_COLOR": [
+   255,
+   220,
+   130
+  ],
+  "ARENA_START_FIGHT_BUTTON_BORDER_COLOR": [
+   110,
+   75,
+   20
+  ],
+  "ARENA_START_FIGHT_BUTTON_BORDER_WIDTH": 3,
+  "ARENA_START_FIGHT_BUTTON_TEXT_COLOR": [
+   45,
+   30,
+   5
+  ],
+  "ARENA_ACCUMULATED_TEXT": "当前已积累金币：",
+  "ARENA_ACCUMULATED_FONT_SIZE": 22,
+  "ARENA_ACCUMULATED_TEXT_COLOR": [
+   70,
+   70,
+   70
+  ],
+  "ARENA_ACCUMULATED_POSITIVE_COLOR": [
+   30,
+   140,
+   60
+  ],
+  "ARENA_ACCUMULATED_NEGATIVE_COLOR": [
+   200,
+   50,
+   50
+  ],
+  "ARENA_ACCUMULATED_CENTER_Y": 850,
+  "ARENA_SETTLEMENT_FONT_SIZE": 20,
+  "ARENA_SETTLEMENT_TEXT_COLOR": [
+   70,
+   70,
+   70
+  ],
+  "ARENA_SETTLEMENT_PROTECT_COLOR": [
+   200,
+   40,
+   40
+  ],
+  "ARENA_SETTLEMENT_CENTER_Y": 880,
+  "ARENA_PROTECT_NO_DEDUCT_TEXT": "初级保护：金币不足，本次不扣除",
+  "ARENA_PROTECT_CLAMP_TEXT": "初级保护：金币扣到 0（原本 {balance}，应扣 {loss}）",
+  "ARENA_SETTLEMENT_POSITIVE_FORMAT": "结算：+{amount} 金币，现在 {balance} 金币",
+  "ARENA_SETTLEMENT_NEGATIVE_FORMAT": "结算：-{loss} 金币，现在 {balance} 金币",
+  "ARENA_SETTLEMENT_ZERO_TEXT": "结算：0 金币",
+  "ARENA_SETTLEMENT_SAVE_FAILED_SUFFIX": "（金币文件保存失败）",
+  "COIN_FILE_NAME": "coins.txt",
+  "COIN_START_COUNT": 0,
+  "COIN_ICON_TEXTURE": "ui/coin.png",
+  "COIN_ICON_SIZE": 44,
+  "COIN_ICON_MARGIN": 22,
+  "COIN_TEXT_FONT_SIZE": 30,
+  "COIN_TEXT_COLOR": [
+   255,
+   228,
+   150
+  ],
+  "COIN_TEXT_GAP": 10,
+  "PANEL_BG_COLOR": [
+   200,
+   200,
+   200
+  ],
+  "SIDEBAR_WIDTH": 260,
+  "SIDEBAR_BG_COLOR": [
+   242,
+   245,
+   249
+  ],
+  "SIDEBAR_BORDER_COLOR": [
+   150,
+   155,
+   162
+  ],
+  "SIDEBAR_BORDER_WIDTH": 2,
+  "SIDEBAR_HEADER_HEIGHT": 56,
+  "SIDEBAR_HEADER_BG_COLOR": [
+   224,
+   230,
+   238
+  ],
+  "SIDEBAR_HEADER_TEXT": "面板",
+  "SIDEBAR_HEADER_FONT_SIZE": 24,
+  "SIDEBAR_HEADER_TEXT_COLOR": [
+   40,
+   44,
+   50
+  ],
+  "SIDEBAR_HEADER_PADDING_LEFT": 18,
+  "SIDEBAR_HEADER_BORDER_COLOR": [
+   170,
+   176,
+   184
+  ],
+  "SIDEBAR_HEADER_BORDER_WIDTH": 2,
+  "SIDEBAR_CONTENT_MARGIN": 12,
+  "SIDEBAR_SECTION_GAP": 14,
+  "SIDEBAR_TOGGLE_ROW_HEIGHT": 34,
+  "SIDEBAR_DETAIL_TITLE": "方块属性：",
+  "SIDEBAR_ROSTER_TITLE": "存活方块：",
+  "SIDEBAR_TOGGLE_FONT_SIZE": 17,
+  "SIDEBAR_TOGGLE_TEXT_COLOR": [
+   55,
+   60,
+   66
+  ],
+  "SIDEBAR_TOGGLE_BG_COLOR": [
+   236,
+   240,
+   245
+  ],
+  "SIDEBAR_TOGGLE_HOVER_COLOR": [
+   225,
+   232,
+   241
+  ],
+  "SIDEBAR_TOGGLE_TRIANGLE_COLOR": [
+   80,
+   88,
+   98
+  ],
+  "SIDEBAR_TOGGLE_TRIANGLE_SIZE": 7,
+  "SIDEBAR_TOGGLE_TRIANGLE_GAP": 4,
+  "SIDEBAR_TOGGLE_BORDER_COLOR": [
+   200,
+   206,
+   214
+  ],
+  "SIDEBAR_TOGGLE_BORDER_WIDTH": 1,
+  "SIDEBAR_DETAIL_DEFAULT_EXPANDED": true,
+  "SIDEBAR_ROSTER_DEFAULT_EXPANDED": true,
+  "SIDEBAR_DETAIL_TITLE_FONT_SIZE": 18,
+  "SIDEBAR_DETAIL_FONT_SIZE": 15,
+  "SIDEBAR_DETAIL_LINE_HEIGHT": 21,
+  "SIDEBAR_DETAIL_TITLE_LINE_HEIGHT": 24,
+  "SIDEBAR_DETAIL_SECTION_GAP": 6,
+  "SIDEBAR_DETAIL_ITEM_GAP": 4,
+  "SIDEBAR_DETAIL_HINT_TEXT": "战斗开始后点击方块查看",
+  "SIDEBAR_DETAIL_HINT_COLOR": [
+   135,
+   140,
+   146
+  ],
+  "SIDEBAR_DETAIL_EMPTY_TEXT": "无",
+  "SIDEBAR_DETAIL_EMPTY_COLOR": [
+   150,
+   155,
+   162
+  ],
+  "SIDEBAR_SKILL_DESC_BG_COLOR": [
+   238,
+   243,
+   249
+  ],
+  "SIDEBAR_SKILL_DESC_BORDER_COLOR": [
+   198,
+   206,
+   216
+  ],
+  "SIDEBAR_SKILL_DESC_BORDER_WIDTH": 1,
+  "SIDEBAR_SKILL_DESC_RADIUS": 6,
+  "SIDEBAR_SKILL_DESC_PADDING": 8,
+  "SIDEBAR_SKILL_DESC_GAP": 4,
+  "SIDEBAR_SKILL_DESC_FONT_SIZE": 14,
+  "SIDEBAR_SKILL_DESC_LINE_HEIGHT": 20,
+  "SIDEBAR_SKILL_DESC_TEXT_COLOR": [
+   60,
+   66,
+   74
+  ],
+  "SIDEBAR_SKILL_DESC_MISSING_TEXT": "（暂无描述）",
+  "SIDEBAR_SELECTED_OUTLINE_COLOR": [
+   255,
+   215,
+   70
+  ],
+  "SIDEBAR_SELECTED_OUTLINE_WIDTH": 3,
+  "SIDEBAR_CARD_BG_COLOR": [
+   255,
+   255,
+   255
+  ],
+  "SIDEBAR_CARD_BORDER_COLOR": [
+   205,
+   210,
+   216
+  ],
+  "SIDEBAR_CARD_BORDER_WIDTH": 1,
+  "SIDEBAR_CARD_RADIUS": 8,
+  "SIDEBAR_CARD_PADDING": 10,
+  "SIDEBAR_CARD_TEXT_INDENT": 16,
+  "SIDEBAR_ACCENT_WIDTH": 4,
+  "SIDEBAR_FACTION_FONT_SIZE": 18,
+  "SIDEBAR_FACTION_LINE_HEIGHT": 26,
+  "SIDEBAR_BLOCK_FONT_SIZE": 17,
+  "SIDEBAR_BLOCK_LINE_HEIGHT": 24,
+  "SIDEBAR_UNIT_GAP": 4,
+  "SIDEBAR_HEADER_UNIT_GAP": 6,
+  "SIDEBAR_TEXT_COLOR": [
+   42,
+   45,
+   50
+  ],
+  "SIDEBAR_UNIT_TEXT_COLOR": [
+   62,
+   66,
+   72
+  ],
+  "SIDEBAR_EMPTY_TEXT": "暂无参战方块",
+  "SIDEBAR_EMPTY_TEXT_COLOR": [
+   135,
+   140,
+   146
+  ],
+  "SIDEBAR_EMPTY_FONT_SIZE": 17,
+  "SIDEBAR_NEUTRAL_TITLE": "无阵营单位：",
+  "SIDEBAR_NEUTRAL_COLOR": [
+   125,
+   130,
+   136
+  ],
+  "SIDEBAR_HIDDEN_FACTION_COLOR": [
+   150,
+   100,
+   195
+  ],
+  "SIDEBAR_SCROLL_STEP": 44,
+  "SIDEBAR_SCROLLBAR_WIDTH": 8,
+  "SIDEBAR_SCROLLBAR_GAP": 4,
+  "SIDEBAR_SCROLLBAR_MARGIN": 6,
+  "SIDEBAR_SCROLLBAR_MIN_THUMB": 28,
+  "SIDEBAR_SCROLLBAR_TRACK_COLOR": [
+   214,
+   219,
+   225
+  ],
+  "SIDEBAR_SCROLLBAR_THUMB_COLOR": [
+   150,
+   158,
+   166
+  ],
+  "SIDEBAR_SCROLLBAR_THUMB_HOVER_COLOR": [
+   118,
+   128,
+   140
+  ],
+  "BATTLE_RECORD_BUTTON_TEXT": "记录本次作战",
+  "BATTLE_RECORD_MARK_BUTTON_TEXT": "标记当前时刻",
+  "BATTLE_RECORD_MARK_HINT_TEXT": "已经完成标记",
+  "BATTLE_RECORD_FAIL_TEXT": "记录创建失败",
+  "BATTLE_RECORD_BUTTON_WIDTH": 170,
+  "BATTLE_RECORD_BUTTON_HEIGHT": 44,
+  "BATTLE_RECORD_BUTTON_TOP_MARGIN": 16,
+  "BATTLE_RECORD_BUTTON_FONT_SIZE": 22,
+  "BATTLE_RECORD_BUTTON_BORDER_WIDTH": 1.0,
+  "BATTLE_RECORD_BUTTON_COLOR": [
+   250,
+   215,
+   150
+  ],
+  "BATTLE_RECORD_BUTTON_HOVER_COLOR": [
+   240,
+   195,
+   120
+  ],
+  "BATTLE_RECORD_ACTIVE_COLOR": [
+   170,
+   225,
+   190
+  ],
+  "BATTLE_RECORD_ACTIVE_HOVER_COLOR": [
+   140,
+   200,
+   165
+  ],
+  "BATTLE_RECORD_BUTTON_BORDER_COLOR": [
+   90,
+   75,
+   40
+  ],
+  "BATTLE_RECORD_BUTTON_TEXT_COLOR": [
+   55,
+   40,
+   10
+  ],
+  "BATTLE_RECORD_HINT_FONT_SIZE": 18,
+  "BATTLE_RECORD_HINT_COLOR": [
+   35,
+   110,
+   60
+  ],
+  "BATTLE_RECORD_HINT_SECONDS": 2.0,
+  "BATTLE_RECORD_HINT_GAP": 10,
+  "BATTLE_RECORD_DIR_NAME": "作战记录",
+  "TIMER_FONT_SIZE": 30,
+  "TIMER_TEXT_COLOR": [
+   40,
+   60,
+   40
+  ],
+  "TIMER_BG_COLOR": [
+   235,
+   235,
+   235
+  ],
+  "TIMER_BG_PAD": 10,
+  "TIMER_MARGIN": 16,
+  "PAUSE_BUTTON_WIDTH": 96,
+  "PAUSE_BUTTON_HEIGHT": 44,
+  "PAUSE_BUTTON_MARGIN": 16,
+  "PAUSE_BUTTON_FONT_SIZE": 24,
+  "PAUSE_BUTTON_TEXT": "暂停",
+  "RESUME_BUTTON_TEXT": "继续",
+  "PAUSE_BUTTON_NORMAL_COLOR": [
+   170,
+   220,
+   170
+  ],
+  "PAUSE_BUTTON_HOVER_COLOR": [
+   140,
+   200,
+   140
+  ],
+  "PAUSE_BUTTON_PAUSED_COLOR": [
+   230,
+   190,
+   120
+  ],
+  "PAUSE_BUTTON_PAUSED_HOVER_COLOR": [
+   215,
+   170,
+   100
+  ],
+  "PAUSE_BUTTON_DISABLED_COLOR": [
+   185,
+   185,
+   185
+  ],
+  "PAUSE_BUTTON_BORDER_COLOR": [
+   80,
+   80,
+   80
+  ],
+  "PAUSE_BUTTON_BORDER_WIDTH": 1.0,
+  "PAUSE_BUTTON_TEXT_COLOR": [
+   40,
+   40,
+   40
+  ],
+  "RESET_BUTTON_TEXT": "重置",
+  "RESET_BUTTON_WIDTH": 96,
+  "RESET_BUTTON_HEIGHT": 44,
+  "RESET_BUTTON_MARGIN": 16,
+  "RESET_BUTTON_FONT_SIZE": 24,
+  "RESET_BUTTON_BORDER_WIDTH": 1.0,
+  "RESET_BUTTON_COLOR": [
+   240,
+   170,
+   170
+  ],
+  "RESET_BUTTON_HOVER_COLOR": [
+   225,
+   140,
+   140
+  ],
+  "RESET_BUTTON_BORDER_COLOR": [
+   90,
+   50,
+   50
+  ],
+  "RESET_BUTTON_TEXT_COLOR": [
+   50,
+   20,
+   20
+  ],
+  "EDITOR_OPEN_BUTTON_TEXT": "创建方块",
+  "EDITOR_OPEN_BUTTON_WIDTH": 120,
+  "EDITOR_OPEN_BUTTON_HEIGHT": 44,
+  "EDITOR_OPEN_BUTTON_MARGIN": 16,
+  "EDITOR_OPEN_BUTTON_FONT_SIZE": 22,
+  "EDITOR_OPEN_BUTTON_BORDER_WIDTH": 1.0,
+  "EDITOR_OPEN_BUTTON_COLOR": [
+   175,
+   200,
+   245
+  ],
+  "EDITOR_OPEN_BUTTON_HOVER_COLOR": [
+   140,
+   170,
+   225
+  ],
+  "EDITOR_OPEN_BUTTON_DISABLED_COLOR": [
+   185,
+   185,
+   185
+  ],
+  "EDITOR_OPEN_BUTTON_BORDER_COLOR": [
+   70,
+   70,
+   90
+  ],
+  "EDITOR_OPEN_BUTTON_TEXT_COLOR": [
+   30,
+   30,
+   45
+  ],
+  "EDITOR_BACK_BUTTON_TEXT": "返回",
+  "EDITOR_BACK_BUTTON_WIDTH": 96,
+  "EDITOR_BACK_BUTTON_HEIGHT": 40,
+  "EDITOR_BACK_BUTTON_MARGIN": 16,
+  "EDITOR_BACK_BUTTON_FONT_SIZE": 22,
+  "EDITOR_BACK_BUTTON_BORDER_WIDTH": 1.0,
+  "EDITOR_BACK_BUTTON_COLOR": [
+   235,
+   200,
+   130
+  ],
+  "EDITOR_BACK_BUTTON_HOVER_COLOR": [
+   220,
+   180,
+   110
+  ],
+  "EDITOR_BACK_BUTTON_BORDER_COLOR": [
+   90,
+   70,
+   50
+  ],
+  "EDITOR_BACK_BUTTON_TEXT_COLOR": [
+   40,
+   30,
+   20
+  ],
+  "EDITOR_TILE_MAX_SIZE": 90,
+  "EDITOR_TILE_GAP": 12,
+  "EDITOR_GRID_LEFT_MARGIN": 8,
+  "EDITOR_TILE_NAME_FONT_SIZE": 16,
+  "EDITOR_TILE_NAME_COLOR": [
+   70,
+   70,
+   70
+  ],
+  "EDITOR_HINT_TEXT": "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收",
+  "EDITOR_HINT_FONT_SIZE": 18,
+  "EDITOR_HINT_COLOR": [
+   60,
+   60,
+   90
+  ],
+  "ROPE_OPEN_BUTTON_TEXT": "创建绳子",
+  "ROPE_OPEN_BUTTON_WIDTH": 120,
+  "ROPE_OPEN_BUTTON_HEIGHT": 44,
+  "ROPE_OPEN_BUTTON_MARGIN": 16,
+  "ROPE_OPEN_BUTTON_FONT_SIZE": 22,
+  "ROPE_OPEN_BUTTON_BORDER_WIDTH": 1.0,
+  "ROPE_OPEN_BUTTON_COLOR": [
+   170,
+   230,
+   180
+  ],
+  "ROPE_OPEN_BUTTON_HOVER_COLOR": [
+   130,
+   205,
+   145
+  ],
+  "ROPE_OPEN_BUTTON_DISABLED_COLOR": [
+   185,
+   185,
+   185
+  ],
+  "ROPE_OPEN_BUTTON_BORDER_COLOR": [
+   50,
+   80,
+   60
+  ],
+  "ROPE_OPEN_BUTTON_TEXT_COLOR": [
+   20,
+   40,
+   25
+  ],
+  "ROPE_EDITOR_HINT_TEXT": "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）",
+  "ROPE_SELECT_HINT_TEXT": "请点击选择一种绳子",
+  "ROPE_CONNECT_FIRST_HINT_TEXT": "正在连接：请点击第 1 个方块",
+  "ROPE_CONNECT_SECOND_HINT_TEXT": "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）",
+  "ROPE_HINT_FONT_SIZE": 18,
+  "ROPE_HINT_COLOR": [
+   40,
+   70,
+   50
+  ],
+  "ROPE_CONNECT_BG_COLOR": [
+   225,
+   240,
+   225
+  ],
+  "ROPE_SELECTED_BORDER_COLOR": [
+   40,
+   160,
+   80
+  ],
+  "ROPE_SELECTED_BORDER_WIDTH": 3.0,
+  "ROPE_TILE_MAX_SIZE": 90,
+  "ROPE_TILE_GAP": 12,
+  "ROPE_GRID_LEFT_MARGIN": 8,
+  "ROPE_TILE_NAME_FONT_SIZE": 16,
+  "ROPE_TILE_NAME_COLOR": [
+   50,
+   80,
+   60
+  ],
+  "ROPE_WARNING_TEXT": "只能连接相同阵营的方块！",
+  "ROPE_DUPLICATE_WARNING_TEXT": "不要重复添加绳子！",
+  "ROPE_WARNING_COLOR": [
+   220,
+   40,
+   40
+  ],
+  "ROPE_WARNING_FONT_SIZE": 22,
+  "ROPE_WARNING_DURATION": 2.0,
+  "ROPE_WARNING_EDGE_MARGIN": 6,
+  "ROPE_WARNING_TOP_Y": 60,
+  "DRAG_SPEED": 2000.0,
+  "TEAM_COLORS": {
+   "A": [
+    230,
+    60,
+    60
+   ],
+   "B": [
+    60,
+    60,
+    230
+   ],
+   "C": [
+    60,
+    200,
+    60
+   ],
+   "D": [
+    230,
+    200,
+    40
+   ]
+  },
+  "TEAM_RING_THICKNESS": 4,
+  "TEAM_RING_OPACITY": 170,
+  "SPEED_RETURN_RATE": 3.0,
+  "DIRECTION_OFFSET_MIN_DEG": 0.5,
+  "DIRECTION_OFFSET_MAX_DEG": 2.0,
+  "BACK_HIT_DAMAGE_FACTOR": 0.5,
+  "HP_BAR_HEIGHT": 16,
+  "HP_BAR_GAP": 6,
+  "HP_BAR_FONT_SIZE": 13,
+  "HP_BAR_BORDER_WIDTH": 1.5,
+  "HP_BAR_FILL_COLOR": [
+   0,
+   200,
+   0
+  ],
+  "HP_BAR_BORDER_COLOR": [
+   0,
+   0,
+   0
+  ],
+  "HP_BAR_TEXT_COLOR": [
+   0,
+   0,
+   0
+  ],
+  "SHIELD_BAR_HEIGHT": 6,
+  "SHIELD_BAR_GAP": 2,
+  "SHIELD_BAR_BORDER_WIDTH": 1.0,
+  "SHIELD_BAR_FILL_COLOR": [
+   60,
+   150,
+   255
+  ],
+  "SHIELD_BAR_BORDER_COLOR": [
+   0,
+   0,
+   0
+  ],
+  "DAMAGE_FONT_SIZE_FACTOR": 0.3,
+  "DAMAGE_FONT_SIZE_MIN": 20,
+  "DAMAGE_FONT_SIZE_MAX": 50,
+  "DAMAGE_FONT_SIZE_BASE": 50,
+  "DAMAGE_COLOR": [
+   230,
+   40,
+   40
+  ],
+  "DAMAGE_OPACITY_INITIAL": 255,
+  "DAMAGE_FADE_START": 1.0,
+  "DAMAGE_FADE_RATE": 510,
+  "DAMAGE_RISE_SPEED": 48,
+  "DAMAGE_OFFSET_OPACITY": 50,
+  "DAMAGE_OFFSET_MIN": 25,
+  "DAMAGE_OFFSET_MAX": 60,
+  "HEAL_FONT_SIZE_FACTOR": 0.3,
+  "HEAL_FONT_SIZE_MIN": 20,
+  "HEAL_FONT_SIZE_MAX": 50,
+  "HEAL_FONT_SIZE_BASE": 50,
+  "HEAL_COLOR": [
+   40,
+   200,
+   70
+  ],
+  "HEAL_OPACITY_INITIAL": 255,
+  "HEAL_FADE_START": 1.0,
+  "HEAL_FADE_RATE": 510,
+  "HEAL_RISE_SPEED": 48,
+  "HEAL_OFFSET_OPACITY": 50,
+  "HEAL_OFFSET_MIN": 25,
+  "HEAL_OFFSET_MAX": 60,
+  "VICTORY_DELAY": 3.0,
+  "VICTORY_FONT_SIZE": 60,
+  "VICTORY_FONT_NAME": "SimHei,Microsoft YaHei,SimSun",
+  "VICTORY_FONT_BOLD": false,
+  "VICTORY_TEXT_COLOR": [
+   220,
+   50,
+   50
+  ],
+  "DRAW_TEXT_COLOR": [
+   120,
+   120,
+   120
+  ],
+  "GAME_DATA_DIR_NAME": "BlockBattle",
+  "LOG_ENABLED": false,
+  "LOG_DIR_NAME": "logs",
+  "LOG_MAX_FILES": 10,
+  "LOG_HEARTBEAT_SECONDS": 5.0,
+  "LOG_BATTLE_EVENTS": true,
+  "AI_LOG_ENABLED": true,
+  "AI_LOG_DIR_NAME": "logs",
+  "AI_LOG_MAX_FILES": 10,
+  "AI_LOG_HEARTBEAT_SECONDS": 10.0,
+  "AI_LOG_STATE_SECONDS": 5.0
+ },
+ "blocks": {
+  "block_1": {
+   "speed": 200.0,
+   "size": 50,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/block_1.png",
+   "max_hp": 600,
+   "hp": 600,
+   "attack": 30,
+   "defense": 0,
+   "price": 40,
+   "技能": "",
+   "特殊效果": "",
+   "tag": "basic"
+  },
+  "block_guard": {
+   "speed": 80.0,
+   "size": 50,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/block_guard.jpg",
+   "max_hp": 600,
+   "hp": 600,
+   "attack": 15,
+   "defense": 20,
+   "price": 56,
+   "技能": "",
+   "特殊效果": "",
+   "tag": "basic"
+  },
+  "bazi": {
+   "speed": 200.0,
+   "size": 250,
+   "mass": 900,
+   "hitbox_type": "square",
+   "texture": "units/block_1.png",
+   "max_hp": 300000000,
+   "hp": 300000000,
+   "attack": 0,
+   "defense": 0,
+   "price": 600,
+   "技能": "",
+   "特殊效果": "",
+   "tag": "training"
+  },
+  "block_ice": {
+   "speed": 300.0,
+   "size": 50,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/block_ice.png",
+   "max_hp": 450,
+   "hp": 450,
+   "attack": 22.5,
+   "defense": 0,
+   "price": 48,
+   "技能": "apply_freeze,extend_freeze",
+   "特殊效果": "immune_freeze",
+   "tag": "controller"
+  },
+  "block_fire": {
+   "speed": 300.0,
+   "size": 50,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/block_fire.png",
+   "max_hp": 600,
+   "hp": 600,
+   "attack": 7.5,
+   "defense": 0,
+   "price": 52,
+   "技能": "apply_burn,plant_fire,flame_upgrade",
+   "特殊效果": "immune_burn,immune_freeze,flame_resist",
+   "tag": "burner"
+  },
+  "block_electrode": {
+   "speed": 200.0,
+   "size": 50,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/block_electrode.png",
+   "max_hp": 600,
+   "hp": 600,
+   "attack": 30,
+   "defense": 0,
+   "price": 110,
+   "技能": "spawn_electrode",
+   "特殊效果": "",
+   "tag": "summoner"
+  },
+  "block_positive": {
+   "speed": 200.0,
+   "size": 30,
+   "mass": 80,
+   "hitbox_type": "square",
+   "texture": "units/block_positive.png",
+   "max_hp": 390,
+   "hp": 390,
+   "attack": 15,
+   "defense": 0,
+   "price": 24,
+   "技能": "produce_charge,dodge_charge,grow_positive,faction_hp_bonus_positive,charge_positive",
+   "特殊效果": "",
+   "tag": "support"
+  },
+  "block_negative": {
+   "speed": 200.0,
+   "size": 30,
+   "mass": 50,
+   "hitbox_type": "square",
+   "texture": "units/block_negative.png",
+   "max_hp": 390,
+   "hp": 390,
+   "attack": 15,
+   "defense": 0,
+   "price": 24,
+   "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",
+   "特殊效果": "",
+   "tag": "ranged"
+  }
+ },
+ "skills": {
+  "apply_freeze": {
+   "display_name": "冰冻撞击",
+   "description": "撞到非队友时施加冰-减速；目标已有冰-减速时，删除冰-减速并改为冰冻。",
+   "polarity": "bad",
+   "触发条件": [
+    {
+     "类型": "碰撞",
+     "参数": {
+      "目标": "非队友"
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "冰冻",
+     "参数": {
+      "减速秒数": 5.0,
+      "冰冻秒数": 3.0
+     },
+     "tag": [
+      "ice",
+      "freeze",
+      "control",
+      "debuff"
+     ]
+    }
+   ]
+  },
+  "extend_freeze": {
+   "display_name": "冰冻延长",
+   "description": "撞到已被冰冻的目标时延长冰冻时间，并根据被冰块撞到的次数增加解冻伤害。",
+   "polarity": "bad",
+   "触发条件": [
+    {
+     "类型": "碰撞",
+     "参数": {
+      "目标": "已冰冻"
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "延长冰冻",
+     "参数": {
+      "延长秒数": 0.5
+     },
+     "tag": [
+      "ice",
+      "freeze",
+      "control",
+      "debuff"
+     ]
+    }
+   ]
+  },
+  "apply_burn": {
+   "display_name": "火焰撞击",
+   "description": "撞到非队友时给目标累加烧伤等级和层数，并给自己增加烧伤；碰到同样拥有这个技能的友方火焰方块时，双方互相叠加烧伤。",
+   "polarity": "bad",
+   "触发条件": [
+    {
+     "类型": "碰撞",
+     "参数": {
+      "目标": "非队友"
+     }
+    },
+    {
+     "类型": "同队碰撞",
+     "参数": {
+      "目标": "队友"
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "烧伤",
+     "参数": {
+      "目标等级": 2,
+      "目标层数": 2,
+      "自己等级": 0,
+      "自己层数": 2
+     },
+     "tag": [
+      "fire",
+      "burn",
+      "debuff"
+     ]
+    }
+   ]
+  },
+  "plant_fire": {
+   "display_name": "种火",
+   "description": "在碰撞中心种下一团火焰区；撞墙时在接触点种下更大、更久的火焰区。",
+   "polarity": "bad",
+   "触发条件": [
+    {
+     "类型": "碰撞"
+    },
+    {
+     "类型": "撞墙"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "种火",
+     "参数": {
+      "进入等级": 1,
+      "进入层数": 0,
+      "贴图": "effects/fire_zone.png",
+      "大小比例": 0.8,
+      "持续时间": 4.8,
+      "撞墙半径倍数": 2.5,
+      "撞墙持续时间倍数": 1.5
+     },
+     "tag": [
+      "fire",
+      "zone",
+      "burn",
+      "debuff"
+     ]
+    }
+   ]
+  },
+  "flame_upgrade": {
+   "display_name": "烈焰升级",
+   "description": "烧伤等级和层数同时达标时，消耗掉全部烧伤并自动强化自身。",
+   "触发条件": [
+    {
+     "类型": "烧伤达标"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "烈焰升级",
+     "tag": [
+      "fire",
+      "upgrade",
+      "buff"
+     ]
+    }
+   ]
+  },
+  "spawn_electrode": {
+   "display_name": "电极生成",
+   "description": "创建后立即消失，召唤一组正极方块和负极方块。",
+   "触发条件": [
+    {
+     "类型": "创建"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "生成电极",
+     "参数": {
+      "半径": 100.0,
+      "阵营后缀": "电极阵营",
+      "正极方块": "block_positive",
+      "负极方块": "block_negative"
+     },
+     "tag": [
+      "electric",
+      "summon"
+     ]
+    }
+   ]
+  },
+  "produce_charge": {
+   "display_name": "充能球生产",
+   "description": "定期产生充能球，包括蓝色球、黄色球、额外蓝球和连锁产出。",
+   "tag": [
+    "generator"
+   ],
+   "触发条件": [
+    {
+     "类型": "等待",
+     "参数": {
+      "时间": 2.4
+     }
+    },
+    {
+     "类型": "接球",
+     "参数": {
+      "条件": "收到球后"
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "产生充能球",
+     "参数": {
+      "连锁概率": 0.5,
+      "额外蓝球概率": 0.25,
+      "黄球最远距离": 3
+     },
+     "tag": [
+      "electric",
+      "charge",
+      "summon"
+     ]
+    }
+   ]
+  },
+  "dodge_charge": {
+   "display_name": "充能闪避",
+   "description": "受到伤害时消耗充能层数让这次伤害无效；闪避成功时给直接相连的一个方块提供护盾。",
+   "tag": [
+    "defensive"
+   ],
+   "触发条件": [
+    {
+     "类型": "受击",
+     "参数": {
+      "概率": 0.6,
+      "最多次数": 5
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "闪避",
+     "参数": {
+      "护盾": 40
+     },
+     "tag": [
+      "charge",
+      "defense",
+      "dodge"
+     ]
+    }
+   ]
+  },
+  "grow_positive": {
+   "display_name": "正极长大",
+   "description": "定时产球后有概率长大；长到上限时体型复原并分裂出新的电极方块。",
+   "触发条件": [
+    {
+     "类型": "产球后",
+     "参数": {
+      "概率": 0.5
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "长大",
+     "参数": {
+      "每次尺寸": 2,
+      "次数": 5,
+      "分裂冲刺速度": 300.0,
+      "冲刺衰减": 100.0
+     },
+     "tag": [
+      "electric",
+      "grow",
+      "buff"
+     ]
+    }
+   ]
+  },
+  "faction_hp_bonus_positive": {
+   "display_name": "正极阵营增幅",
+   "description": "同一阵营的存活正极数量首次达到上限时，提高该阵营所有正极的生命上限；之后新生成的正极也带这份增幅。",
+   "触发条件": [
+    {
+     "类型": "阵营数量",
+     "参数": {
+      "极": "正极",
+      "数量": 6
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "阵营增幅",
+     "参数": {
+      "生命上限": 75
+     },
+     "tag": [
+      "electric",
+      "team_bonus",
+      "buff",
+      "life"
+     ]
+    }
+   ]
+  },
+  "charge_positive": {
+   "display_name": "正极充能",
+   "description": "正极自身的充能次数上限；充满时给同一电集团的所有正极回血。",
+   "触发条件": [
+    {
+     "类型": "充满"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "充能",
+     "参数": {
+      "次数上限": 5,
+      "电荷": 2,
+      "充满回血": 20,
+      "方块id": "block_positive",
+      "集团上限": 6,
+      "阵营上限": 6,
+      "最多直接负极": 2
+     },
+     "tag": [
+      "electric",
+      "charge",
+      "heal",
+      "life"
+     ]
+    }
+   ]
+  },
+  "charge_boost": {
+   "display_name": "充能加成",
+   "description": "收到充能球后获得短时间的加速和攻击力提升；再次收到会刷新时间。",
+   "触发条件": [
+    {
+     "类型": "接球"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "充能加成",
+     "参数": {
+      "持续时间": 1.2
+     },
+     "tag": [
+      "electric",
+      "charge",
+      "buff"
+     ]
+    }
+   ]
+  },
+  "shoot_electric_ball": {
+   "display_name": "电球",
+   "description": "充能加成期间再次被充能时，朝最近的敌方方块发射电球；连续发射有失败概率。",
+   "触发条件": [
+    {
+     "类型": "接球",
+     "参数": {
+      "条件": "加成中"
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "电球",
+     "参数": {
+      "伤害": 25,
+      "速度": 150.0,
+      "追踪秒数": 3.0,
+      "半径": 7.0,
+      "连发惩罚秒数": 0.5,
+      "连发失败概率": 0.4,
+      "伤害类型": "雷电",
+      "伤害区分": "攻击",
+      "伤害来源": "方块"
+     },
+     "tag": [
+      "electric",
+      "lightning",
+      "damage",
+      "projectile"
+     ]
+    }
+   ]
+  },
+  "charge_negative": {
+   "display_name": "负极充能",
+   "description": "负极自身的充能次数上限；充满时回复自身生命。",
+   "触发条件": [
+    {
+     "类型": "充满"
+    }
+   ],
+   "效果": [
+    {
+     "类型": "充能",
+     "参数": {
+      "次数上限": 5,
+      "电荷": -1,
+      "充满回血": 30,
+      "方块id": "block_negative",
+      "集团上限": 3,
+      "阵营上限": 3,
+      "负电荷上限": 2
+     },
+     "tag": [
+      "electric",
+      "charge",
+      "heal",
+      "life"
+     ]
+    }
+   ]
+  },
+  "faction_hp_bonus_negative": {
+   "display_name": "负极阵营增幅",
+   "description": "同一阵营的存活负极数量首次达到上限时，提高该阵营所有负极的生命上限；之后新生成的负极也带这份增幅。",
+   "触发条件": [
+    {
+     "类型": "阵营数量",
+     "参数": {
+      "极": "负极",
+      "数量": 3
+     }
+    }
+   ],
+   "效果": [
+    {
+     "类型": "阵营增幅",
+     "参数": {
+      "生命上限": 60
+     },
+     "tag": [
+      "electric",
+      "team_bonus",
+      "buff",
+      "life"
+     ]
+    }
+   ]
+  }
+ },
+ "effects": {
+  "immune_burn": {
+   "display_name": "烧伤免疫",
+   "description": "免疫烧伤伤害，但仍会累积和消耗烧伤等级、层数。",
+   "burn_tick_extra": 1.0,
+   "tag": [
+    "fire",
+    "burn",
+    "immunity",
+    "defense"
+   ]
+  },
+  "immune_freeze": {
+   "display_name": "冰冻免疫",
+   "description": "免疫冰-减速和冰冻。",
+   "tag": [
+    "ice",
+    "freeze",
+    "immunity",
+    "defense"
+   ]
+  },
+  "flame_resist": {
+   "display_name": "烈焰",
+   "description": "你受到的火焰伤害降到 0.8 倍（最终伤害乘区：护盾扣完再乘，额外伤害在乘之后才加、不参与减伤）。",
+   "template": "damage_reduction",
+   "damage_types": "火焰",
+   "damage_multiplier": 0.8,
+   "tag": [
+    "fire",
+    "resist",
+    "defense"
+   ]
+  }
+ },
+ "statuses": {
+  "ice_slow": {
+   "display_name": "冰-减速",
+   "polarity": "bad",
+   "slow_ratio": 0.3,
+   "attack_reduce_ratio": 0.2,
+   "tint_ratio": 0.35,
+   "icon": null
+  },
+  "frozen": {
+   "display_name": "冰冻",
+   "polarity": "bad",
+   "thaw_damage_base": 20,
+   "thaw_damage_ratio": 0.008,
+   "freeze_hit_damage": 5,
+   "freeze_knock_ratio": 0.6,
+   "freeze_knock_decay": 5,
+   "thaw_damage_hit_ratio": 0.0045,
+   "thaw_damage_hit_ratio_multiplier": 0.9,
+   "thaw_damage_hit_ratio_cap": 0.2,
+   "thaw_damage_hit_ratio_over_cap_multiplier": 0.5,
+   "thaw_damage_uncap_seconds": 45.0,
+   "thaw_damage_hit_ratio_break": 1.0,
+   "tint_ratio": 0.7,
+   "icon": null
+  },
+  "burn": {
+   "display_name": "烧伤",
+   "polarity": "bad",
+   "tick_interval": 1.2,
+   "tick_interval_fire_extra": 1.0,
+   "coef": 2.5,
+   "max_level": 999,
+   "max_stacks": 999,
+   "icon": "status/burn.png"
+  },
+  "charge_boost": {
+   "display_name": "充能加成",
+   "polarity": "good",
+   "speed_bonus": 10.0,
+   "attack_bonus": 3.0,
+   "icon": "status/charge_boost.png"
+  }
+ }
+}
