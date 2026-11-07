@@ -7,5 +7,11 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- 打开可空引用类型检查：数据层代码用 object? 表达“可能为 null”，与新写的 C# 代码保持一致 -->
+    <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- godot/tools 下是独立控制台工程（对拍工具），有自己的 csproj，不能编进游戏程序集 -->
+    <Compile Remove="tools/**/*.cs" />
+  </ItemGroup>
 </Project>

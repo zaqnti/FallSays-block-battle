@@ -4,3 +4,7 @@ bin/
 obj/
 .vs/
 *.user
+
+# 对拍脚本每次运行时生成/比对的中间文件（用例 + 结果），不进版本库
+tools/.generated/
+

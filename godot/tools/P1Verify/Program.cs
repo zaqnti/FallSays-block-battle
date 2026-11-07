@@ -1,0 +1,112 @@
+// Program.cs —— P1 数据层对拍工具（C# 侧）。
+//
+// 它读取 Python 侧生成的用例文件（只有输入，没有期望结果），用 C# 版数据/校验代码算一遍，
+// 把结果写成 JSON。真正的“对比”由仓库根目录 tools/p1_verify.py 完成：
+// 同一个用例，Python 版算一遍、C# 版算一遍，结果逐条比对。
+//
+// 用法：P1Verify.exe <cases.json> <out.json>
+
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using BallGame.Domain;
+
+namespace P1Verify;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        if (args.Length != 2)
+        {
+            Console.Error.WriteLine("用法: P1Verify <cases.json> <out.json>");
+            return 2;
+        }
+
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(args[0]));
+        JsonElement root = document.RootElement;
+
+        var results = new Dictionary<string, object?>
+        {
+            ["tag_max_length"] = TagSystem.TagMaxLength,
+            ["trigger_tag_field"] = TagSystem.TriggerTagField,
+            ["split"] = Map(root, "split", element => TagSystem.SplitTagNames(Plain(element.GetProperty("input")))),
+            ["valid"] = Map(root, "valid", element => TagSystem.IsValidTag(Plain(element.GetProperty("input")))),
+            ["merge"] = Map(root, "merge", element => TagSystem.MergeTags(ToObjectArray(Plain(element.GetProperty("sources"))))),
+            ["section_tags"] = Map(root, "section_tags", element => TagSystem.SectionTags(Plain(element.GetProperty("input")))),
+            ["section_trigger_tags"] = Map(root, "section_trigger_tags", element => TagSystem.SectionTriggerTags(Plain(element.GetProperty("input")))),
+            ["validate"] = Map(root, "validate", element => TagSystem.ValidateTags(
+                Plain(element.GetProperty("raw")),
+                element.GetProperty("label").GetString() ?? string.Empty)),
+        };
+
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        File.WriteAllText(args[1], JsonSerializer.Serialize(results, options));
+        return 0;
+    }
+
+    /// <summary>对 cases 里的某一组用例逐条调用 compute，收集结果。</summary>
+    private static List<object?> Map(JsonElement root, string section, Func<JsonElement, object?> compute)
+    {
+        var output = new List<object?>();
+        foreach (JsonElement element in root.GetProperty(section).EnumerateArray())
+        {
+            output.Add(compute(element));
+        }
+
+        return output;
+    }
+
+    /// <summary>把 JSON 数组转成调用 params 方法用的 object?[]。</summary>
+    private static object?[] ToObjectArray(object? value)
+    {
+        return value is List<object?> list ? list.ToArray() : Array.Empty<object?>();
+    }
+
+    /// <summary>
+    /// 把 JSON 值转成“普通 C# 值”，喂给数据层函数：
+    /// null / 字符串 / 布尔 / 数字 / 列表 / 字典，与 Python 侧 json.load 的结果形状对应。
+    /// </summary>
+    private static object? Plain(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Null:
+                return null;
+            case JsonValueKind.True:
+                return true;
+            case JsonValueKind.False:
+                return false;
+            case JsonValueKind.String:
+                return element.GetString();
+            case JsonValueKind.Number:
+                if (element.TryGetInt32(out int integer))
+                {
+                    return integer;
+                }
+
+                return element.GetDouble();
+            case JsonValueKind.Array:
+                var list = new List<object?>();
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    list.Add(Plain(item));
+                }
+
+                return list;
+            case JsonValueKind.Object:
+                var dict = new Dictionary<string, object?>();
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    dict[property.Name] = Plain(property.Value);
+                }
+
+                return dict;
+            default:
+                return element.GetRawText();
+        }
+    }
+}
