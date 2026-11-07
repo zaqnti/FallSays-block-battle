@@ -37,6 +37,7 @@ internal static class Program
             ["validate"] = Map(root, "validate", element => TagSystem.ValidateTags(
                 Plain(element.GetProperty("raw")),
                 element.GetProperty("label").GetString() ?? string.Empty)),
+            ["parameter"] = MapParameter(root.GetProperty("parameter")),
         };
 
         var options = new JsonSerializerOptions
@@ -58,6 +59,83 @@ internal static class Program
         }
 
         return output;
+    }
+
+    // ======================================================================
+    // 参数类型（parameter_types.py）的对拍输出
+    // ======================================================================
+
+    /// <summary>输出参数类型登记表、别名、伤害集合包含关系和校验用例的结果。</summary>
+    private static Dictionary<string, object?> MapParameter(JsonElement parameterCases)
+    {
+        var damageSetContains = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, string[]> pair in ParameterTypes.DamageSetContains)
+        {
+            damageSetContains[pair.Key] = pair.Value.ToList();
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["aliases"] = new Dictionary<string, string>(ParameterTypes.Aliases),
+            ["target_ref_values"] = new Dictionary<string, string>(ParameterTypes.TargetReferenceValues),
+            ["damage_set_contains"] = damageSetContains,
+            ["types"] = BuildTypesDump(),
+            ["resolve_cases"] = Map(parameterCases, "resolve_cases",
+                element => ParameterTypes.ResolveParameterTypeName(Plain(element.GetProperty("input")))),
+            ["target_reference_fields"] = Map(parameterCases, "target_reference_fields",
+                element => ParameterTypes.TargetReferenceFields(Plain(element.GetProperty("input")))),
+            ["validate_cases"] = Map(parameterCases, "validate_cases", ValidateParameterCase),
+        };
+    }
+
+    /// <summary>把 C# 侧登记表按 Python 版 dump 的形状输出，供 Python 脚本逐字段比对。</summary>
+    private static Dictionary<string, object?> BuildTypesDump()
+    {
+        var output = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, ParameterTypeSpec> type in ParameterTypes.Types)
+        {
+            var fields = new Dictionary<string, object?>();
+            foreach (KeyValuePair<string, ParameterFieldSpec> field in type.Value.Fields)
+            {
+                fields[field.Key] = new Dictionary<string, object?>
+                {
+                    ["kind"] = field.Value.Kind,
+                    ["aliases"] = field.Value.Aliases.ToList(),
+                    ["choices"] = field.Value.Choices is null
+                        ? null
+                        : new Dictionary<string, string>(field.Value.Choices),
+                    ["default"] = field.Value.Default,
+                    ["min"] = field.Value.Min,
+                    ["max"] = field.Value.Max,
+                };
+            }
+
+            output[type.Key] = new Dictionary<string, object?>
+            {
+                ["display_name"] = type.Value.DisplayName,
+                ["description"] = type.Value.Description,
+                ["fields"] = fields,
+                ["has_validate"] = type.Value.Validate is not null,
+            };
+        }
+
+        return output;
+    }
+
+    /// <summary>跑一条“参数别名定义”校验用例，输出 (正式类型, 规范化参数, 错误列表)。</summary>
+    private static object? ValidateParameterCase(JsonElement element)
+    {
+        object? typeId = Plain(element.GetProperty("type_id"));
+        object? parameters = element.TryGetProperty("params", out JsonElement paramsElement)
+            ? Plain(paramsElement)
+            : null;
+        ValidateParameterResult result = ParameterTypes.ValidateParameter(typeId, parameters);
+        return new Dictionary<string, object?>
+        {
+            ["type"] = result.CanonicalType,
+            ["params"] = result.Parameters,
+            ["errors"] = result.Errors,
+        };
     }
 
     /// <summary>把 JSON 数组转成调用 params 方法用的 object?[]。</summary>

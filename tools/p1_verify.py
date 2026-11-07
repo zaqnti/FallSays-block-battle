@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # 必须先把仓库根目录加进 import 路径，才能 import tag_system
 
 import tag_system  # noqa: E402
+import parameter_types  # noqa: E402
 
 GENERATED = ROOT / "godot" / "tools" / ".generated"
 CASES_PATH = GENERATED / "p1_cases.json"
@@ -109,6 +110,7 @@ def build_cases():
             {"raw": "fire，burn，", "label": LABEL},
             {"raw": "fire,bad tag", "label": LABEL},
         ],
+        "parameter": parameter_cases(),
     }
 
 
@@ -128,6 +130,111 @@ def python_results(cases):
         "validate": [
             list(tag_system.validate_tags(case["raw"], case["label"])) for case in cases["validate"]
         ],
+        "parameter": parameter_results(cases["parameter"]),
+    }
+
+
+def parameter_cases():
+    """参数类型（parameter_types.py）的对拍用例：只放输入。"""
+    return {
+        "resolve_cases": [
+            {"input": "target_selector"},
+            {"input": "选择目标"},
+            {"input": "target_distance"},
+            {"input": "距离"},
+            {"input": "value_source"},
+            {"input": "数值"},
+            {"input": "伤害补集"},
+            {"input": "unknown_type"},
+            {"input": None},
+            {"input": 123},
+        ],
+        "target_reference_fields": [
+            {"input": "target_selector"},
+            {"input": "distance_to"},
+            {"input": "number_source"},
+            {"input": "damage_set"},
+            {"input": "unknown_type"},
+            {"input": None},
+        ],
+        "validate_cases": [
+            {"type_id": "target_selector", "params": {}},
+            {"type_id": "选择目标", "params": {"mode": "最近", "team": "敌方"}},
+            {"type_id": "target_selector", "params": {"mode": "bogus"}},
+            {"type_id": "target_selector", "params": {"target": "target"}},
+            {"type_id": "target_selector", "params": {"max_distance": 50}},
+            {"type_id": "target_selector", "params": {"max_distance": -1}},
+            {"type_id": "target_selector", "params": {"max_distance": "abc"}},
+            {"type_id": "target_selector", "params": {"max_distance": True}},
+            {"type_id": "target_selector", "params": {"unknown": 1}},
+            {"type_id": "target_selector", "params": {"mode": "nearest", "模式": "self"}},
+            {"type_id": "distance_to", "params": {}},
+            {"type_id": "distance_to", "params": {"target": "自己"}},
+            {"type_id": "distance_to", "params": {"target": "nearest_enemy_target"}},
+            {"type_id": "distance_to", "params": {"target": 123}},
+            {"type_id": "number_source", "params": {}},
+            {"type_id": "number_source", "params": {"值": "攻击力", "目标": "目标"}},
+            {"type_id": "damage_set", "params": {}},
+            {"type_id": "damage_set", "params": {"全集": "失去生命", "排除": "碰撞"}},
+            {"type_id": "damage_set", "params": {"全集": "攻击", "排除": "碰撞"}},
+            {"type_id": "damage_set", "params": {"全集": "生命减少", "排除": "火焰"}},
+            {"type_id": "damage_set", "params": {"yy": "attack", "xx": "fire"}},
+            {"type_id": "unknown_type", "params": {}},
+            {"type_id": "target_selector", "params": "not a dict"},
+            {"type_id": None, "params": {}},
+            {"type_id": 123, "params": {}},
+        ],
+    }
+
+
+def parameter_results(cases):
+    """用 Python 版 parameter_types 算期望结果。"""
+    types = {}
+    for type_id, spec in parameter_types.PARAMETER_TYPES.items():
+        fields = {}
+        for name, field in spec["fields"].items():
+            fields[name] = {
+                "kind": field.get("kind", "choice"),
+                "aliases": list(field["aliases"]),
+                "choices": dict(field["choices"]) if "choices" in field else None,
+                "default": field["default"],
+                "min": field.get("min"),
+                "max": field.get("max"),
+            }
+        types[type_id] = {
+            "display_name": spec["display_name"],
+            "description": spec["description"],
+            "fields": fields,
+            "has_validate": "validate" in spec,
+        }
+
+    validate_results = []
+    for case in cases["validate_cases"]:
+        canonical_type, canonical, errors = parameter_types.validate_parameter(
+            case["type_id"], case["params"])
+        validate_results.append({
+            "type": canonical_type,
+            "params": canonical,
+            "errors": errors,
+        })
+
+    return {
+        "aliases": dict(parameter_types.PARAMETER_TYPE_ALIASES),
+        "target_ref_values": dict(parameter_types.TARGET_REF_VALUES),
+        "damage_set_contains": {
+            universe: list(excludes)
+            for universe, excludes in parameter_types.DAMAGE_SET_CONTAINS.items()
+        },
+        "types": types,
+        "resolve_cases": [
+            parameter_types.resolve_parameter_type(case["input"])
+            for case in cases["resolve_cases"]
+        ],
+        "target_reference_fields": [
+            list(parameter_types.target_reference_fields(case["input"]))
+            for case in cases["target_reference_fields"]
+        ],
+        "validate_cases": validate_results,
     }
 
 
@@ -172,29 +279,37 @@ def build_cs_side():
     return cases, json.loads(CS_OUT_PATH.read_text(encoding="utf-8-sig"))
 
 
+def compare_section(path, expected, actual):
+    """递归比较一段结果，返回差异列表（路径写法：parameter.types[x].fields）。"""
+    if expected == actual:
+        return []
+    if isinstance(expected, list) and isinstance(actual, list):
+        problems = []
+        for index in range(max(len(expected), len(actual))):
+            expected_item = expected[index] if index < len(expected) else "<缺少>"
+            actual_item = actual[index] if index < len(actual) else "<缺少>"
+            problems.extend(compare_section("{}[{}]".format(path, index), expected_item, actual_item))
+        return problems
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        problems = []
+        for key in expected:
+            if key not in actual:
+                problems.append("{}.{}: C# 缺少这一项".format(path, key))
+            else:
+                problems.extend(
+                    compare_section("{}.{}".format(path, key), expected[key], actual[key]))
+        for key in actual:
+            if key not in expected:
+                problems.append("{}.{}: C# 多出这一项".format(path, key))
+        return problems
+    return ["{}: Python={!r}  C#={!r}".format(path, expected, actual)]
+
+
 def compare(expected, actual):
-    """逐组逐条比较；返回差异列表（空列表 = 全部一致）。"""
+    """逐组比较；返回差异列表（空列表 = 全部一致）。"""
     problems = []
     for section in expected:
-        expected_section = expected[section]
-        actual_section = actual.get(section)
-        if expected_section == actual_section:
-            continue
-        if isinstance(expected_section, list) and isinstance(actual_section, list):
-            for index in range(max(len(expected_section), len(actual_section))):
-                expected_item = expected_section[index] if index < len(expected_section) else "<缺少>"
-                actual_item = actual_section[index] if index < len(actual_section) else "<缺少>"
-                if expected_item != actual_item:
-                    problems.append(
-                        "{}[{}]: Python={!r}  C#={!r}".format(
-                            section, index, expected_item, actual_item))
-            if len(expected_section) != len(actual_section):
-                problems.append(
-                    "{}: 条数不同 Python={} C#={}".format(
-                        section, len(expected_section), len(actual_section)))
-        else:
-            problems.append(
-                "{}: Python={!r}  C#={!r}".format(section, expected_section, actual_section))
+        problems.extend(compare_section(section, expected[section], actual.get(section)))
     return problems
 
 
@@ -203,7 +318,11 @@ def main():
     expected = python_results(cases)
     _, actual = build_cs_side()
 
-    per_section = " / ".join("{} {}".format(name, len(items)) for name, items in cases.items())
+    parts = []
+    for name, items in cases.items():
+        count = sum(len(value) for value in items.values()) if isinstance(items, dict) else len(items)
+        parts.append("{} {}".format(name, count))
+    per_section = " / ".join(parts)
     print("[P1] 用例：{}".format(per_section))
     problems = compare(expected, actual)
     if problems:
