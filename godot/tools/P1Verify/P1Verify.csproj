@@ -14,5 +14,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\..\scripts\Domain\*.cs" />
+    <!-- BattleRulesFactory.cs 依赖 Core 战斗规则，属于 P2 范围，P1 对拍工程不编译它。 -->
+    <Compile Remove="..\..\scripts\Domain\BattleRulesFactory.cs" />
   </ItemGroup>
 </Project>
