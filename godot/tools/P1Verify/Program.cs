@@ -39,6 +39,7 @@ internal static class Program
                 Plain(element.GetProperty("raw")),
                 element.GetProperty("label").GetString() ?? string.Empty)),
             ["parameter"] = MapParameter(root.GetProperty("parameter")),
+            ["skillconfig"] = MapSkillConfig(root.GetProperty("skillconfig")),
             ["skilltext"] = MapSkillText(root.GetProperty("skilltext")),
         };
 
@@ -257,6 +258,154 @@ internal static class Program
 
             default:
                 return null;
+        }
+    }
+
+    // ======================================================================
+    // 技能配置字段字典（skill_loader.py 的映射表 + map_type / map_params / 引号检查）
+    // ======================================================================
+
+    /// <summary>输出映射表，以及 map_type / map_params / 引号检查用例的结果。</summary>
+    private static Dictionary<string, object?> MapSkillConfig(JsonElement cases)
+    {
+        var mapTypeCases = new List<object?>();
+        foreach (JsonElement element in cases.GetProperty("map_type_cases").EnumerateArray())
+        {
+            string mappingName = element.GetProperty("mapping").GetString() ?? string.Empty;
+            string label = element.GetProperty("label").GetString() ?? string.Empty;
+            int line = element.GetProperty("line").GetInt32();
+            object? value = Plain(element.GetProperty("value"));
+            try
+            {
+                string result = SkillConfig.MapType(
+                    value, SkillConfig.MappingByName(mappingName), label, line);
+                mapTypeCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["result"] = result,
+                });
+            }
+            catch (ParseError error)
+            {
+                mapTypeCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["error_line"] = (long)error.Line,
+                });
+            }
+        }
+
+        var mapParamsCases = new List<object?>();
+        foreach (JsonElement element in cases.GetProperty("map_params_cases").EnumerateArray())
+        {
+            string type = element.GetProperty("type").GetString() ?? string.Empty;
+            string label = element.GetProperty("label").GetString() ?? string.Empty;
+            int line = element.GetProperty("line").GetInt32();
+            Dictionary<string, object?> parameters =
+                Plain(element.GetProperty("params")) as Dictionary<string, object?>
+                ?? new Dictionary<string, object?>();
+            try
+            {
+                Dictionary<string, object?> result =
+                    SkillConfig.MapParams(type, parameters, label, line);
+                mapParamsCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["params"] = result,
+                });
+            }
+            catch (ParseError error)
+            {
+                mapParamsCases.Add(new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["error_line"] = (long)error.Line,
+                });
+            }
+        }
+
+        var checkQuotedCases = new List<object?>();
+        foreach (JsonElement element in cases.GetProperty("check_quoted_cases").EnumerateArray())
+        {
+            string label = element.GetProperty("label").GetString() ?? string.Empty;
+            int line = element.GetProperty("line").GetInt32();
+            object? value = DecodeSkillValue(element.GetProperty("value"));
+            var errors = new List<string>();
+            SkillConfig.CheckQuotedValues(value, label, line, errors);
+            checkQuotedCases.Add(new Dictionary<string, object?>
+            {
+                ["error_count"] = errors.Count,
+            });
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["mappings"] = BuildSkillConfigMappings(),
+            ["map_type_cases"] = mapTypeCases,
+            ["map_params_cases"] = mapParamsCases,
+            ["check_quoted_cases"] = checkQuotedCases,
+        };
+    }
+
+    /// <summary>把 C# 侧的全部映射表按对拍形状输出，供 Python 脚本逐表逐条比对。</summary>
+    private static Dictionary<string, object?> BuildSkillConfigMappings()
+    {
+        var paramMaps = new Dictionary<string, object?>();
+        foreach (KeyValuePair<string, Dictionary<string, string>> pair in SkillConfig.ParamMaps)
+        {
+            paramMaps[pair.Key] = new Dictionary<string, string>(pair.Value);
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["condition_types"] = new Dictionary<string, string>(SkillConfig.ConditionTypes),
+            ["effect_types"] = new Dictionary<string, string>(SkillConfig.EffectTypes),
+            ["special_types"] = new Dictionary<string, string>(SkillConfig.SpecialTypes),
+            ["param_maps"] = paramMaps,
+            ["target_values"] = new Dictionary<string, string>(SkillConfig.TargetValues),
+            ["pole_values"] = new Dictionary<string, string>(SkillConfig.PoleValues),
+            ["ball_condition_values"] = new Dictionary<string, string>(SkillConfig.BallConditionValues),
+            ["damage_type_values"] = new Dictionary<string, string>(SkillConfig.DamageTypeValues),
+            ["damage_kind_values"] = new Dictionary<string, string>(SkillConfig.DamageKindValues),
+            ["damage_source_values"] = new Dictionary<string, string>(SkillConfig.DamageSourceValues),
+            ["numeric_effect_param_keys"] = SkillConfig.NumericEffectParamKeys
+                .OrderBy(key => key, System.StringComparer.Ordinal)
+                .ToList(),
+            ["numeric_parameter_types"] = SkillConfig.NumericParameterTypes.ToList(),
+        };
+    }
+
+    /// <summary>
+    /// 把“用例里的值”还原成 C# 值：{"__quoted__": "文字"} 表示带引号的 QuotedString，
+    /// 其余对象/列表递归还原（和 Python 侧用例编码一一对应）。
+    /// </summary>
+    private static object? DecodeSkillValue(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (element.TryGetProperty("__quoted__", out JsonElement quotedElement))
+                {
+                    return new QuotedString(quotedElement.GetString() ?? string.Empty);
+                }
+
+                var dictionary = new Dictionary<string, object?>();
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    dictionary[property.Name] = DecodeSkillValue(property.Value);
+                }
+
+                return dictionary;
+            case JsonValueKind.Array:
+                var list = new List<object?>();
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    list.Add(DecodeSkillValue(item));
+                }
+
+                return list;
+            default:
+                return Plain(element);
         }
     }
 

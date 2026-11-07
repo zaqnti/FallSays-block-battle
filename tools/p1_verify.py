@@ -118,6 +118,7 @@ def build_cases():
             {"raw": "fire,bad tag", "label": LABEL},
         ],
         "parameter": parameter_cases(),
+        "skillconfig": skillconfig_cases(),
         "skilltext": skilltext_cases(),
     }
 
@@ -166,6 +167,7 @@ def python_results(cases):
             list(tag_system.validate_tags(case["raw"], case["label"])) for case in cases["validate"]
         ],
         "parameter": parameter_results(cases["parameter"]),
+        "skillconfig": skillconfig_expected(cases["skillconfig"]),
         "skilltext": skilltext_results(cases["skilltext"]),
         "config": config_expected(),
     }
@@ -273,6 +275,143 @@ def parameter_results(cases):
         ],
         "validate_cases": validate_results,
     }
+
+
+def skillconfig_cases():
+    """技能配置字段字典（映射表 / map_type / map_params / 引号检查）的对拍用例：只放输入。"""
+    return {
+        "map_type_cases": [
+            {"mapping": "condition", "value": "wait", "label": "触发条件", "line": 1},
+            {"mapping": "condition", "value": "等待", "label": "触发条件", "line": 2},
+            {"mapping": "condition", "value": "wall", "label": "触发条件", "line": 3},
+            {"mapping": "condition", "value": "受击", "label": "触发条件", "line": 4},
+            {"mapping": "condition", "value": "bogus", "label": "触发条件", "line": 5},
+            {"mapping": "condition", "value": None, "label": "触发条件", "line": 6},
+            {"mapping": "condition", "value": 123, "label": "触发条件", "line": 7},
+            {"mapping": "effect", "value": "heal", "label": "效果", "line": 8},
+            {"mapping": "effect", "value": "伤害", "label": "效果", "line": 9},
+            {"mapping": "effect", "value": "Freeze", "label": "效果", "line": 10},
+            {"mapping": "effect", "value": "bind", "label": "效果", "line": 11},
+            {"mapping": "special", "value": "bind", "label": "特殊效果", "line": 12},
+            {"mapping": "special", "value": "绑定", "label": "特殊效果", "line": 13},
+            {"mapping": "special", "value": "bogus", "label": "特殊效果", "line": 14},
+        ],
+        "map_params_cases": [
+            {"type": "等待", "params": {"time": 4}, "label": "触发条件", "line": 20},
+            {"type": "等待", "params": {"interval": 2.5}, "label": "触发条件", "line": 21},
+            {"type": "等待", "params": {"时间": 4}, "label": "触发条件", "line": 22},
+            {"type": "等待", "params": {"bogus": 1}, "label": "触发条件", "line": 23},
+            {"type": "等待", "params": {}, "label": "触发条件", "line": 24},
+            {"type": "受击", "params": {"chance": 0.5, "max_times": 3},
+             "label": "触发条件", "line": 25},
+            {"type": "接球", "params": {"condition": "after_boost"},
+             "label": "触发条件", "line": 26},
+            {"type": "阵营数量", "params": {"count": 2, "pole": "positive"},
+             "label": "触发条件", "line": 27},
+            {"type": "阵营数量", "params": {"数量": 3, "极": "negative"},
+             "label": "触发条件", "line": 28},
+            {"type": "回复", "params": {"amount": 5, "target": "self"},
+             "label": "效果", "line": 29},
+            {"type": "回复", "params": {"target": "enemy"}, "label": "效果", "line": 30},
+            {"type": "回复", "params": {"target": "nobody"}, "label": "效果", "line": 31},
+            {"type": "伤害", "params": {"amount": 3, "target": "目标", "damage_type": "fire",
+                                        "damage_kind": "attack", "damage_source": "block"},
+             "label": "效果", "line": 32},
+            {"type": "伤害", "params": {"伤害": 4, "伤害类型": "普通伤害",
+                                        "伤害区分": "失去生命", "伤害来源": "其他"},
+             "label": "效果", "line": 33},
+            {"type": "冰冻", "params": {"slow_seconds": 1, "freeze_seconds": 2},
+             "label": "效果", "line": 34},
+            {"type": "冰冻", "params": {"slow_seconds": 1, "冰冻秒数": 3},
+             "label": "效果", "line": 35},
+            {"type": "不存在的类型", "params": {"x": 1}, "label": "效果", "line": 36},
+            {"type": "回复", "params": {"time": 1}, "label": "效果", "line": 37},
+            {"type": "绑定", "params": {"bind": "火焰方块"}, "label": "特殊效果", "line": 38},
+        ],
+        "check_quoted_cases": [
+            {"value": "self", "label": LABEL, "line": 40},
+            {"value": {"__quoted__": "self"}, "label": LABEL, "line": 41},
+            {"value": {"__quoted__": "自己"}, "label": LABEL, "line": 42},
+            {"value": {"__quoted__": ""}, "label": LABEL, "line": 43},
+            {"value": [{"__quoted__": "self"}, {"__quoted__": "自己"}, "target"],
+             "label": "列表", "line": 44},
+            {"value": {"target": {"__quoted__": "self"}, "x": {"__quoted__": "中文"}},
+             "label": "字典", "line": 45},
+            {"value": {"target": {"__quoted__": "self"}, "y": [{"__quoted__": "enemy"}]},
+             "label": "嵌套", "line": 46},
+            {"value": 123, "label": "数字", "line": 47},
+            {"value": [{"__quoted__": "a"}, {"__quoted__": "b"}], "label": "多个", "line": 48},
+        ],
+    }
+
+
+def skillconfig_expected(cases):
+    """用 Python 版 skill_loader 算映射表与三类校验用例的期望结果。"""
+    mappings = {
+        "condition_types": dict(skill_loader.CONDITION_TYPES),
+        "effect_types": dict(skill_loader.EFFECT_TYPES),
+        "special_types": dict(skill_loader.SPECIAL_TYPES),
+        "param_maps": {
+            name: dict(mapping) for name, mapping in skill_loader.PARAM_MAPS.items()
+        },
+        "target_values": dict(skill_loader.TARGET_VALUES),
+        "pole_values": dict(skill_loader.POLE_VALUES),
+        "ball_condition_values": dict(skill_loader.BALL_CONDITION_VALUES),
+        "damage_type_values": dict(skill_loader.DAMAGE_TYPE_VALUES),
+        "damage_kind_values": dict(skill_loader.DAMAGE_KIND_VALUES),
+        "damage_source_values": dict(skill_loader.DAMAGE_SOURCE_VALUES),
+        "numeric_effect_param_keys": sorted(skill_loader.NUMERIC_EFFECT_PARAM_KEYS),
+        "numeric_parameter_types": list(skill_loader.NUMERIC_PARAMETER_TYPES),
+    }
+    mappings_by_name = {
+        "condition": skill_loader.CONDITION_TYPES,
+        "effect": skill_loader.EFFECT_TYPES,
+        "special": skill_loader.SPECIAL_TYPES,
+    }
+
+    map_type_results = []
+    for case in cases["map_type_cases"]:
+        try:
+            result = skill_loader.map_type(
+                case["value"], mappings_by_name[case["mapping"]],
+                case["label"], case["line"])
+            map_type_results.append({"ok": True, "result": result})
+        except skill_loader.ParseError as exc:
+            map_type_results.append({"ok": False, "error_line": exc.line})
+
+    map_params_results = []
+    for case in cases["map_params_cases"]:
+        try:
+            result = skill_loader.map_params(
+                case["type"], case["params"], case["label"], case["line"])
+            map_params_results.append({"ok": True, "params": result})
+        except skill_loader.ParseError as exc:
+            map_params_results.append({"ok": False, "error_line": exc.line})
+
+    check_quoted_results = []
+    for case in cases["check_quoted_cases"]:
+        errors = []
+        skill_loader._check_quoted_values(
+            _decode_skill_value(case["value"]), case["label"], case["line"], errors)
+        check_quoted_results.append({"error_count": len(errors)})
+
+    return {
+        "mappings": mappings,
+        "map_type_cases": map_type_results,
+        "map_params_cases": map_params_results,
+        "check_quoted_cases": check_quoted_results,
+    }
+
+
+def _decode_skill_value(value):
+    """把用例里的值还原成 Python 值：{"__quoted__": 文字} → QuotedString。"""
+    if isinstance(value, dict):
+        if set(value.keys()) == {"__quoted__"}:
+            return skill_loader.QuotedString(value["__quoted__"])
+        return {key: _decode_skill_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_decode_skill_value(item) for item in value]
+    return value
 
 
 def skilltext_cases():
@@ -581,6 +720,14 @@ def main():
 
     parts = []
     for name, items in cases.items():
+        if name == "skillconfig":
+            summary = expected["skillconfig"]
+            parts.append("skillconfig 映射表 {} / 类型 {} / 参数 {} / 引号 {}".format(
+                len(summary["mappings"]),
+                len(summary["map_type_cases"]),
+                len(summary["map_params_cases"]),
+                len(summary["check_quoted_cases"])))
+            continue
         if name == "skilltext":
             parts.append("skilltext 词法 {} / 解析 {}".format(
                 len(items["token_cases"]), len(items["document_cases"])))
