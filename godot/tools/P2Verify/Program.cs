@@ -37,6 +37,9 @@ internal static class Program
         RunFrozenKnockTests();
         RunDeathTests();
         RunConfigFactoryTests();
+        RunStatusTests();
+        RunSkillEngineTests();
+        RunStatusConfigTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -807,6 +810,482 @@ internal static class Program
         CheckTrue(defaultDodge.MaxTimes == dodge.MaxTimes, "默认规则与配置一致：闪避次数");
         CheckClose(defaultDodge.Shield, dodge.Shield, "默认规则与配置一致：闪避护盾");
         CheckClose(defaults.DamageReductions["flame_resist"].Multiplier, flame.Multiplier, "默认规则与配置一致：烈焰倍率");
+    }
+
+    // ------------------------------------------------------------------
+    // 16. P2-3：状态（冰-减速 / 冰冻 / 解冻 / 烧伤 / 充能加成 / 烈焰升级）
+    // ------------------------------------------------------------------
+
+    private static void RunStatusTests()
+    {
+        // ① 第一次冰冻撞击：进入冰-减速，速度 ×0.7，攻击力 -0.2。
+        var world = new BattleWorld();
+        var target = Square("block_1", 200, 300);
+        target.Vx = 100;
+        var freezer = Square("block_1", 0, 0);
+        freezer.SkillIds.Add("apply_freeze");
+        world.Balls.Add(target);
+
+        StatusSystem.ApplyIceStatus(world, target, freezer);
+        CheckTrue(StatusSystem.HasStatus(target, "ice_slow"), "第一次冰冻撞击 → 冰-减速");
+        CheckClose(target.Speed, 70, "冰-减速后速度 ×0.7");
+        CheckClose(
+            StatusSystem.GetStatus(target, "ice_slow")!.GetParam("attack_bonus"),
+            -0.2,
+            "冰-减速的攻击力 -0.2");
+
+        // ② 第二次冰冻撞击：冰-减速 → 冰冻（速度清零，解冻伤害 20 + 0.008×600 = 24.8）。
+        StatusSystem.ApplyIceStatus(world, target, freezer);
+        CheckTrue(StatusSystem.HasStatus(target, "frozen"), "第二次冰冻撞击 → 冰冻");
+        CheckTrue(!StatusSystem.HasStatus(target, "ice_slow"), "转冰冻后冰-减速消失");
+        CheckClose(target.Speed, 0, "冰冻后速度清零");
+        StatusInstance frozen = StatusSystem.GetStatus(target, "frozen")!;
+        CheckClose(frozen.GetParam("thaw_damage"), 24.8, "解冻伤害 = 20 + 0.008×600");
+        CheckClose(frozen.TimeLeft, 3, "冰冻持续 3 秒");
+
+        // ③ 冰-减速到点后把速度大小恢复回去。
+        var slowWorld = new BattleWorld();
+        var slowBall = Square("block_1", 200, 300);
+        slowBall.Vx = 100;
+        slowWorld.Balls.Add(slowBall);
+        StatusSystem.ApplyIceStatus(
+            slowWorld, slowBall, freezer, iceSlowSeconds: 0.1, freezeSeconds: 3);
+        CheckClose(slowBall.Speed, 70, "冰-减速生效时速度 70");
+        for (int i = 0; i < 7; i++)
+        {
+            slowWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckTrue(!StatusSystem.HasStatus(slowBall, "ice_slow"), "冰-减速 0.1 秒后解除");
+        CheckClose(slowBall.Speed, 100, "冰-减速解除后速度恢复到 100");
+
+        // ④ 冰冻倒计时结束：速度恢复、按公式吃解冻伤害。
+        var thawWorld = new BattleWorld { Random = new FixedRandomSource(0.0) };
+        var thawBall = Square("block_1", 200, 300);
+        thawBall.Vx = 100;
+        thawWorld.Balls.Add(thawBall);
+        StatusSystem.DoFreeze(thawWorld, thawBall, 0.5, previousSpeed: 100);
+        for (int i = 0; i < 31; i++)
+        {
+            thawWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckTrue(!StatusSystem.HasStatus(thawBall, "frozen"), "冰冻 0.5 秒后解冻");
+        CheckClose(thawBall.Speed, 100, "解冻后速度恢复到 100");
+        CheckClose(thawBall.Hp, 600 - 24.8, "解冻伤害 24.8");
+
+        // ⑤ 解冻伤害随冻结期间被撞次数增加：每中 1 次加 0.0045×0.9×最大生命。
+        var hitWorld = new BattleWorld();
+        var hitBall = Square("block_1", 200, 300);
+        hitWorld.Balls.Add(hitBall);
+        StatusSystem.SetStatus(
+            hitWorld.Rules,
+            hitBall,
+            "frozen",
+            0.01,
+            new Dictionary<string, double>
+            {
+                ["orig_speed"] = 100,
+                ["thaw_damage"] = 24.8,
+                ["knock_decay_rate"] = 0,
+                ["freeze_hit_count"] = 1,
+                ["frozen_elapsed"] = 0,
+                ["uncap_logged"] = 0,
+            });
+        hitWorld.Step(BattleWorld.FixedDt);
+        CheckClose(hitBall.Hp, 600 - 24.8 - 0.0045 * 0.9 * 600, "解冻伤害随被撞次数增加");
+
+        // ⑥ 烧伤：每 1.2 秒结算一次“等级×2.5”的火焰伤害，层数 -1，层数耗尽后解除。
+        var burnWorld = new BattleWorld();
+        var burnBall = Square("block_1", 200, 300);
+        burnWorld.Balls.Add(burnBall);
+        StatusSystem.ApplyBurn(burnWorld, burnBall, 2, 3);
+        CheckTrue(StatusSystem.HasStatus(burnBall, "burn"), "叠加烧伤成功");
+        StatusInstance burn = StatusSystem.GetStatus(burnBall, "burn")!;
+        CheckClose(burn.GetParam("level"), 2, "烧伤等级 2");
+        CheckClose(burn.GetParam("stacks"), 3, "烧伤层数 3");
+        for (int i = 0; i < 73; i++)
+        {
+            burnWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckClose(burnBall.Hp, 600 - 5, "第一次烧伤结算 2×2.5 = 5");
+        CheckClose(burn.GetParam("stacks"), 2, "烧伤结算后层数 -1");
+        for (int i = 0; i < 150; i++)
+        {
+            burnWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckTrue(!StatusSystem.HasStatus(burnBall, "burn"), "层数耗尽后烧伤解除");
+        CheckClose(burnBall.Hp, 600 - 15, "三次烧伤共掉 15 点");
+
+        // ⑦ 免疫烧伤（immune_burn）：只掉层数、不掉血，第一次结算间隔 1.2 + 1.0 秒。
+        var immuneWorld = new BattleWorld();
+        var immuneBall = Square("block_1", 200, 300);
+        immuneBall.EffectIds.Add("immune_burn");
+        immuneWorld.Balls.Add(immuneBall);
+        StatusSystem.ApplyBurn(immuneWorld, immuneBall, 2, 2);
+        for (int i = 0; i < 140; i++)
+        {
+            immuneWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckClose(immuneBall.Hp, 600, "免疫烧伤不掉血");
+        CheckClose(
+            StatusSystem.GetStatus(immuneBall, "burn")!.GetParam("stacks"),
+            1,
+            "免疫烧伤只掉层数");
+
+        // ⑧ 充能加成（good）：冻住期间暂停计时，解冻后继续走表。
+        var boostWorld = new BattleWorld();
+        var boostBall = Square("block_1", 200, 300);
+        boostWorld.Balls.Add(boostBall);
+        StatusSystem.SetStatus(boostWorld.Rules, boostBall, "charge_boost", 0.1);
+        StatusSystem.DoFreeze(boostWorld, boostBall, 0.5, previousSpeed: 100);
+        for (int i = 0; i < 10; i++)
+        {
+            boostWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckTrue(StatusSystem.HasStatus(boostBall, "charge_boost"), "冻住期间充能加成暂停");
+        for (int i = 0; i < 35; i++)
+        {
+            boostWorld.Step(BattleWorld.FixedDt);
+        }
+
+        CheckTrue(!StatusSystem.HasStatus(boostBall, "charge_boost"), "解冻后充能加成继续计时并到期");
+
+        // ⑨ 烈焰升级三级：等级要求 + 三级各自的效果。
+        var upgradeWorld = new BattleWorld();
+        var upgrader = Square("block_1", 200, 300);
+        upgrader.SkillIds.Add("flame_upgrade");
+        upgrader.Attack = 30;
+        upgrader.Vx = 200;
+        upgradeWorld.Balls.Add(upgrader);
+
+        StatusSystem.ApplyBurn(upgradeWorld, upgrader, 15, 5);
+        CheckTrue(upgrader.FlameUpgradeLevel == 1, "达到 15 级 5 层 → 升到烈焰 1 级");
+        CheckClose(upgrader.CruisingSpeed, 250, "烈焰 1 级巡航速度 +50");
+        CheckClose(upgrader.Hp, 570, "烈焰 1 级失去 30 生命");
+        CheckClose(upgrader.Vx, 250, "烈焰 1 级速度拉到新巡航速度");
+
+        StatusSystem.ApplyBurn(upgradeWorld, upgrader, 20, 10);
+        CheckTrue(upgrader.FlameUpgradeLevel == 2, "达到 20 级 10 层 → 升到烈焰 2 级");
+        CheckClose(upgrader.MaxHp, 660, "烈焰 2 级生命上限 +60");
+        CheckClose(upgrader.Hp, 630, "烈焰 2 级生命 +60");
+        CheckClose(upgrader.Attack, 37.5, "烈焰 2 级攻击力 +7.5");
+
+        StatusSystem.ApplyBurn(upgradeWorld, upgrader, 60, 20);
+        CheckTrue(upgrader.FlameUpgradeLevel == 3, "达到 60 级 20 层 → 升到烈焰 3 级");
+        CheckClose(upgrader.CollisionDamageReduce, 5, "烈焰 3 级碰撞伤害减免 +5");
+        CheckClose(upgrader.BurnHealHp, 10, "烈焰 3 级烧伤回血 +10");
+    }
+
+    // ------------------------------------------------------------------
+    // 17. P2-3：通用技能引擎（等待 / 碰撞 / 被攻击 / 目标筛选 / 碰撞技能）
+    // ------------------------------------------------------------------
+
+    private static void RunSkillEngineTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+
+        // ① 等待 1 秒回复 5 点生命。
+        SkillRule healSkill = MakeSkill("test_heal", "等待", "回复");
+        healSkill.Triggers[0].Parameters["时间"] = 1.0;
+        healSkill.Effects[0].Parameters["回复量"] = 5.0;
+        rules.Skills["test_heal"] = healSkill;
+
+        var world = new BattleWorld { Rules = rules };
+        var healer = Square("block_1", 200, 300);
+        healer.Hp = 500;
+        healer.SkillIds.Add("test_heal");
+        world.Balls.Add(healer);
+        for (int i = 0; i < 61; i++)
+        {
+            world.Step(BattleWorld.FixedDt);
+        }
+
+        CheckClose(healer.Hp, 505, "等待 1 秒的通用技能回复 5 点生命");
+
+        // ② 碰撞（非队友）造成 10 点普通攻击伤害。
+        SkillRule hitSkill = MakeSkill("test_hit", "碰撞", "伤害");
+        hitSkill.Triggers[0].Parameters["目标"] = "非队友";
+        hitSkill.Effects[0].Parameters["伤害"] = 10.0;
+        rules.Skills["test_hit"] = hitSkill;
+
+        var world2 = new BattleWorld { Rules = rules };
+        var attacker = Square("block_1", 100, 300);
+        attacker.Team = "A";
+        attacker.SkillIds.Add("test_hit");
+        var victim = Square("block_1", 500, 300);
+        victim.Team = "B";
+        world2.Balls.Add(attacker);
+        world2.Balls.Add(victim);
+
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(victim.Hp, 590, "碰撞通用技能造成 10 点伤害");
+
+        victim.Team = "A";
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(victim.Hp, 590, "同队不触发“非队友”技能");
+
+        // ③ 目标筛选“队友”：触发条件满足时，效果的目标默认是施术者自己（回复类）。
+        SkillRule allySkill = MakeSkill("test_ally", "碰撞", "回复");
+        allySkill.Triggers[0].Parameters["目标"] = "队友";
+        allySkill.Effects[0].Parameters["回复量"] = 3.0;
+        rules.Skills["test_ally"] = allySkill;
+        attacker.SkillIds.Clear();
+        attacker.SkillIds.Add("test_ally");
+        victim.Hp = 500;
+        attacker.Hp = 600;
+
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(attacker.Hp, 600, "“队友”筛选：非同队不触发");
+        victim.Team = "A";
+        attacker.Hp = 597;
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(attacker.Hp, 600, "“队友”筛选：同队时施术者回复 3 点");
+        CheckClose(victim.Hp, 500, "“队友”筛选：回复效果默认目标是施术者自己");
+
+        // ④ 目标筛选“已冰冻”：只有目标冻住才生效。
+        SkillRule frozenOnly = MakeSkill("test_frozen", "碰撞", "伤害");
+        frozenOnly.Triggers[0].Parameters["目标"] = "已冰冻";
+        frozenOnly.Effects[0].Parameters["伤害"] = 7.0;
+        rules.Skills["test_frozen"] = frozenOnly;
+        attacker.SkillIds.Clear();
+        attacker.SkillIds.Add("test_frozen");
+        victim.Hp = 500;
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(victim.Hp, 500, "“已冰冻”筛选：目标没冻住不触发");
+        StatusSystem.SetStatus(rules, victim, "frozen", 5.0);
+        SkillEngine.RunGenericTrigger(world2, attacker, "碰撞", victim);
+        CheckClose(victim.Hp, 493, "“已冰冻”筛选：目标冻住后造成 7 点伤害");
+
+        // ⑤ 被攻击触发：掉血后自动回复 5 点。
+        SkillRule hurtSkill = MakeSkill("test_hurt", "被攻击", "回复");
+        hurtSkill.Effects[0].Parameters["回复量"] = 5.0;
+        rules.Skills["test_hurt"] = hurtSkill;
+        var hurtBall = Square("block_1", 700, 500);
+        hurtBall.Hp = 500;
+        hurtBall.SkillIds.Add("test_hurt");
+        world2.Balls.Add(hurtBall);
+        DamageSystem.ApplyDamageToBall(
+            world2,
+            hurtBall,
+            10,
+            new DamageContext
+            {
+                Type = DamageType.Normal,
+                Kind = DamageKind.Attack,
+                Source = DamageSource.Block,
+                Attacker = attacker,
+            });
+        CheckClose(hurtBall.Hp, 495, "被攻击触发：掉 10 点后回复 5 点");
+
+        // ⑥ 冰冻限制：技能 polarity 为 good（正面）时，冻住的方块不触发“碰撞”类通用技能。
+        //（没写 polarity 的技能按 bad 处理，冻住时照常触发，对应 Python 的 frozen_blocks_skill。）
+        rules.SkillPolarities["test_hit"] = "good";
+        var frozenCaster = Square("block_1", 0, 300);
+        frozenCaster.Team = "A";
+        frozenCaster.SkillIds.Add("test_hit");
+        victim.Team = "B";
+        victim.Hp = 500;
+        StatusSystem.SetStatus(rules, frozenCaster, "frozen", 5.0);
+        SkillEngine.RunGenericTrigger(world2, frozenCaster, "碰撞", victim);
+        CheckClose(victim.Hp, 500, "冻住的方块不触发碰撞通用技能");
+        rules.SkillPolarities.Remove("test_hit");
+
+        // ⑦ 施加状态效果：碰撞时给目标添加冰冻。
+        SkillRule applyStatusSkill = MakeSkill("test_status", "碰撞", "施加状态");
+        applyStatusSkill.Effects[0].Parameters["状态"] = "frozen";
+        applyStatusSkill.Effects[0].Parameters["秒数"] = 3.0;
+        rules.Skills["test_status"] = applyStatusSkill;
+        var caster2 = Square("block_1", 0, 0);
+        caster2.SkillIds.Add("test_status");
+        var statusVictim = Square("block_1", 0, 0);
+        SkillEngine.RunGenericTrigger(world2, caster2, "碰撞", statusVictim);
+        CheckTrue(StatusSystem.HasStatus(statusVictim, "frozen"), "施加状态效果成功添加冰冻");
+        CheckClose(
+            StatusSystem.GetStatus(statusVictim, "frozen")!.TimeLeft,
+            3,
+            "施加状态的冰冻 3 秒");
+
+        // ⑧ 种火效果：通过回调把坐标交给火焰区系统（P2-4 才真正建区）。
+        SkillRule fireSkill = MakeSkill("test_fire", "碰撞", "种火");
+        rules.Skills["test_fire"] = fireSkill;
+        var fireWorld = new BattleWorld { Rules = rules };
+        double? fireX = null;
+        double? fireY = null;
+        bool? fireFromWall = null;
+        fireWorld.FireZoneSpawner = (ball, x, y, fromWall) =>
+        {
+            fireX = x;
+            fireY = y;
+            fireFromWall = fromWall;
+        };
+        var fireCaster = Square("block_1", 100, 300);
+        fireCaster.SkillIds.Add("test_fire");
+        var fireTarget = Square("block_1", 300, 300);
+        SkillEngine.RunGenericTrigger(fireWorld, fireCaster, "碰撞", fireTarget);
+        CheckTrue(fireX is not null && fireY is not null, "种火效果调用了火焰区回调");
+        CheckClose(fireX ?? double.NaN, 225, "种火坐标 = 双方中心点中点 x");
+        CheckClose(fireY ?? double.NaN, 325, "种火坐标 = 双方中心点中点 y");
+        CheckTrue(fireFromWall == false, "碰撞种火不是撞墙种火");
+
+        // ⑨ 等待间隔 <=0 不触发。
+        SkillRule zeroWait = MakeSkill("test_zero", "等待", "回复");
+        zeroWait.Triggers[0].Parameters["时间"] = 0.0;
+        zeroWait.Effects[0].Parameters["回复量"] = 5.0;
+        rules.Skills["test_zero"] = zeroWait;
+        var zeroBall = Square("block_1", 200, 300);
+        zeroBall.Hp = 500;
+        zeroBall.SkillIds.Add("test_zero");
+        world.Balls.Add(zeroBall);
+        for (int i = 0; i < 61; i++)
+        {
+            world.Step(BattleWorld.FixedDt);
+        }
+
+        CheckClose(zeroBall.Hp, 500, "等待间隔 0 不触发");
+
+        // ⑩ 碰撞技能 apply_freeze：第一次冰-减速、第二次转冰冻（直接调用技能入口）。
+        var freezeWorld = new BattleWorld();
+        var iceCaster = Square("block_1", 100, 300);
+        iceCaster.SkillIds.Add("apply_freeze");
+        iceCaster.Team = "A";
+        var iceTarget = Square("block_1", 140, 300);
+        iceTarget.Team = "B";
+        iceTarget.Vx = 100;
+        freezeWorld.Balls.Add(iceCaster);
+        freezeWorld.Balls.Add(iceTarget);
+        SkillEngine.ApplyCollisionSkill(freezeWorld, target: iceTarget, caster: iceCaster);
+        CheckTrue(StatusSystem.HasStatus(iceTarget, "ice_slow"), "apply_freeze 第一次 → 冰-减速");
+        CheckClose(iceTarget.Speed, 70, "apply_freeze 冰-减速后速度 70");
+        SkillEngine.ApplyCollisionSkill(freezeWorld, target: iceTarget, caster: iceCaster);
+        CheckTrue(StatusSystem.HasStatus(iceTarget, "frozen"), "apply_freeze 第二次 → 冰冻");
+
+        // ⑪ 碰撞技能 apply_burn：给目标叠 2 级 2 层烧伤。
+        var burnCaster = Square("block_1", 0, 0);
+        burnCaster.SkillIds.Add("apply_burn");
+        var burnTarget = Square("block_1", 0, 0);
+        SkillEngine.ApplyCollisionSkill(freezeWorld, target: burnTarget, caster: burnCaster);
+        StatusInstance burn = StatusSystem.GetStatus(burnTarget, "burn")!;
+        CheckClose(burn.GetParam("level"), 2, "apply_burn 目标烧伤等级 2");
+        CheckClose(burn.GetParam("stacks"), 2, "apply_burn 目标烧伤层数 2");
+
+        // ⑫ 物理步里的碰撞接线：同队碰撞不扣血、双方互相叠烧伤；不同队碰撞触发碰撞技能。
+        var sameTeamWorld = new BattleWorld();
+        var memberA = Square("block_1", 100, 300);
+        memberA.Team = "A";
+        memberA.SkillIds.Add("apply_burn");
+        var memberB = Square("block_1", 140, 300);
+        memberB.Team = "A";
+        memberB.SkillIds.Add("apply_burn");
+        sameTeamWorld.Balls.Add(memberA);
+        sameTeamWorld.Balls.Add(memberB);
+        sameTeamWorld.Step(BattleWorld.FixedDt);
+        CheckClose(memberA.Hp, 600, "同队碰撞不扣血（A 侧）");
+        CheckClose(memberB.Hp, 600, "同队碰撞不扣血（B 侧）");
+        StatusInstance burnA = StatusSystem.GetStatus(memberA, "burn")!;
+        CheckClose(burnA.GetParam("level"), 3, "同队碰撞互叠烧伤：等级 1+2 = 3");
+        CheckClose(burnA.GetParam("stacks"), 4, "同队碰撞互叠烧伤：层数 2+2 = 4");
+
+        var enemyWorld = new BattleWorld();
+        var enemyA = Square("block_1", 100, 300);
+        enemyA.Team = "A";
+        enemyA.SkillIds.Add("apply_freeze");
+        var enemyB = Square("block_1", 140, 300);
+        enemyB.Team = "B";
+        enemyB.Vx = 100;
+        enemyA.Vx = 100;
+        enemyWorld.Balls.Add(enemyA);
+        enemyWorld.Balls.Add(enemyB);
+        enemyWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(StatusSystem.HasStatus(enemyB, "ice_slow"), "不同队碰撞触发 apply_freeze（冰-减速）");
+        CheckClose(enemyB.Speed, 70, "碰撞触发冰冻后目标速度 70");
+
+        var burnWorld2 = new BattleWorld();
+        var enemyBurnA = Square("block_1", 100, 300);
+        enemyBurnA.Team = "A";
+        enemyBurnA.SkillIds.Add("apply_burn");
+        var enemyBurnB = Square("block_1", 140, 300);
+        enemyBurnB.Team = "B";
+        enemyBurnA.Vx = 100;
+        enemyBurnB.Vx = 100;
+        burnWorld2.Balls.Add(enemyBurnA);
+        burnWorld2.Balls.Add(enemyBurnB);
+        burnWorld2.Step(BattleWorld.FixedDt);
+        StatusInstance burnB = StatusSystem.GetStatus(enemyBurnB, "burn")!;
+        CheckClose(burnB.GetParam("level"), 2, "不同队碰撞触发 apply_burn：目标等级 2");
+        CheckClose(burnB.GetParam("stacks"), 2, "不同队碰撞触发 apply_burn：目标层数 2");
+        CheckClose(
+            StatusSystem.GetStatus(enemyBurnA, "burn")!.GetParam("level"),
+            1,
+            "火方块撞人时自己叠 1 级烧伤");
+    }
+
+    // ------------------------------------------------------------------
+    // 18. P2-3：从 config.json 读出状态 / 技能 / 烈焰升级规则
+    // ------------------------------------------------------------------
+
+    private static void RunStatusConfigTests()
+    {
+        string? configPath = FindConfigPath();
+        if (configPath is null)
+        {
+            _failures.Add("找不到 godot/assets/data/config.json，无法验证配置 → 状态/技能规则");
+            return;
+        }
+
+        // 走真实启动链路：config.json → GameDataLoader（合并 技能配置.txt / 技能说明配置.txt）→ 战斗规则。
+        string repoRoot = Path.GetFullPath(
+            Path.Combine(Path.GetDirectoryName(configPath)!, "..", "..", ".."));
+        GameDataResult gameData = GameDataLoader.LoadFromFiles(
+            configPath,
+            Path.Combine(repoRoot, "技能配置.txt"),
+            Path.Combine(repoRoot, "技能说明配置.txt"));
+        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
+        BattleRules defaults = BattleRules.CreateDefault();
+
+        CheckTrue(rules.StatusPolarities.Count == 4, "配置里读出 4 个状态");
+        CheckTrue(rules.StatusPolarities["frozen"] == "bad", "冰冻是负面状态");
+        CheckTrue(rules.StatusPolarities["charge_boost"] == "good", "充能加成是正面状态");
+        CheckClose(rules.Frozen.ThawDamageBase, 20, "解冻基础伤害 20");
+        CheckClose(rules.Frozen.ThawDamageHitRatio, 0.0045, "解冻每撞伤害比例 0.0045");
+        CheckClose(rules.Frozen.ThawDamageUncapSeconds, 45, "解冻伤害 45 秒后不再封顶");
+        CheckClose(rules.Burn.TickInterval, 1.2, "烧伤结算间隔 1.2 秒");
+        CheckClose(rules.Burn.Coef, 2.5, "烧伤伤害系数 2.5");
+        CheckClose(rules.IceSlow.SlowRatio, 0.3, "冰-减速 0.3");
+        CheckTrue(rules.FlameUpgradeLevels.Count == 3, "配置里读出 3 级烈焰升级");
+        CheckClose(rules.FlameUpgradeLevels[0].NeedsLevel, 15, "烈焰 1 级要求烧伤等级 15");
+        CheckClose(rules.FlameUpgradeLevels[1].AttackBonus, 7.5, "烈焰 2 级攻击力 +7.5");
+        CheckClose(rules.FlameUpgradeLevels[2].BurnHealHp, 10, "烈焰 3 级烧伤回血 10");
+        CheckTrue(rules.Skills.Count == 16, "配置里读出 16 个技能（15 内置 + 1 自定义）");
+        CheckTrue(rules.BuiltinSkillIds.Count == 15, "内置技能 15 个");
+        CheckTrue(
+            rules.Skills["apply_freeze"].Triggers.Count == 1 &&
+            rules.Skills["apply_freeze"].Triggers[0].Type == "碰撞",
+            "内置 apply_freeze 的触发条件是碰撞");
+        CheckClose(
+            rules.Frozen.ThawDamageBase,
+            defaults.Frozen.ThawDamageBase,
+            "默认规则与配置一致：解冻伤害");
+        CheckClose(
+            rules.Burn.TickInterval,
+            defaults.Burn.TickInterval,
+            "默认规则与配置一致：烧伤间隔");
+        CheckTrue(
+            defaults.FlameUpgradeLevels.Count == rules.FlameUpgradeLevels.Count,
+            "默认规则与配置一致：烈焰升级级数");
+    }
+
+    /// <summary>构造一条“触发条件 + 效果”的最小通用技能（测试用）。</summary>
+    private static SkillRule MakeSkill(string id, string triggerType, string effectType)
+    {
+        var skill = new SkillRule { Id = id };
+        skill.Triggers.Add(new TriggerRule { Type = triggerType });
+        skill.Effects.Add(new EffectRule { Type = effectType });
+        return skill;
     }
 
     /// <summary>测试工程在 godot/tools/P2Verify/bin/... 下运行：往上 5 层就是 godot 目录。</summary>

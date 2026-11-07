@@ -137,6 +137,59 @@ public sealed class BattleRules
     /// <summary>带 shield_blocks_all 的效果 id：护盾也挡“失去生命 / 生命减少”类伤害。</summary>
     public HashSet<string> ShieldBlocksAllEffects { get; } = new(StringComparer.Ordinal);
 
+    // ---- P2-3（状态与通用技能引擎）接进来的规则 ----
+
+    /// <summary>冰冻状态的数值规则。</summary>
+    public FrozenRule Frozen { get; init; } = new();
+
+    /// <summary>冰-减速状态的数值规则。</summary>
+    public IceSlowRule IceSlow { get; init; } = new();
+
+    /// <summary>烧伤状态的数值规则。</summary>
+    public BurnRule Burn { get; init; } = new();
+
+    /// <summary>状态 id → 正负面（bad / good / delay）。</summary>
+    public Dictionary<string, string> StatusPolarities { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>状态 id → 中文显示名（buff 栏 / 日志用）。</summary>
+    public Dictionary<string, string> StatusDisplayNames { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>技能 id → 正负面（没有写 polarity 的技能按 bad 处理）。</summary>
+    public Dictionary<string, string> SkillPolarities { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>技能 id → 技能定义（含内置技能与技能配置.txt 里的通用技能）。</summary>
+    public Dictionary<string, SkillRule> Skills { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>内置技能 id 集合：这些技能有专门实现，不参与通用引擎。</summary>
+    public HashSet<string> BuiltinSkillIds { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>烈焰升级各级要求与效果。</summary>
+    public List<FlameUpgradeLevel> FlameUpgradeLevels { get; } = new();
+
+    /// <summary>特殊效果 id → 数字参数（例如 immune_burn 的 burn_tick_extra = 1.0）。</summary>
+    public Dictionary<string, Dictionary<string, double>> EffectNumbers { get; } =
+        new(StringComparer.Ordinal);
+
+    /// <summary>取特殊效果的数字参数（没有就回退 default）。</summary>
+    public double GetEffectNumber(string effectId, string key, double fallback)
+    {
+        if (EffectNumbers.TryGetValue(effectId, out Dictionary<string, double>? numbers) &&
+            numbers.TryGetValue(key, out double value))
+        {
+            return value;
+        }
+
+        return fallback;
+    }
+
+    /// <summary>取状态的正负面；没登记时按 bad（负面）处理。</summary>
+    public string StatusPolarity(string statusId)
+        => StatusPolarities.TryGetValue(statusId, out string? value) ? value : "bad";
+
+    /// <summary>取技能的正负面；没登记时按 bad（负面）处理。</summary>
+    public string SkillPolarity(string skillId)
+        => SkillPolarities.TryGetValue(skillId, out string? value) ? value : "bad";
+
     /// <summary>
     /// 不读配置文件时的默认规则（数值与 config.py 的出厂值一致），
     /// 测试和“还没接配置”的场景用它。
@@ -156,7 +209,97 @@ public sealed class BattleRules
             DamageTypes = new[] { DamageType.Fire },
             Multiplier = 0.8,
         };
+
+        // ---- P2-3：状态与技能引擎的出厂默认值（与 config.py 一致）----
+        rules.StatusPolarities["ice_slow"] = "bad";
+        rules.StatusPolarities["frozen"] = "bad";
+        rules.StatusPolarities["burn"] = "bad";
+        rules.StatusPolarities["charge_boost"] = "good";
+        rules.StatusDisplayNames["ice_slow"] = "冰-减速";
+        rules.StatusDisplayNames["frozen"] = "冰冻";
+        rules.StatusDisplayNames["burn"] = "烧伤";
+        rules.StatusDisplayNames["charge_boost"] = "充能加成";
+
+        rules.EffectNumbers["immune_burn"] = new Dictionary<string, double>
+        {
+            ["burn_tick_extra"] = 1.0,
+        };
+
+        foreach (string id in new[]
+                 {
+                     "apply_freeze", "extend_freeze", "apply_burn", "plant_fire",
+                     "flame_upgrade", "spawn_electrode", "produce_charge", "dodge_charge",
+                     "grow_positive", "faction_hp_bonus_positive", "charge_positive",
+                     "charge_boost", "shoot_electric_ball", "charge_negative",
+                     "faction_hp_bonus_negative",
+                 })
+        {
+            rules.BuiltinSkillIds.Add(id);
+        }
+
+        rules.SkillPolarities["apply_freeze"] = "bad";
+        rules.SkillPolarities["extend_freeze"] = "bad";
+        rules.SkillPolarities["apply_burn"] = "bad";
+        rules.SkillPolarities["plant_fire"] = "bad";
+        rules.SkillPolarities["dodge_charge"] = "bad";
+
+        rules.Skills["apply_freeze"] = MakeDefaultSkill(
+            "apply_freeze", true, "碰撞",
+            ("冰冻", new Dictionary<string, object?> { ["减速秒数"] = 5.0, ["冰冻秒数"] = 3.0 }));
+        rules.Skills["extend_freeze"] = MakeDefaultSkill(
+            "extend_freeze", true, "碰撞",
+            ("延长冰冻", new Dictionary<string, object?> { ["延长秒数"] = 0.5 }));
+        rules.Skills["apply_burn"] = MakeDefaultSkill(
+            "apply_burn", true, "碰撞",
+            ("烧伤", new Dictionary<string, object?>
+            {
+                ["目标等级"] = 2.0, ["目标层数"] = 2.0, ["自己等级"] = 0.0, ["自己层数"] = 2.0,
+            }));
+        rules.Skills["plant_fire"] = MakeDefaultSkill(
+            "plant_fire", true, "碰撞",
+            ("种火", new Dictionary<string, object?>
+            {
+                ["进入等级"] = 1.0, ["进入层数"] = 0.0, ["大小比例"] = 0.8,
+                ["持续时间"] = 4.8, ["撞墙半径倍数"] = 2.5, ["撞墙持续时间倍数"] = 1.5,
+            }));
+        rules.Skills["flame_upgrade"] = MakeDefaultSkill("flame_upgrade", true, "烧伤达标");
+
+        rules.FlameUpgradeLevels.Add(new FlameUpgradeLevel
+        {
+            NeedsLevel = 15.0, NeedsStacks = 5.0, SpeedBonus = 50.0, HpCost = 30.0,
+        });
+        rules.FlameUpgradeLevels.Add(new FlameUpgradeLevel
+        {
+            NeedsLevel = 20.0, NeedsStacks = 10.0, MaxHpBonus = 60.0, HpBonus = 60.0, AttackBonus = 7.5,
+        });
+        rules.FlameUpgradeLevels.Add(new FlameUpgradeLevel
+        {
+            NeedsLevel = 60.0, NeedsStacks = 20.0, CollisionDamageReduce = 5.0, BurnHealHp = 10.0,
+        });
         return rules;
+    }
+
+    /// <summary>造一条只填一个触发条件 / 一个效果的默认技能定义（给 CreateDefault 用）。</summary>
+    private static SkillRule MakeDefaultSkill(
+        string id,
+        bool isBuiltin,
+        string triggerType,
+        params (string EffectType, Dictionary<string, object?> Parameters)[] effects)
+    {
+        var skill = new SkillRule { Id = id, IsBuiltin = isBuiltin };
+        skill.Triggers.Add(new TriggerRule { Type = triggerType });
+        foreach ((string effectType, Dictionary<string, object?> parameters) in effects)
+        {
+            var effect = new EffectRule { Type = effectType };
+            foreach (KeyValuePair<string, object?> pair in parameters)
+            {
+                effect.Parameters[pair.Key] = pair.Value;
+            }
+
+            skill.Effects.Add(effect);
+        }
+
+        return skill;
     }
 }
 
@@ -446,6 +589,14 @@ public static class DamageSystem
         }
 
         double hpLost = Math.Max(0.0, hpBefore - target.Hp);
+
+        // ⑦ 掉血触发：通知身上带“被攻击 / 失去生命 / 生命减少”触发条件的通用技能。
+        // 三个条件各自触发一次；同一次掉血可能同时满足多个（例：方块攻击既算被攻击、也算生命减少）。
+        bool attacked = context.Source == DamageSource.Block && kind == DamageKind.Attack;
+        bool loseLife = kind == DamageKind.LoseLife && hpLost > 0.0;
+        bool lifeReduced = hpLost > 0.0;
+        world.NotifyDamageTriggers(target, attacked, loseLife, lifeReduced, context.Attacker);
+
         return new DamageResult
         {
             Remaining = remaining,

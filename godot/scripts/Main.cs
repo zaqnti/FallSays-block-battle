@@ -64,6 +64,11 @@ public partial class Main : Node2D
                 $"减伤效果 {rules.DamageReductions.Count} 个 / " +
                 $"护盾类效果 {rules.ShieldBlocksAllEffects.Count} 个 / " +
                 $"背面撞击 ×{rules.BackHitFactor}");
+            GD.Print(
+                $"[P2] 状态与技能规则：状态 {rules.StatusPolarities.Count} 个 / " +
+                $"技能 {rules.Skills.Count} 个（内置 {rules.BuiltinSkillIds.Count} 个）/ " +
+                $"烈焰升级 {rules.FlameUpgradeLevels.Count} 级 / " +
+                $"冰冻解冻伤害 {rules.Frozen.ThawDamageBase}+{rules.Frozen.ThawDamageRatio}×最大生命");
 
             // 配置写错时不中断启动，但要逐条打出来（Python 版会把错误显示在界面上）。
             foreach (string error in result.Errors)

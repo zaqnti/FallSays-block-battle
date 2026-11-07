@@ -113,6 +113,32 @@ public sealed class BallState
     /// <summary>数值加成记录：数值 id（attack / collision_damage…）→ 加成。</summary>
     public Dictionary<string, ValueBonus> ValueBonuses { get; } = new(System.StringComparer.Ordinal);
 
+    // ---- 以下字段 P2-3（状态与通用技能引擎）接入。----
+
+    /// <summary>当前状态：状态 id → 状态实例（含剩余秒数与运行时参数）。</summary>
+    public Dictionary<string, StatusInstance> Statuses { get; } = new(System.StringComparer.Ordinal);
+
+    /// <summary>通用技能的“等待”计时器：键 = 技能 id # 触发条件下标。</summary>
+    public Dictionary<string, double> SkillTimers { get; } = new(System.StringComparer.Ordinal);
+
+    /// <summary>冰冻期间记下的“解冻时补做一次”账本（burn_tick / flame_upgrade / charge_heal）。</summary>
+    public List<string> PendingEffects { get; } = new();
+
+    /// <summary>冰冻期间没施展出来的碰撞技能（解冻时补做）。</summary>
+    public List<PendingSkill> PendingSkills { get; } = new();
+
+    /// <summary>冻住期间攒下的回血（解冻后一次性补上）。</summary>
+    public double PendingHealHp { get; set; }
+
+    /// <summary>冻住期间攒下的“充满次数”（P2-4 充能系统接入后使用）。</summary>
+    public int PendingFullCount { get; set; }
+
+    /// <summary>烈焰升级已完成的次数（0 = 还没升级过）。</summary>
+    public int FlameUpgradeLevel { get; set; }
+
+    /// <summary>烧伤层数每次 -1 时回复的生命（第 3 次烈焰升级获得）。</summary>
+    public double BurnHealHp { get; set; }
+
     /// <summary>是否有某个技能。</summary>
     public bool HasSkill(string skillId) => SkillIds.Contains(skillId);
 

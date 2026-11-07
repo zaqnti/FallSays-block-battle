@@ -69,6 +69,17 @@ public sealed class BattleWorld
     /// <summary>场上的方块列表（顺序就是创建顺序；生命 ≤0 的方块会在每一步末尾移除）。</summary>
     public List<BallState> Balls { get; } = new();
 
+    /// <summary>
+    /// “种下地面火焰区”的回调（P2-4 火焰区系统接入后由它实现）。
+    /// 参数：施术者、圆心 x、圆心 y、是否撞墙种下（撞墙的火焰区更大更久）。
+    /// </summary>
+    public Action<BallState, double, double, bool>? FireZoneSpawner { get; set; }
+
+    /// <summary>掉血触发的嵌套层数：防止“受伤→打回去→再受伤”无限循环（最多 3 层）。</summary>
+    private int _damageTriggerDepth;
+
+    private const int MaxDamageTriggerDepth = 3;
+
     // 碰撞状态：上一步这一对是否叠在一起（P2-1 只记录，供 P2-2 判断“刚撞上”用）。
     // 用 (方块, 方块) 元组做键：BallState 是引用类型，默认按引用比较，正合适。
     private readonly Dictionary<(BallState A, BallState B), bool> _colliding = new();
@@ -76,12 +87,55 @@ public sealed class BattleWorld
     // 贴墙状态：上一步这个方块是否贴着墙（用来判断“刚刚贴上墙”，只偏转一次）。
     private readonly Dictionary<BallState, bool> _wallTouching = new();
 
+    /// <summary>
+    /// 伤害结算完后的掉血触发入口（由 DamageSystem 调用）：
+    /// 通知身上带“被攻击 / 失去生命 / 生命减少”通用技能的方块。
+    /// 连锁最多 3 层，超过就只结算伤害、不再触发技能。
+    /// </summary>
+    public void NotifyDamageTriggers(
+        BallState ball,
+        bool attacked,
+        bool loseLife,
+        bool lifeReduced,
+        BallState? attacker)
+    {
+        if (_damageTriggerDepth >= MaxDamageTriggerDepth)
+        {
+            return;
+        }
+
+        _damageTriggerDepth += 1;
+        try
+        {
+            if (attacked)
+            {
+                SkillEngine.RunGenericTrigger(this, ball, "被攻击", attacker);
+            }
+
+            if (loseLife)
+            {
+                SkillEngine.RunGenericTrigger(this, ball, "失去生命", attacker);
+            }
+
+            if (lifeReduced)
+            {
+                SkillEngine.RunGenericTrigger(this, ball, "生命减少", attacker);
+            }
+        }
+        finally
+        {
+            _damageTriggerDepth -= 1;
+        }
+    }
+
     /// <summary>推进一步物理（dt 一般传 FixedDt）。</summary>
     public void Step(double dt)
     {
-        // 1. 逐方块：移动 + 撞墙。
+        // 1. 逐方块：状态计时（等待技能 / 冰冻 / 冰-减速 / 充能加成 / 烧伤）→ 移动 + 撞墙。
         foreach (var ball in Balls)
         {
+            SkillEngine.UpdateGenericWait(this, ball, dt);
+            StatusSystem.Tick(this, ball, dt);
             UpdateMovementAndWalls(ball, dt);
         }
 
@@ -162,6 +216,10 @@ public sealed class BattleWorld
         double bottom = ball.Y + ball.HitboxHeight;
 
         bool touching = false;
+        bool hitLeft = false;
+        bool hitRight = false;
+        bool hitTop = false;
+        bool hitBottom = false;
 
         // 左墙：撞上就钉在 x = 活动范围.left，vx 取反。
         if (left <= Area.Left)
@@ -169,6 +227,7 @@ public sealed class BattleWorld
             ball.X = Area.Left;
             ball.Vx = -ball.Vx;
             touching = true;
+            hitLeft = true;
         }
         // 右墙：撞上就钉在 x = 活动范围.right - 宽度，vx 取反。
         else if (right >= Area.Right)
@@ -176,6 +235,7 @@ public sealed class BattleWorld
             ball.X = Area.Right - ball.HitboxWidth;
             ball.Vx = -ball.Vx;
             touching = true;
+            hitRight = true;
         }
 
         // 上墙：撞上就钉在 y = 活动范围.top，vy 取反。
@@ -184,6 +244,7 @@ public sealed class BattleWorld
             ball.Y = Area.Top;
             ball.Vy = -ball.Vy;
             touching = true;
+            hitTop = true;
         }
         // 下墙：撞上就钉在 y = 活动范围.bottom - 高度，vy 取反。
         else if (bottom >= Area.Bottom)
@@ -191,14 +252,53 @@ public sealed class BattleWorld
             ball.Y = Area.Bottom - ball.HitboxHeight;
             ball.Vy = -ball.Vy;
             touching = true;
+            hitBottom = true;
         }
 
-        // 只有“刚刚贴上墙”那一步才偏转，避免贴墙期间被反复偏转。
+        // 只有“刚刚贴上墙”那一步才偏转 / 种火 / 触发“撞墙”技能，避免贴墙期间反复触发。
         bool wasTouching = _wallTouching.TryGetValue(ball, out bool previous) && previous;
         if (touching && !wasTouching)
         {
             NudgeAxisAlignedDirection(ball);
+
+            // 接触点：撞到哪面墙就把圆心钉到墙边（对应 Python 版种火的圆心算法）。
+            double contactX = ball.CenterX;
+            double contactY = ball.CenterY;
+            if (hitLeft)
+            {
+                contactX = Area.Left;
+            }
+            else if (hitRight)
+            {
+                contactX = Area.Right;
+            }
+
+            if (hitTop)
+            {
+                contactY = Area.Top;
+            }
+            else if (hitBottom)
+            {
+                contactY = Area.Bottom;
+            }
+
+            // 种火技能：撞墙时在接触点种下一团更大的火焰区（P2-4 接火焰区系统）。
+            if (FireZoneSpawner is not null &&
+                ball.HasSkill("plant_fire") &&
+                !StatusSystem.FrozenBlocksSkill(Rules, ball, "plant_fire"))
+            {
+                FireZoneSpawner(ball, contactX, contactY, true);
+            }
+
+            // 通用技能的“撞墙”触发条件。
+            SkillEngine.RunGenericTrigger(
+                this,
+                ball,
+                "撞墙",
+                null,
+                new EffectContext { X = contactX, Y = contactY });
         }
+
         _wallTouching[ball] = touching;
     }
 
@@ -274,13 +374,22 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 一对方块“刚撞上”时的结算（对应 Python 版 step_physics 的 contact 分支）：
-    /// 先处理“冻住的方块被撞”的速度反弹，再给非同队双方各结算一次碰撞伤害。
-    /// 同队方块只做物理推挤，不扣血。
+    /// 一对方块“刚撞上”时的结算（对应 Python 版 step_physics 的 contact 分支），顺序固定：
+    ///   ① 双方“自己是火做的”先给自己叠烧伤；
+    ///   ② 冻住的方块被撞：速度反弹 / 被撞飞；
+    ///   ③ 同队：只互叠烧伤（火方块）后返回，不扣血、不施展碰撞技能；
+    ///   ④ 双方各结算一次碰撞伤害（可能被闪避）；
+    ///   ⑤ 冰冻延长（extend_freeze）；
+    ///   ⑥ 碰撞技能（apply_freeze / apply_burn / plant_fire）；
+    ///   ⑦ “碰撞”通用技能触发（闪避成功的一方不挨对方的技能）。
     /// </summary>
     private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
     {
-        // 冰冻被撞：冻住的一方被撞开（速度按 freeze_knock_ratio 缩放），
+        // ① 火方块撞到任何方块时，自己也跟着烧起来（同队也烧自己，撞墙不算）。
+        ApplySelfBurn(a);
+        ApplySelfBurn(b);
+
+        // ② 冰冻被撞：冻住的一方被撞开（速度按 freeze_knock_ratio 缩放），
         // 撞它的一方原速反弹。这条规则在同队 / 不同队都生效。
         if (a.Frozen && !b.Frozen)
         {
@@ -300,18 +409,114 @@ public sealed class BattleWorld
         bool sameTeam = a.Team is not null && a.Team == b.Team;
         if (sameTeam)
         {
-            return; // 同队不互伤（P2-3 再接“同队碰撞也叠烧伤”的细节）
+            // ③ 同队火方块互相撞：不掉血，但双方互相叠烧伤（各自只看自己是否被冻住）。
+            SkillRule? sameTeamBurnA = SkillParams.GetSkill(Rules, a, "apply_burn");
+            SkillRule? sameTeamBurnB = SkillParams.GetSkill(Rules, b, "apply_burn");
+            if (sameTeamBurnA is not null && sameTeamBurnB is not null)
+            {
+                if (!StatusSystem.FrozenBlocksSkill(Rules, a, "apply_burn"))
+                {
+                    StatusSystem.ApplyBurn(
+                        this,
+                        b,
+                        SkillParams.EffectNumber(sameTeamBurnA, "烧伤", "目标等级", 2.0),
+                        SkillParams.EffectNumber(sameTeamBurnA, "烧伤", "目标层数", 2.0));
+                }
+
+                if (!StatusSystem.FrozenBlocksSkill(Rules, b, "apply_burn"))
+                {
+                    StatusSystem.ApplyBurn(
+                        this,
+                        a,
+                        SkillParams.EffectNumber(sameTeamBurnB, "烧伤", "目标等级", 2.0),
+                        SkillParams.EffectNumber(sameTeamBurnB, "烧伤", "目标层数", 2.0));
+                }
+            }
+
+            return;
         }
 
-        // 双方各结算一次：谁打谁用各自的碰撞前速度。
-        ApplyCollisionDamage(target: a, attacker: b, attackerVx0: bVx0, attackerVy0: bVy0);
-        ApplyCollisionDamage(target: b, attacker: a, attackerVx0: aVx0, attackerVy0: aVy0);
+        // ④ 双方各结算一次：谁打谁用各自的碰撞前速度。
+        DamageResult aResult = ApplyCollisionDamage(target: a, attacker: b, attackerVx0: bVx0, attackerVy0: bVy0);
+        DamageResult bResult = ApplyCollisionDamage(target: b, attacker: a, attackerVx0: aVx0, attackerVy0: aVy0);
+
+        // ⑤ 冰冻延长：拥有 extend_freeze 的方块撞到被冻住的目标时，延长冰冻并记一次“被撞”。
+        // 被冻住的一方闪避了这一撞 → 不延长（用户要求：闪避不触发别人的技能）。
+        SkillRule? extendA = SkillParams.GetSkill(Rules, a, "extend_freeze");
+        SkillRule? extendB = SkillParams.GetSkill(Rules, b, "extend_freeze");
+        if (extendA is not null &&
+            StatusSystem.HasStatus(b, "frozen") &&
+            !bResult.Dodged &&
+            !StatusSystem.FrozenBlocksSkill(Rules, a, "extend_freeze"))
+        {
+            StatusInstance? bFrozen = StatusSystem.GetStatus(b, "frozen");
+            if (bFrozen is not null)
+            {
+                bFrozen.TimeLeft += SkillParams.EffectNumber(extendA, "延长冰冻", "延长秒数", 0.5);
+                bFrozen.SetParam("freeze_hit_count", bFrozen.GetParam("freeze_hit_count") + 1.0);
+            }
+        }
+        else if (extendB is not null &&
+                 StatusSystem.HasStatus(a, "frozen") &&
+                 !aResult.Dodged &&
+                 !StatusSystem.FrozenBlocksSkill(Rules, b, "extend_freeze"))
+        {
+            StatusInstance? aFrozen = StatusSystem.GetStatus(a, "frozen");
+            if (aFrozen is not null)
+            {
+                aFrozen.TimeLeft += SkillParams.EffectNumber(extendB, "延长冰冻", "延长秒数", 0.5);
+                aFrozen.SetParam("freeze_hit_count", aFrozen.GetParam("freeze_hit_count") + 1.0);
+            }
+        }
+
+        // ⑥ 碰撞技能：闪避成功的一方不挨对方的技能（被护盾吃掉伤害不算闪避，照常生效）。
+        if (SkillEngine.HasCollisionSkill(this, a) && !bResult.Dodged)
+        {
+            SkillEngine.ApplyCollisionSkill(this, target: b, caster: a);
+        }
+
+        if (SkillEngine.HasCollisionSkill(this, b) && !aResult.Dodged)
+        {
+            SkillEngine.ApplyCollisionSkill(this, target: a, caster: b);
+        }
+
+        // ⑦ 通用技能的“碰撞”触发条件：闪避成功的一方不挨对方的技能。
+        if (!bResult.Dodged)
+        {
+            SkillEngine.RunGenericTrigger(this, a, "碰撞", b);
+        }
+
+        if (!aResult.Dodged)
+        {
+            SkillEngine.RunGenericTrigger(this, b, "碰撞", a);
+        }
+    }
+
+    /// <summary>火方块撞到东西时给自己叠烧伤（自己烧自己，同队也烧）。</summary>
+    private void ApplySelfBurn(BallState ball)
+    {
+        SkillRule? burnSkill = SkillParams.GetSkill(Rules, ball, "apply_burn");
+        if (burnSkill is null || StatusSystem.FrozenBlocksSkill(Rules, ball, "apply_burn"))
+        {
+            return;
+        }
+
+        StatusSystem.ApplyBurn(
+            this,
+            ball,
+            SkillParams.EffectNumber(burnSkill, "烧伤", "自己等级", 0.0),
+            SkillParams.EffectNumber(burnSkill, "烧伤", "自己层数", 2.0));
     }
 
     /// <summary>
     /// 一个方块被另一个方块撞到的伤害结算（含冰冻加成、碰撞伤害减免、伤害类型）。
+    /// 返回本次结算结果（是否被闪避，供碰撞技能 / 通用触发判断）。
     /// </summary>
-    private void ApplyCollisionDamage(BallState target, BallState attacker, double attackerVx0, double attackerVy0)
+    private DamageResult ApplyCollisionDamage(
+        BallState target,
+        BallState attacker,
+        double attackerVx0,
+        double attackerVy0)
     {
         // 冻住的方块被撞：对方这次碰撞会多造成 freeze_hit_damage 点伤害。
         double freezeBonus = target.Frozen && !attacker.Frozen ? Rules.FrozenFreezeHitDamage : 0.0;
@@ -330,7 +535,7 @@ public sealed class BattleWorld
             ExtraDamage = collideExtra,
         };
 
-        DamageSystem.ApplyDamageToBall(this, target, collideDamage, context);
+        return DamageSystem.ApplyDamageToBall(this, target, collideDamage, context);
     }
 
     /// <summary>正方形对正方形的碰撞：返回这一步是否叠在一起。</summary>

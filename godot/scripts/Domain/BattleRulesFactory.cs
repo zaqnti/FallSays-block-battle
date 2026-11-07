@@ -30,11 +30,241 @@ public static class BattleRulesFactory
             ChargeBoostSpeedBonus = ReadStatusDouble(data, "charge_boost", "speed_bonus", 10.0),
             IceSlowAttackBonus = -ReadStatusDouble(data, "ice_slow", "attack_reduce_ratio", 0.2),
             SpeedReturnRate = ReadConstantDouble(data, "SPEED_RETURN_RATE", 3.0),
+            Frozen = BuildFrozenRule(data),
+            IceSlow = BuildIceSlowRule(data),
+            Burn = BuildBurnRule(data),
         };
 
+        BuildStatusRules(data, rules);
+        BuildSkillRules(data, rules);
+        BuildFlameUpgradeLevels(data, rules);
+        BuildEffectNumbers(data, rules);
         BuildDodgeChargeRules(data, rules);
         BuildDamageReductionRules(data, rules);
         return rules;
+    }
+
+    // ------------------------------------------------------------------
+    // 状态数值（frozen / ice_slow / burn）
+    // ------------------------------------------------------------------
+
+    private static FrozenRule BuildFrozenRule(ConfigData data)
+    {
+        return new FrozenRule
+        {
+            ThawDamageBase = ReadStatusDouble(data, "frozen", "thaw_damage_base", 20.0),
+            ThawDamageRatio = ReadStatusDouble(data, "frozen", "thaw_damage_ratio", 0.008),
+            FreezeHitDamage = ReadStatusDouble(data, "frozen", "freeze_hit_damage", 5.0),
+            FreezeKnockRatio = ReadStatusDouble(data, "frozen", "freeze_knock_ratio", 0.6),
+            FreezeKnockDecay = ReadStatusDouble(data, "frozen", "freeze_knock_decay", 5.0),
+            ThawDamageHitRatio = ReadStatusDouble(data, "frozen", "thaw_damage_hit_ratio", 0.0045),
+            ThawDamageHitRatioMultiplier =
+                ReadStatusDouble(data, "frozen", "thaw_damage_hit_ratio_multiplier", 0.9),
+            ThawDamageHitRatioCap = ReadStatusDouble(data, "frozen", "thaw_damage_hit_ratio_cap", 0.20),
+            ThawDamageHitRatioOverCapMultiplier =
+                ReadStatusDouble(data, "frozen", "thaw_damage_hit_ratio_over_cap_multiplier", 0.5),
+            ThawDamageUncapSeconds = ReadStatusDouble(data, "frozen", "thaw_damage_uncap_seconds", 45.0),
+            ThawDamageHitRatioBreak = ReadStatusDouble(data, "frozen", "thaw_damage_hit_ratio_break", 1.0),
+        };
+    }
+
+    private static IceSlowRule BuildIceSlowRule(ConfigData data)
+    {
+        return new IceSlowRule
+        {
+            SlowRatio = ReadStatusDouble(data, "ice_slow", "slow_ratio", 0.3),
+            AttackReduceRatio = ReadStatusDouble(data, "ice_slow", "attack_reduce_ratio", 0.2),
+        };
+    }
+
+    private static BurnRule BuildBurnRule(ConfigData data)
+    {
+        return new BurnRule
+        {
+            TickInterval = ReadStatusDouble(data, "burn", "tick_interval", 1.2),
+            Coef = ReadStatusDouble(data, "burn", "coef", 2.5),
+            MaxLevel = ReadStatusDouble(data, "burn", "max_level", 999.0),
+            MaxStacks = ReadStatusDouble(data, "burn", "max_stacks", 999.0),
+        };
+    }
+
+    /// <summary>状态图鉴里每个状态的 polarity 与中文显示名。</summary>
+    private static void BuildStatusRules(ConfigData data, BattleRules rules)
+    {
+        foreach (KeyValuePair<string, JsonObject> pair in data.Statuses)
+        {
+            JsonObject status = pair.Value;
+            rules.StatusPolarities[pair.Key] = ReadStringOrDefault(status, "polarity", "bad");
+            rules.StatusDisplayNames[pair.Key] = ReadStringOrDefault(status, "display_name", pair.Key);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 技能图鉴（内置技能 + 技能配置.txt 的通用技能）
+    // ------------------------------------------------------------------
+
+    /// <summary>Python 版 IMPLEMENTED_SKILL_IDS 里的 15 个内置技能：它们有专门实现，不走通用引擎。</summary>
+    private static readonly string[] BuiltinSkillIds =
+    {
+        "apply_freeze", "extend_freeze", "apply_burn", "plant_fire", "flame_upgrade",
+        "spawn_electrode", "produce_charge", "dodge_charge", "grow_positive",
+        "faction_hp_bonus_positive", "charge_positive", "charge_boost",
+        "shoot_electric_ball", "charge_negative", "faction_hp_bonus_negative",
+    };
+
+    /// <summary>把技能图鉴里的 触发条件 / 效果 转成 Core 层的 SkillRule（参数保持中文键）。</summary>
+    private static void BuildSkillRules(ConfigData data, BattleRules rules)
+    {
+        foreach (string id in BuiltinSkillIds)
+        {
+            rules.BuiltinSkillIds.Add(id);
+        }
+
+        foreach (KeyValuePair<string, JsonObject> pair in data.Skills)
+        {
+            JsonObject raw = pair.Value;
+            var skill = new SkillRule
+            {
+                Id = pair.Key,
+                IsBuiltin = rules.BuiltinSkillIds.Contains(pair.Key),
+            };
+
+            if (raw.TryGetPropertyValue("触发条件", out JsonNode? triggers) && triggers is JsonArray triggerArray)
+            {
+                foreach (JsonNode? node in triggerArray)
+                {
+                    if (node is not JsonObject triggerObject)
+                    {
+                        continue;
+                    }
+
+                    var trigger = new TriggerRule { Type = ReadString(triggerObject, "类型") };
+                    CopyParameters(triggerObject["参数"], trigger.Parameters);
+                    skill.Triggers.Add(trigger);
+                }
+            }
+
+            if (raw.TryGetPropertyValue("效果", out JsonNode? effects) && effects is JsonArray effectArray)
+            {
+                foreach (JsonNode? node in effectArray)
+                {
+                    if (node is not JsonObject effectObject)
+                    {
+                        continue;
+                    }
+
+                    var effect = new EffectRule { Type = ReadString(effectObject, "类型") };
+                    CopyParameters(effectObject["参数"], effect.Parameters);
+                    skill.Effects.Add(effect);
+                }
+            }
+
+            rules.Skills[pair.Key] = skill;
+
+            string? polarity = ReadOptionalString(raw, "polarity");
+            if (polarity is not null)
+            {
+                rules.SkillPolarities[pair.Key] = polarity;
+            }
+        }
+    }
+
+    /// <summary>把 JSON 参数对象转成 Core 的 Dictionary（数字→double、字符串→string、布尔→bool）。</summary>
+    private static void CopyParameters(JsonNode? node, Dictionary<string, object?> target)
+    {
+        if (node is not JsonObject parameters)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> pair in parameters)
+        {
+            target[pair.Key] = ConvertJsonValue(pair.Value);
+        }
+    }
+
+    private static object? ConvertJsonValue(JsonNode? node)
+    {
+        if (node is JsonValue value)
+        {
+            if (value.TryGetValue(out double number))
+            {
+                return number;
+            }
+
+            if (value.TryGetValue(out string? text))
+            {
+                return text;
+            }
+
+            if (value.TryGetValue(out bool flag))
+            {
+                return flag;
+            }
+        }
+
+        if (node is JsonArray array)
+        {
+            var list = new List<object?>();
+            foreach (JsonNode? item in array)
+            {
+                list.Add(ConvertJsonValue(item));
+            }
+
+            return list;
+        }
+
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // 烈焰升级列表 / 特殊效果数字参数
+    // ------------------------------------------------------------------
+
+    private static void BuildFlameUpgradeLevels(ConfigData data, BattleRules rules)
+    {
+        if (!data.Constants.TryGetValue("FLAME_UPGRADE", out JsonNode? node) || node is not JsonArray levels)
+        {
+            return;
+        }
+
+        foreach (JsonNode? item in levels)
+        {
+            if (item is not JsonObject level)
+            {
+                continue;
+            }
+
+            rules.FlameUpgradeLevels.Add(new FlameUpgradeLevel
+            {
+                NeedsLevel = ReadDouble(level, "needs_level", 0.0),
+                NeedsStacks = ReadDouble(level, "needs_stacks", 0.0),
+                SpeedBonus = ReadDouble(level, "speed_bonus", 0.0),
+                HpCost = ReadDouble(level, "hp_cost", 0.0),
+                MaxHpBonus = ReadDouble(level, "max_hp_bonus", 0.0),
+                HpBonus = ReadDouble(level, "hp_bonus", 0.0),
+                AttackBonus = ReadDouble(level, "attack_bonus", 0.0),
+                CollisionDamageReduce = ReadDouble(level, "collision_damage_reduce", 0.0),
+                BurnHealHp = ReadDouble(level, "burn_heal_hp", 0.0),
+            });
+        }
+    }
+
+    private static void BuildEffectNumbers(ConfigData data, BattleRules rules)
+    {
+        foreach (KeyValuePair<string, JsonObject> pair in data.Effects)
+        {
+            var numbers = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, JsonNode?> property in pair.Value)
+            {
+                if (property.Value is JsonValue value && value.TryGetValue(out double number))
+                {
+                    numbers[property.Key] = number;
+                }
+            }
+
+            rules.EffectNumbers[pair.Key] = numbers;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -203,10 +433,20 @@ public static class BattleRulesFactory
 
     private static string ReadString(JsonObject obj, string key)
     {
+        return ReadOptionalString(obj, key) ?? "";
+    }
+
+    private static string ReadStringOrDefault(JsonObject obj, string key, string fallback)
+    {
+        return ReadOptionalString(obj, key) ?? fallback;
+    }
+
+    private static string? ReadOptionalString(JsonObject obj, string key)
+    {
         if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is not JsonValue value ||
             !value.TryGetValue(out string? text) || text is null)
         {
-            return "";
+            return null;
         }
 
         return text;
