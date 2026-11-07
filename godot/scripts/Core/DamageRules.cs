@@ -126,6 +126,32 @@ public sealed class BattleRules
     /// <summary>速度回归强度（对应 config.py 的 SPEED_RETURN_RATE = 3.0）。</summary>
     public double SpeedReturnRate { get; init; } = 3.0;
 
+    // ---- P2-4a（绳索系统）接进来的规则 ----
+
+    /// <summary>绳子类型 id → 绳子图鉴（对应 config.py 的 ROPE_DEFS）。</summary>
+    public Dictionary<string, RopeDef> RopeDefs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>绳子拉力总系数（config.py 的 ROPE_PULL_COEF = 2.8）。</summary>
+    public double RopePullCoef { get; init; } = 2.8;
+
+    /// <summary>僵持换向时最多偏转的比例（config.py 的 ROPE_DIRECTION_CHANGE_RATIO = 0.5 → 最多 45 度）。</summary>
+    public double RopeDirectionChangeRatio { get; init; } = 0.5;
+
+    /// <summary>僵持多久后换向（秒，config.py 的 ROPE_DIRECTION_CHANGE_INTERVAL = 1.2）。</summary>
+    public double RopeDirectionChangeInterval { get; init; } = 1.2;
+
+    /// <summary>“原地转圈”判定：垂直绳子方向速度阈值（config.py 的 ROPE_STUCK_SPIN_TAN_SPEED = 20）。</summary>
+    public double RopeStuckSpinTanSpeed { get; init; } = 20.0;
+
+    /// <summary>“原地转圈”判定：整体重心速度阈值（config.py 的 ROPE_STUCK_SPIN_CM_SPEED = 20）。</summary>
+    public double RopeStuckSpinCmSpeed { get; init; } = 20.0;
+
+    /// <summary>“整体不动”判定：重心速度阈值（config.py 的 ROPE_STUCK_STOP_CM_SPEED = 10）。</summary>
+    public double RopeStuckStopCmSpeed { get; init; } = 10.0;
+
+    /// <summary>“整体不动”判定：两端平均速度阈值（config.py 的 ROPE_STUCK_STOP_AVG_SPEED = 20）。</summary>
+    public double RopeStuckStopAvgSpeed { get; init; } = 20.0;
+
     /// <summary>按技能 id 索引的充能闪避规则（内置为 dodge_charge；技能配置.txt 可覆盖参数）。</summary>
     public Dictionary<string, DodgeChargeRule> DodgeChargeSkills { get; } =
         new(StringComparer.Ordinal);
@@ -276,6 +302,23 @@ public sealed class BattleRules
         {
             NeedsLevel = 60.0, NeedsStacks = 20.0, CollisionDamageReduce = 5.0, BurnHealHp = 10.0,
         });
+
+        // ---- P2-4a：绳子图鉴的出厂默认值（与 config.py 的 ROPE_DEFS 一致）----
+        rules.RopeDefs["default_rope_0"] = new RopeDef
+        {
+            Id = "default_rope_0", DisplayName = "普通绳", DefaultLength = 150.0,
+            Toughness = 0.5, PullExponent = 1.7, WillBreak = false, Price = 6.0,
+        };
+        rules.RopeDefs["default_rope_1"] = new RopeDef
+        {
+            Id = "default_rope_1", DisplayName = "易断绳", DefaultLength = 150.0,
+            Toughness = 0.5, PullExponent = 1.1, WillBreak = true, Price = 7.0,
+        };
+        rules.RopeDefs["wire"] = new RopeDef
+        {
+            Id = "wire", DisplayName = "导线", DefaultLength = 200.0,
+            Toughness = 0.4, PullExponent = 1.5, WillBreak = false, Price = 6.0,
+        };
         return rules;
     }
 
@@ -668,7 +711,10 @@ public static class DamageSystem
                 continue;
             }
 
-            int distance = world.ConnectionDistanceProvider?.Invoke(ball, other) ?? -1;
+            // P2-4a 起优先用绳子系统算出的连接距离（距离 1 = 直接相连）；
+            // 保留 ConnectionDistanceProvider 作为旧测试 / 还没接绳索场景的兜底。
+            int? ropeDistance = RopeSystem.ConnectionDistance(ball, other);
+            int distance = ropeDistance ?? world.ConnectionDistanceProvider?.Invoke(ball, other) ?? -1;
             if (distance == 1)
             {
                 candidates.Add(other);

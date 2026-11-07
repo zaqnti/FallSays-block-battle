@@ -139,6 +139,17 @@ public sealed class BallState
     /// <summary>烧伤层数每次 -1 时回复的生命（第 3 次烈焰升级获得）。</summary>
     public double BurnHealHp { get; set; }
 
+    // ---- 以下字段 P2-4a（绳索系统）接入。----
+
+    /// <summary>
+    /// 沿“所有绳子”算的连接距离：对方方块 → 中间隔了几条绳子（1 = 直接连接）。
+    /// 每次绳子增删后由 RopeSystem.UpdateConnectionDistances 重算。
+    /// </summary>
+    public Dictionary<BallState, int> ConnectionDistances { get; } = new();
+
+    /// <summary>只沿导线（wire）算的连接距离：电集团内部判断用。</summary>
+    public Dictionary<BallState, int> WireDistances { get; } = new();
+
     /// <summary>是否有某个技能。</summary>
     public bool HasSkill(string skillId) => SkillIds.Contains(skillId);
 

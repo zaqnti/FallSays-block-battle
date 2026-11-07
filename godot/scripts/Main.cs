@@ -69,6 +69,9 @@ public partial class Main : Node2D
                 $"技能 {rules.Skills.Count} 个（内置 {rules.BuiltinSkillIds.Count} 个）/ " +
                 $"烈焰升级 {rules.FlameUpgradeLevels.Count} 级 / " +
                 $"冰冻解冻伤害 {rules.Frozen.ThawDamageBase}+{rules.Frozen.ThawDamageRatio}×最大生命");
+            GD.Print(
+                $"[P2] 绳子规则：绳子 {rules.RopeDefs.Count} 种 / 拉力系数 {rules.RopePullCoef} / " +
+                $"僵持换向间隔 {rules.RopeDirectionChangeInterval} 秒");
 
             // 配置写错时不中断启动，但要逐条打出来（Python 版会把错误显示在界面上）。
             foreach (string error in result.Errors)

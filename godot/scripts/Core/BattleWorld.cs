@@ -69,6 +69,9 @@ public sealed class BattleWorld
     /// <summary>场上的方块列表（顺序就是创建顺序；生命 ≤0 的方块会在每一步末尾移除）。</summary>
     public List<BallState> Balls { get; } = new();
 
+    /// <summary>场上的绳子列表（P2-4a 接入；创建 / 移除请走 RopeSystem，保证连接距离同步更新）。</summary>
+    public List<RopeState> Ropes { get; } = new();
+
     /// <summary>
     /// “种下地面火焰区”的回调（P2-4 火焰区系统接入后由它实现）。
     /// 参数：施术者、圆心 x、圆心 y、是否撞墙种下（撞墙的火焰区更大更久）。
@@ -154,9 +157,19 @@ public sealed class BattleWorld
             ApplySpeedReturn(dt);
         }
 
-        // 4. 清理死亡方块（生命 ≤ 0）：先移除方块，再清掉它的碰撞/贴墙记录。
+        // 4. 绳子物理：拉近、断裂、僵持换向。
+        RopeSystem.ApplyRopePhysics(this, dt);
+
+        // 5. 清理死亡方块（生命 ≤ 0）：先移除方块，再清掉它的碰撞/贴墙记录。
         RemoveDeadBalls();
     }
+
+    /// <summary>
+    /// 在场内创建一条绳子（外部调用入口）。
+    /// 内部走 RopeSystem，保证创建后连接距离表同步更新。
+    /// </summary>
+    public RopeState CreateRope(string ropeId, BallState a, BallState b)
+        => RopeSystem.CreateRope(this, ropeId, a, b);
 
     /// <summary>把生命 ≤ 0 的方块移出战场，并清掉它们相关的状态记录。</summary>
     private void RemoveDeadBalls()
@@ -167,6 +180,23 @@ public sealed class BattleWorld
         }
 
         Balls.RemoveAll(ball => !ball.IsAlive);
+
+        // 绳子：连着死亡方块的绳子一起移除（对应 Python 的 remove_ropes_with_ball），
+        // 再重算连接距离，避免存活方块还挂着“已经不在场上”的连接。
+        bool ropeRemoved = false;
+        for (int i = Ropes.Count - 1; i >= 0; i--)
+        {
+            if (!Ropes[i].BallA.IsAlive || !Ropes[i].BallB.IsAlive)
+            {
+                Ropes.RemoveAt(i);
+                ropeRemoved = true;
+            }
+        }
+
+        if (ropeRemoved)
+        {
+            RopeSystem.UpdateConnectionDistances(this);
+        }
 
         // 只清掉涉及死亡方块的记录：活着的方块之间“上一步是否叠着”的信息要保留，
         // 否则同一对活方块下一帧会被误判成“刚撞上”而重复扣血。

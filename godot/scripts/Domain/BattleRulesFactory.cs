@@ -33,6 +33,13 @@ public static class BattleRulesFactory
             Frozen = BuildFrozenRule(data),
             IceSlow = BuildIceSlowRule(data),
             Burn = BuildBurnRule(data),
+            RopePullCoef = ReadConstantDouble(data, "ROPE_PULL_COEF", 2.8),
+            RopeDirectionChangeRatio = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_RATIO", 0.5),
+            RopeDirectionChangeInterval = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_INTERVAL", 1.2),
+            RopeStuckSpinTanSpeed = ReadConstantDouble(data, "ROPE_STUCK_SPIN_TAN_SPEED", 20.0),
+            RopeStuckSpinCmSpeed = ReadConstantDouble(data, "ROPE_STUCK_SPIN_CM_SPEED", 20.0),
+            RopeStuckStopCmSpeed = ReadConstantDouble(data, "ROPE_STUCK_STOP_CM_SPEED", 10.0),
+            RopeStuckStopAvgSpeed = ReadConstantDouble(data, "ROPE_STUCK_STOP_AVG_SPEED", 20.0),
         };
 
         BuildStatusRules(data, rules);
@@ -41,6 +48,7 @@ public static class BattleRulesFactory
         BuildEffectNumbers(data, rules);
         BuildDodgeChargeRules(data, rules);
         BuildDamageReductionRules(data, rules);
+        BuildRopeRules(data, rules);
         return rules;
     }
 
@@ -391,6 +399,38 @@ public static class BattleRulesFactory
                 DamageTypes = types,
                 DamageSubtypes = subtypes,
                 Multiplier = multiplier,
+            };
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 绳子（ROPE_DEFS）
+    // ------------------------------------------------------------------
+
+    /// <summary>把绳子图鉴 ROPE_DEFS 转成 Core 的 RopeDef（数值已在上面初始器里读完常量）。</summary>
+    private static void BuildRopeRules(ConfigData data, BattleRules rules)
+    {
+        if (!data.Constants.TryGetValue("ROPE_DEFS", out JsonNode? node) || node is not JsonObject ropeDefs)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, JsonNode?> pair in ropeDefs)
+        {
+            if (pair.Value is not JsonObject raw)
+            {
+                continue;
+            }
+
+            rules.RopeDefs[pair.Key] = new RopeDef
+            {
+                Id = pair.Key,
+                DisplayName = ReadStringOrDefault(raw, "display_name", pair.Key),
+                DefaultLength = ReadDouble(raw, "default_length", 150.0),
+                Toughness = ReadDouble(raw, "toughness", 0.5),
+                PullExponent = ReadDouble(raw, "pull_exponent", 1.7),
+                WillBreak = ReadDouble(raw, "will_break", 0.0) != 0.0,
+                Price = ReadDouble(raw, "price", 0.0),
             };
         }
     }

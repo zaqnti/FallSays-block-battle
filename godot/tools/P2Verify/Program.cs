@@ -40,6 +40,7 @@ internal static class Program
         RunStatusTests();
         RunSkillEngineTests();
         RunStatusConfigTests();
+        RunRopeTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -1294,6 +1295,139 @@ internal static class Program
         string path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..", "assets", "data", "config.json"));
         return File.Exists(path) ? path : null;
+    }
+
+    // ------------------------------------------------------------------
+    // 19. 绳索系统（P2-4a）
+    // ------------------------------------------------------------------
+
+    private static BattleWorld RopeWorld(BattleRules rules, params BallState[] balls)
+    {
+        var world = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.5) };
+        world.Balls.AddRange(balls);
+        return world;
+    }
+
+    private static double CenterDistance(BallState a, BallState b)
+    {
+        double dx = b.CenterX - a.CenterX;
+        double dy = b.CenterY - a.CenterY;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static void RunRopeTests()
+    {
+        BattleRules rules = BattleRules.CreateDefault();
+
+        // 创建：两端 100 像素时，默认长度 150、最大长度 225，不会被拉。
+        BallState a = Square("a", 100, 400);
+        BallState b = Square("b", 200, 400);
+        BattleWorld world = RopeWorld(rules, a, b);
+        RopeState rope = world.CreateRope("default_rope_0", a, b);
+        CheckClose(rope.Length, 100, "绳子长度 = 两端中心距");
+        CheckClose(rope.DefaultLength, 150, "绳子默认长度 150");
+        CheckClose(rope.MaxLength, 225, "绳子最大长度 = 150×(1+0.5)");
+        CheckClose(a.ConnectionDistances[b], 1, "直接连接距离 = 1");
+
+        // 创建时距离已超过最大长度：默认长度被放大到刚好装得下。
+        BallState c = Square("c", 0, 0);
+        BallState d = Square("d", 300, 0);
+        BattleWorld farWorld = RopeWorld(rules, c, d);
+        RopeState farRope = farWorld.CreateRope("default_rope_0", c, d);
+        CheckClose(farRope.DefaultLength, 200, "超远绳子默认长度放大到 300/1.5");
+        CheckClose(farRope.MaxLength, 300, "超远绳子最大长度改成当前距离");
+
+        // 拉力：从 100 拉到 200（未超最大），两端对称靠近。
+        a.X = 100;
+        b.X = 300;
+        RopeSystem.ApplyRopePhysics(world, 1.0 / 60.0);
+        CheckTrue(CenterDistance(a, b) < 200, "超过默认长度后绳子把两端拉近");
+        CheckClose(a.CenterX + b.CenterX, 450, "等质量时两端对称靠近（中心不变）");
+
+        // 超过最大长度：不会断的绳子把两端硬拉回最大长度。
+        a.X = 100;
+        b.X = 400;
+        RopeSystem.ApplyRopePhysics(world, 1.0 / 60.0);
+        CheckClose(CenterDistance(a, b), 225, "超最大长度时硬拉回 225");
+
+        // 会断的绳子：超过最大长度直接断开。
+        BallState e = Square("e", 0, 0);
+        BallState f = Square("f", 100, 0);
+        BattleWorld breakWorld = RopeWorld(rules, e, f);
+        breakWorld.CreateRope("default_rope_1", e, f);
+        f.X = 300;
+        RopeSystem.ApplyRopePhysics(breakWorld, 1.0 / 60.0);
+        CheckTrue(breakWorld.Ropes.Count == 0, "会断的绳子超过最大长度就断开");
+        CheckTrue(e.ConnectionDistances.Count == 0, "断绳后连接距离清空");
+
+        // 冻结：冻住的一端不参与拉伸，只由另一端承担全部位移。
+        BallState g = Square("g", 100, 400);
+        BallState h = Square("h", 300, 400);
+        BattleWorld frozenWorld = RopeWorld(rules, g, h);
+        frozenWorld.CreateRope("default_rope_0", g, h);
+        g.Frozen = true;
+        double gx = g.X;
+        double hx = h.X;
+        RopeSystem.ApplyRopePhysics(frozenWorld, 1.0 / 60.0);
+        CheckClose(g.X, gx, "冻住的一端不动");
+        CheckTrue(h.X < hx, "另一端独自被拉近");
+
+        // 两端都冻住：不拉、不换向，只更新长度。
+        h.Frozen = true;
+        double gx2 = g.X;
+        double hx2 = h.X;
+        RopeSystem.ApplyRopePhysics(frozenWorld, 1.0 / 60.0);
+        CheckClose(g.X, gx2, "两端都冻住时一端不动");
+        CheckClose(h.X, hx2, "两端都冻住时另一端也不动");
+
+        // 连接距离：A-B-C 链，A 到 C 距离 2；只有导线才写 wire_distances。
+        BallState p = Square("p", 100, 400);
+        BallState q = Square("q", 200, 400);
+        BallState r = Square("r", 300, 400);
+        BattleWorld chain = RopeWorld(rules, p, q, r);
+        chain.CreateRope("default_rope_0", p, q);
+        chain.CreateRope("default_rope_0", q, r);
+        CheckClose(p.ConnectionDistances[r], 2, "间接连接距离 2");
+        CheckTrue(p.WireDistances.Count == 0, "普通绳子不计入导线距离");
+        chain.CreateRope("wire", p, r);
+        CheckClose(p.WireDistances[r], 1, "导线距离 1");
+
+        // 有效质量：B 两侧各一条绳时，B 在 B-C 绳子里的质量 = (B + A)/2。
+        BallState massA = Square("massA", 100, 400, mass: 100);
+        BallState massB = Square("massB", 200, 400, mass: 200);
+        BallState massC = Square("massC", 300, 400, mass: 100);
+        BattleWorld massWorld = RopeWorld(rules, massA, massB, massC);
+        massWorld.CreateRope("default_rope_0", massA, massB);
+        massWorld.CreateRope("default_rope_0", massB, massC);
+        CheckClose(RopeSystem.EffectiveMass(massWorld, massB, massC), 150, "B 在 B-C 绳子里的有效质量 = (200+100)/2");
+        CheckClose(RopeSystem.EffectiveMass(massWorld, massB, massA), 150, "B 在 B-A 绳子里的有效质量 = (200+100)/2");
+
+        // 移除绳子后连接距离清空。
+        RopeSystem.RemoveRope(massWorld, massWorld.Ropes[0]);
+        CheckTrue(massA.ConnectionDistances.Count == 0, "移除绳子后连接距离清空");
+
+        // 僵持换向：两端静止、绳子正好拉直，累计 1.2 秒后双方获得随机方向的速度。
+        BallState s1 = Square("s1", 100, 400);
+        BallState s2 = Square("s2", 250, 400);
+        BattleWorld stuckWorld = RopeWorld(rules, s1, s2);
+        stuckWorld.CreateRope("default_rope_0", s1, s2);
+        for (int i = 0; i < 73; i++)
+        {
+            RopeSystem.ApplyRopePhysics(stuckWorld, 1.0 / 60.0);
+        }
+
+        CheckTrue(s1.Speed > 0.001, "僵持 1.2 秒后一端被推起来");
+        CheckClose(s1.Speed, 100, "僵持换向速度 = 巡航速度 × 0.5", 1e-6);
+
+        // 导线阵营同步：连上没阵营的一端时，整条导线链同步成有阵营那端的阵营。
+        BallState t1 = Square("t1", 100, 400);
+        BallState t2 = Square("t2", 200, 400);
+        t1.Team = "A";
+        BattleWorld teamWorld = RopeWorld(rules, t1, t2);
+        teamWorld.CreateRope("wire", t1, t2);
+        CheckTrue(t2.Team == "A", "导线连上后没阵营的一端同步成 A");
+        RopeSystem.SetTeam(teamWorld, t2, "B");
+        CheckTrue(t1.Team == "B", "改阵营后整条导线链同步成 B");
     }
 
     // ------------------------------------------------------------------
