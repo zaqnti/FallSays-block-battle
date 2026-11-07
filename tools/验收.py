@@ -3,17 +3,17 @@
 用法：
     runtime\\python.exe tools\\验收.py
 
-依次做 5 件事，任何一步失败都会打印“验收失败”并以退出码 1 结束：
-    1. P1 数据层对拍：tools\\p1_verify.py            → 期望打印 P1 VERIFY OK
-    2. P2 战斗规则断言：godot/tools/P2Verify          → 期望打印 P2 VERIFY OK
-    3. 构建 Godot 游戏工程：dotnet build              → 期望退出码 0
-    4. Godot 无头自测：--selftest                     → 期望打印 [SELFTEST] 且退出码 0
-    5. 赌斗场自动演示：--arena-demo                   → 期望打印 [ARENA] 自动演示完成 且退出码 0
+依次做 4 件事，任何一步失败都会打印“验收失败”并以退出码 1 结束：
+    1. P2 战斗规则断言：godot/tools/P2Verify          → 期望打印 P2 VERIFY OK
+    2. 构建 Godot 游戏工程：dotnet build              → 期望退出码 0
+    3. Godot 无头自测：--selftest                     → 期望打印 [SELFTEST] 且退出码 0
+    4. 赌斗场自动演示：--arena-demo                   → 期望打印 [ARENA] 自动演示完成 且退出码 0
 
 说明：
     · Godot 的可执行文件默认在 E:\\Godot\\...\\Godot_v4.7.2-stable_mono_win64_console.exe；
       如果换电脑装在别处，可以用环境变量 GODOT_EXE 指定控制台版 exe 的完整路径。
-    · 第 5 步会真的读写金币文件，所以脚本会先备份、跑完再还原，不改变你原来的金币数。
+    · 第 4 步会真的读写金币文件，所以脚本会先备份、跑完再还原，不改变你原来的金币数。
+    · Python 版实现已按 P7 迁移计划删除；本脚本只需要 Windows 自带的 .NET SDK 与 Godot。
 """
 
 import os
@@ -60,16 +60,8 @@ def tail(text: str, lines: int = 20) -> str:
     return "\n".join(picked[-lines:])
 
 
-def step_p1() -> None:
-    print_step("第 1 步：P1 数据层对拍（Python ↔ C# 数据完全一致）")
-    code, out = run([sys.executable, str(ROOT / "tools" / "p1_verify.py")])
-    ok = code == 0 and "P1 VERIFY OK" in out
-    RESULTS.append(("P1 数据层对拍", ok, "P1 VERIFY OK" if ok else tail(out)))
-    print(tail(out, 8))
-
-
 def step_p2() -> None:
-    print_step("第 2 步：P2 战斗规则断言（C# 规则测试）")
+    print_step("第 1 步：P2 战斗规则断言（C# 规则测试）")
     code, out = run(
         ["dotnet", "run", "--project", str(ROOT / "godot" / "tools" / "P2Verify" / "P2Verify.csproj")]
     )
@@ -79,7 +71,7 @@ def step_p2() -> None:
 
 
 def step_build() -> None:
-    print_step("第 3 步：构建 Godot 游戏工程（C# 编译）")
+    print_step("第 2 步：构建 Godot 游戏工程（C# 编译）")
     code, out = run(["dotnet", "build", str(ROOT / "godot" / "BallGame.csproj")])
     ok = code == 0 and "0 个错误" in out
     RESULTS.append(("构建 Godot 工程", ok, "0 警告 0 错误" if ok else tail(out)))
@@ -96,7 +88,7 @@ def find_godot() -> Path | None:
 
 
 def step_selftest(godot: Path) -> None:
-    print_step("第 4 步：Godot 无头自测（默认阵容完整模拟一场）")
+    print_step("第 3 步：Godot 无头自测（默认阵容完整模拟一场）")
     code, out = run(
         [
             str(godot),
@@ -116,7 +108,7 @@ def step_selftest(godot: Path) -> None:
 
 
 def step_arena_demo(godot: Path) -> None:
-    print_step("第 5 步：赌斗场自动演示（自动押注 → 3 场 → 结算）")
+    print_step("第 4 步：赌斗场自动演示（自动押注 → 3 场 → 结算）")
     backup: Path | None = None
     if COINS_FILE.is_file():
         backup = COINS_FILE.with_suffix(".验收备份")
@@ -148,7 +140,6 @@ def main() -> int:
     print("Godot C# 版一键验收开始。")
     print(f"项目目录：{ROOT}")
 
-    step_p1()
     step_p2()
     step_build()
 
@@ -174,7 +165,7 @@ def main() -> int:
 
     print()
     if all_ok:
-        print("验收全部通过：Godot C# 版可以玩，数据/规则与 Python 版一致。")
+        print("验收全部通过：Godot C# 版可以玩，战斗规则与自动演示均正常。")
         return 0
 
     print("验收失败：请把上面失败那一步的输出发给制作者排查。")

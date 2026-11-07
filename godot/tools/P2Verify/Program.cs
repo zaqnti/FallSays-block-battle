@@ -1245,12 +1245,11 @@ internal static class Program
         }
 
         // 走真实启动链路：config.json → GameDataLoader（合并 技能配置.txt / 技能说明配置.txt）→ 战斗规则。
-        string repoRoot = Path.GetFullPath(
-            Path.Combine(Path.GetDirectoryName(configPath)!, "..", "..", ".."));
+        string dataDir = Path.GetDirectoryName(configPath)!;
         GameDataResult gameData = GameDataLoader.LoadFromFiles(
             configPath,
-            Path.Combine(repoRoot, "技能配置.txt"),
-            Path.Combine(repoRoot, "技能说明配置.txt"));
+            Path.Combine(dataDir, "技能配置.txt"),
+            Path.Combine(dataDir, "技能说明配置.txt"));
         BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
         BattleRules defaults = BattleRules.CreateDefault();
 
@@ -1815,12 +1814,11 @@ internal static class Program
             return;
         }
 
-        string repoRoot = Path.GetFullPath(
-            Path.Combine(Path.GetDirectoryName(configPath)!, "..", "..", ".."));
+        string dataDir = Path.GetDirectoryName(configPath)!;
         GameDataResult gameData = GameDataLoader.LoadFromFiles(
             configPath,
-            Path.Combine(repoRoot, "技能配置.txt"),
-            Path.Combine(repoRoot, "技能说明配置.txt"));
+            Path.Combine(dataDir, "技能配置.txt"),
+            Path.Combine(dataDir, "技能说明配置.txt"));
         BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
         BattleRules defaults = BattleRules.CreateDefault();
 

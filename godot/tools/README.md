@@ -1,23 +1,19 @@
-# godot/tools —— 对拍与验证脚本目录
+# godot/tools —— 规则断言工具目录
 
-迁移过程中使用的验证工具，按 `.dsh/memory/MIGRATION.md` §3 的约定：只用于验证，不参与游戏运行，不污染主程序。
+迁移完成后留下的验证工具：只用于验证，不参与游戏运行，不影响游戏本体编译。
 
-## P1Verify（P1 数据层对拍工具）
+## P2Verify（战斗规则断言工具）
 
-- 独立 `net8.0` 控制台工程（`godot/tools/P1Verify/`），直接编译 `godot/scripts/Domain/*.cs`，**不启动 Godot**，所以跑得快、输出稳定。
-- `BallGame.csproj` 已用 `<Compile Remove="tools/**/*.cs" />` 把它排除在游戏程序集之外，不影响游戏本体编译。
-- 用法：`P1Verify.exe <cases.json> <out.json> [config.json]`（第三个参数可选，传了就对拍配置数据加载）；实际由仓库根目录的 `tools/p1_verify.py` 调用，一般不用手动跑。
-- 一键对拍：在仓库根目录运行 `runtime\python.exe tools\p1_verify.py`，看到 `P1 VERIFY OK` 即全部一致。
-- 生成物（用例 + C# 结果）写在 `godot/tools/.generated/`，已 gitignore。
-- 配置数据：`godot/assets/data/config.json` 由 `tools/export_config_data.py` 从 Python 版 `config.py` 导出（不要手改；改数值请改 `config.py` 后重新导出）。
-
-## P2Verify（P2 战斗核心规则断言工具）
-
-- 独立 `net8.0` 控制台工程（`godot/tools/P2Verify/`），直接编译 `godot/scripts/Core/*.cs`，**不启动 Godot**；用来断言战斗规则（位置、速度、碰撞、数值），对应 `MIGRATION.md` §3 的“规则断言测试”。
+- 独立 `net8.0` 控制台工程（`godot/tools/P2Verify/`），直接编译 `godot/scripts/Core/*.cs` 与 `godot/scripts/Domain/*.cs`，**不启动 Godot**，跑得快、输出稳定。
+- `BallGame.csproj` 已用 `<Compile Remove="tools/**/*.cs" />` 把它排除在游戏程序集之外。
 - 用法：在仓库根目录运行 `dotnet run --project godot/tools/P2Verify/P2Verify.csproj`，看到 `P2 VERIFY OK：N 条断言全部通过` 即通过；有失败会打印失败条目并以退出码 1 结束。
-- 当前覆盖 P2-1（运动与碰撞）：移动、四面墙反弹、首次贴墙偏转、正方形/圆形对撞、速度回归、静止、本切片不扣血。
+- 覆盖 P2 全部战斗规则：运动/撞墙/碰撞、伤害与数值乘区、状态与通用技能、绳索、电极/充能球、电球/火焰区、胜负判定，以及从 `godot/assets/data/config.json` 构建规则的一致性检查。
 
-## 其它
+## 一键验收
 
-- Python 侧的对拍脚本放仓库根目录 `tools/`（目前有 `p1_verify.py`、`export_config_data.py`、`p1_dump_python_config.py`）。
-- 以后渲染切片的 Godot headless 场景与截图脚本也放这里。
+仓库根目录 `tools/验收.py` 依次跑：P2Verify → `dotnet build` → Godot 无头 `--selftest` → Godot 无头 `--arena-demo`，全部通过即打印「验收全部通过」。
+
+## 数据文件
+
+- `godot/assets/data/config.json`：从原 Python 版 `config.py` 导出的图鉴/常量数据（导出脚本已随 P7 删除）。以后要改数值，直接改这个 JSON。
+- `godot/assets/data/技能配置.txt`、`技能说明配置.txt`：技能与说明配置，游戏启动时读取；直接改这两个文本文件即可。
