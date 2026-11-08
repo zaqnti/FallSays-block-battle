@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BallGame.Core;
 using BallGame.Game;
 using Godot;
@@ -6,21 +7,24 @@ using Godot;
 /// <summary>
 /// 游戏根场景：负责加载数据、在「主界面 / 自定义模式 / 战斗 / 赌斗场」之间切换。
 ///
-/// 支持三种命令行用法（给自动验收用）：
+/// 支持四种命令行用法（给自动验收用）：
 ///   · --selftest              无头自测：按默认阵容模拟最多 21600 步（6 分钟物理时间），打印结果后退出 0/1；
 ///   · --arena-demo            赌斗场自动演示：自动押注、自动开打、跑完 3 场结算后退出 0/1；
+///   · --editor-demo           无头自测编辑器名单（增删改、默认绳子一致性）后退出 0/1；
 ///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）。
 /// </summary>
 public partial class Main : Node2D
 {
     private GameSession _session = null!;
     private Control? _screen;
+    private Control? _pausedScreen;
     private int _shotFrames = -1;
     private string _shotPath = "";
 
     public override void _Ready()
     {
         GD.Print("[P0] 主场景已启动");
+        string[] args = OS.GetCmdlineUserArgs();
         try
         {
             _session = GameSession.Create();
@@ -28,11 +32,19 @@ public partial class Main : Node2D
         catch (Exception error)
         {
             GD.PushError("[P1] 数据加载失败：" + error.Message);
-            GetTree().Quit(1);
+            // 无头验收模式直接退出（脚本看退出码）；正常双击启动则显示中文错误界面，避免“一闪就没”。
+            if (HasArg(args, "--selftest") || HasArg(args, "--arena-demo") || HasArg(args, "--editor-demo") || ArgValue(args, "--shot") is not null)
+            {
+                GetTree().Quit(1);
+                return;
+            }
+
+            var errorScreen = new ConfigErrorScreen(error.Message);
+            AddChild(errorScreen);
+            _screen = errorScreen;
             return;
         }
 
-        string[] args = OS.GetCmdlineUserArgs();
         GameLog.Write($"启动游戏：金币 {_session.Coins}，命令行参数 [{string.Join(" ", args)}]");
         if (HasArg(args, "--selftest"))
         {
@@ -43,6 +55,12 @@ public partial class Main : Node2D
         if (HasArg(args, "--arena-demo"))
         {
             ShowArena(autoPlay: true);
+            return;
+        }
+
+        if (HasArg(args, "--editor-demo"))
+        {
+            RunEditorDemo();
             return;
         }
 
@@ -61,7 +79,8 @@ public partial class Main : Node2D
                     battle.Setup(_session, autoStart: true, demoWorld);
                     battle.DebugSetSidebarScroll(240f);
                     battle.BackRequested += ShowMainMenu;
-                    battle.CreateRequested += ShowEditor;
+                    battle.CreateRequested += () => ShowEditor();
+                    battle.RopeRequested += () => ShowEditor(ropeMode: true);
                     ShowScreen(battle);
                 }
                 else
@@ -112,22 +131,77 @@ public partial class Main : Node2D
 
     private void ShowMainMenu()
     {
+        // 战斗/编辑器画面回主界面时不要销毁：先冻结藏在一边，再点“自定义模式”能回到原来的界面继续
+        // （与 Python 原版一致：主界面只是盖在上面，整局进度冻结保留）。
+        if (_screen is BattleScreen or EditorScreen)
+        {
+            DiscardPausedScreen();
+            _pausedScreen = _screen;
+            _pausedScreen.Visible = false;
+            _pausedScreen.ProcessMode = ProcessModeEnum.Disabled;
+            RemoveChild(_screen);
+            _screen = null;
+        }
+
         var menu = new MainMenu();
         menu.Setup(_session);
-        menu.CustomModePressed += ShowEditor;
+        menu.CustomModePressed += ShowCustomMode;
         menu.ArenaPressed += () => ShowArena();
         menu.QuitPressed += () => GetTree().Quit();
         ShowScreen(menu);
     }
 
-    private void ShowEditor()
+    /// <summary>点“自定义模式”：有冻结着的战斗/编辑器就原样恢复，否则新开编辑器。</summary>
+    private void ShowCustomMode()
     {
+        if (_pausedScreen is not null && IsInstanceValid(_pausedScreen))
+        {
+            Control resume = _pausedScreen;
+            _pausedScreen = null;
+            if (_screen is not null)
+            {
+                RemoveChild(_screen);
+                _screen.QueueFree();
+            }
+
+            resume.Visible = true;
+            resume.ProcessMode = ProcessModeEnum.Inherit;
+            AddChild(resume);
+            _screen = resume;
+            return;
+        }
+
+        ShowEditor();
+    }
+
+    /// <summary>进入新的玩法（赌斗场等）时，丢掉之前冻结的旧画面，避免恢复出过期对局。</summary>
+    private void DiscardPausedScreen()
+    {
+        if (_pausedScreen is null)
+        {
+            return;
+        }
+
+        RemoveChild(_pausedScreen);
+        _pausedScreen.QueueFree();
+        _pausedScreen = null;
+    }
+
+    private void ShowEditor(bool ropeMode = false)
+    {
+        DiscardPausedScreen();
         var editor = new EditorScreen();
         editor.Setup(_session);
         editor.StartBattleRequested += world => ShowBattle(world, autoStart: true);
         // 编辑器“返回”= 回到普通界面（未开始的对战预览）；“主界面”= 回主菜单，和 Python 原版一致。
         editor.BackRequested += () => ShowBattle(_session.CreateBattleFromRoster(startImmediately: false), autoStart: false);
         editor.HomeRequested += ShowMainMenu;
+        if (ropeMode)
+        {
+            // 从对战界面的「创建绳子」进来：直接切到绳子模式。
+            editor.OpenRopeMode();
+        }
+
         ShowScreen(editor);
     }
 
@@ -136,7 +210,8 @@ public partial class Main : Node2D
         var battle = new BattleScreen();
         battle.Setup(_session, autoStart, world);
         battle.BackRequested += ShowMainMenu;
-        battle.CreateRequested += ShowEditor;
+        battle.CreateRequested += () => ShowEditor();
+        battle.RopeRequested += () => ShowEditor(ropeMode: true);
         ShowScreen(battle);
         return battle;
     }
@@ -166,6 +241,7 @@ public partial class Main : Node2D
 
     private ArenaScreen ShowArena(bool autoPlay = false)
     {
+        DiscardPausedScreen();
         var arena = new ArenaScreen { AutoPlay = autoPlay };
         arena.Setup(_session);
         arena.BackRequested += ShowMainMenu;
@@ -239,6 +315,51 @@ public partial class Main : Node2D
         catch (Exception error)
         {
             GD.PushError("[SELFTEST] 失败：" + error.Message);
+            GetTree().Quit(1);
+        }
+    }
+
+    /// <summary>
+    /// 编辑器名单自测（--editor-demo，无头运行）：
+    /// 打开名单面板，做“加一行 / 改队伍 / 改方块 / 删一行”四步，检查名单和默认绳子仍然一致。
+    /// 这样不用开窗口也能验证名单编辑这条链路是否接上。
+    /// </summary>
+    private void RunEditorDemo()
+    {
+        try
+        {
+            var editor = new EditorScreen();
+            editor.Setup(_session);
+            AddChild(editor);
+            RosterEditor rows = editor.DebugOpenRoster();
+
+            int before = _session.Roster.Count;
+            rows.DebugAddRow();
+            rows.DebugSetTeam(before, "C");
+            rows.DebugSetBlock(before, "block_ice");
+            bool added = _session.Roster.Count == before + 1
+                         && _session.Roster[before].Team == "C"
+                         && _session.Roster[before].BlockId == "block_ice";
+
+            rows.DebugDeleteRow(before);
+            bool removed = _session.Roster.Count == before;
+
+            bool ropesOk = _session.DefaultRopes.All(rope =>
+                _session.Roster.Any(entry => entry.DisplayName == rope.NameA)
+                && _session.Roster.Any(entry => entry.DisplayName == rope.NameB));
+
+            // 绳子编辑器规则：同阵营可连、不同阵营不可连、无阵营不限、重复绳拦截、能真的加进去。
+            bool ropeRulesOk = editor.DebugRopeRulesOk();
+            bool ropeModeOk = editor.DebugOpenRopeModeCheck();
+
+            GD.Print(
+                $"[EDITOR] 名单行编辑：加一行/改队伍C/改方块ice = {added}，删除后恢复 = {removed}，" +
+                $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}");
+            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk ? 0 : 1);
+        }
+        catch (Exception error)
+        {
+            GD.PushError("[EDITOR] 名单自测失败：" + error.Message);
             GetTree().Quit(1);
         }
     }

@@ -17,6 +17,7 @@ public partial class BattleScreen : Control
 
     public event Action? BackRequested;
     public event Action? CreateRequested;
+    public event Action? RopeRequested;
 
     private GameSession _session = null!;
     private BattleWorld? _world;
@@ -344,7 +345,12 @@ public partial class BattleScreen : Control
         {
             ResetBattle();
         }
-        else if (!_started && _world?.Victory is null && (_createRopeRect.HasPoint(point) || _createBlockRect.HasPoint(point)))
+        else if (!_started && _world?.Victory is null && _createRopeRect.HasPoint(point))
+        {
+            // 「创建绳子」= 打开编辑器的绳子模式；「创建方块」= 打开普通的方块编辑界面。
+            RopeRequested?.Invoke();
+        }
+        else if (!_started && _world?.Victory is null && _createBlockRect.HasPoint(point))
         {
             CreateRequested?.Invoke();
         }

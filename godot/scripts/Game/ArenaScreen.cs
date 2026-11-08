@@ -248,15 +248,22 @@ public partial class ArenaScreen : Control
             return victory.Ball?.Team;
         }
 
-        // 超时：按双方总生命值判定，相等算平局
-        double leftHp = world.Balls.Where(ball => ball.Team == "A").Sum(ball => ball.Hp);
-        double rightHp = world.Balls.Where(ball => ball.Team == "B").Sum(ball => ball.Hp);
-        if (Math.Abs(leftHp - rightHp) < 0.001)
+        // 超时：按两边“剩余生命比例”判定（Σhp / Σmax_hp），与 Python 原版一致；
+        // 差 ≤1e-9 算平局。不能直接用总生命值比较：两边方块数量/体型不同会误判。
+        double leftMax = world.Balls.Where(ball => ball.Team == "A").Sum(ball => Math.Max(0.0, ball.MaxHp));
+        double rightMax = world.Balls.Where(ball => ball.Team == "B").Sum(ball => Math.Max(0.0, ball.MaxHp));
+        double leftRatio = leftMax > 0
+            ? world.Balls.Where(ball => ball.Team == "A").Sum(ball => Math.Max(0.0, ball.Hp)) / leftMax
+            : 0.0;
+        double rightRatio = rightMax > 0
+            ? world.Balls.Where(ball => ball.Team == "B").Sum(ball => Math.Max(0.0, ball.Hp)) / rightMax
+            : 0.0;
+        if (Math.Abs(leftRatio - rightRatio) <= 1e-9)
         {
             return null;
         }
 
-        return leftHp > rightHp ? "A" : "B";
+        return leftRatio > rightRatio ? "A" : "B";
     }
 
     private void AdvanceRound()
@@ -293,6 +300,21 @@ public partial class ArenaScreen : Control
             GD.Print($"[ARENA] 自动演示完成：3 场累计 {_accumulated:+0;-0;0} 金币，当前金币 {_session.Coins}");
             DemoFinished?.Invoke();
         }
+    }
+
+    /// <summary>结算后“返回”：回到赌斗场入场页（不直接退回主界面）。</summary>
+    private void ReturnToEntry()
+    {
+        _phase = Phase.Entry;
+        _world = null;
+        _view.Visible = false;
+        _overlay.Visible = false;
+        _selected = null;
+        _selectedSide = null;
+        _paused = false;
+        _phaseElapsed = 0;
+        _hover = HoverTarget.None;
+        QueueRedraw();
     }
 
     // ------------------------------------------------------------------
@@ -419,11 +441,7 @@ public partial class ArenaScreen : Control
 
                 break;
             default:
-                if (_backRect.HasPoint(mouse) && _phase == Phase.Battle)
-                {
-                    hover = HoverTarget.Back;
-                }
-                else if (_pauseRect.HasPoint(mouse) && _phase == Phase.Battle)
+                if (_pauseRect.HasPoint(mouse) && _phase == Phase.Battle)
                 {
                     hover = HoverTarget.Pause;
                 }
@@ -487,7 +505,8 @@ public partial class ArenaScreen : Control
             case Phase.Finished:
                 if (_backRect.HasPoint(point))
                 {
-                    BackRequested?.Invoke();
+                    // 结算后“返回”回赌斗场入场页，不直接退回主界面（与 Python 原版一致）。
+                    ReturnToEntry();
                 }
                 else if (_restartRect.HasPoint(point))
                 {
@@ -514,11 +533,8 @@ public partial class ArenaScreen : Control
         }
         else if (_phase == Phase.Battle)
         {
-            if (_backRect.HasPoint(point))
-            {
-                BackRequested?.Invoke();
-            }
-            else if (_pauseRect.HasPoint(point))
+            // “返回”在战斗阶段是禁用的：不能绕过三场统一结算（BUG-03）。
+            if (_pauseRect.HasPoint(point))
             {
                 _paused = !_paused;
             }
@@ -644,7 +660,8 @@ public partial class ArenaScreen : Control
         // 返回 / 暂停 / 重开
         bool finished = _phase == Phase.Finished;
         UiTheme.DrawButton(this, _backRect, "返回", UiTheme.ArenaBackButton, _hover == HoverTarget.Back, enabled: finished);
-        UiTheme.DrawButton(this, _pauseRect, "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, enabled: _phase == Phase.Battle || _phase == Phase.PreBattle, active: _paused);
+        // 暂停只在真正开打后可用：押注阶段红线必须继续走（与 Python 原版一致，BUG-02）。
+        UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, enabled: _phase == Phase.Battle, active: _paused);
         if (finished)
         {
             UiTheme.DrawButton(this, _restartRect, "再来一次", UiTheme.RecordButton, _hover == HoverTarget.Restart);
@@ -689,18 +706,8 @@ public partial class ArenaScreen : Control
             UiTheme.DrawButton(this, _betARect, "就你了", UiTheme.BetAButton, _hover == HoverTarget.BetA, enabled: canBet && !betADisabled && _selectedSide is null);
             UiTheme.DrawButton(this, _betBRect, "就你了", UiTheme.BetBButton, _hover == HoverTarget.BetB, enabled: canBet && !betBDisabled && _selectedSide is null);
 
-            if (_selectedSide is not null)
-            {
-                bool hovered = _hover == HoverTarget.StartFight;
-                UiTheme.DrawRoundedRect(
-                    this,
-                    _startFightRect,
-                    hovered ? UiTheme.StartFightButton.Hover : UiTheme.StartFightButton.Normal,
-                    UiTheme.StartFightButton.Border,
-                    UiTheme.StartFightButton.BorderWidth,
-                    UiTheme.StartFightButton.Radius);
-                UiTheme.DrawTextInRect(this, "开始对赌", UiTheme.StartFightButton.FontSize, UiTheme.StartFightButton.Text, _startFightRect);
-            }
+            // “开始对赌”按钮不在这里画：父节点 _Draw 会被子节点 BattleView 的白底盖住，
+            // 改由最上层的 DrawOverlay 绘制（BUG-01），见 DrawOverlayContent。
         }
 
         // 本轮结果
@@ -724,26 +731,24 @@ public partial class ArenaScreen : Control
         // 三场结算
         if (_phase == Phase.Finished)
         {
-            int win = 0;
-            int lose = 0;
-            int draw = 0;
-            for (int i = 0; i < _roundWinners.Count; i++)
+            // 统计要按“每场实际胜方”算（A/B/平局各几场），不能用最后一场押哪边去套全部三场（BUG-07）。
+            int winsA = _roundWinners.Count(winner => winner == "A");
+            int winsB = _roundWinners.Count(winner => winner == "B");
+            int draws = _roundWinners.Count(winner => winner is null);
+            string summary;
+            if (winsA == winsB)
             {
-                if (_roundWinners[i] is null)
-                {
-                    draw++;
-                }
-                else if (_roundWinners[i] == _selectedSide)
-                {
-                    win++;
-                }
-                else
-                {
-                    lose++;
-                }
+                summary = "赌斗结果：平局";
+            }
+            else if (winsA > winsB)
+            {
+                summary = $"赌斗结果：A方 {winsA} 胜 {winsB} 负 {draws} 平";
+            }
+            else
+            {
+                summary = $"赌斗结果：B方 {winsB} 胜 {winsA} 负 {draws} 平";
             }
 
-            string summary = $"赌斗结果：{win} 胜 {lose} 负 {draw} 平";
             UiTheme.DrawText(this, summary, 24, Color.Color8(60, 60, 60), 400, 704, centered: true);
             string settlement = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
             UiTheme.DrawText(this, settlement, 22, UiTheme.AccumulatedColor(_accumulated), 400, 790, centered: true);
@@ -760,12 +765,22 @@ public partial class ArenaScreen : Control
 
     private void DrawOverlayContent(DrawOverlay overlay)
     {
-        if (_world is null || _phase != Phase.Battle)
+        if (_world is null || _phase != Phase.PreBattle || _selectedSide is null)
         {
             return;
         }
 
-        // 战斗结束后由面板显示结果；战斗中也允许直接看 HP
+        // 选边之后才显示“开始对赌”按钮。这个按钮必须画在最上层的 DrawOverlay 上，
+        // 否则会被子节点 BattleView 的白色战场整块盖住（BUG-01）。
+        bool hovered = _hover == HoverTarget.StartFight;
+        UiTheme.DrawRoundedRect(
+            overlay,
+            _startFightRect,
+            hovered ? UiTheme.StartFightButton.Hover : UiTheme.StartFightButton.Normal,
+            UiTheme.StartFightButton.Border,
+            UiTheme.StartFightButton.BorderWidth,
+            UiTheme.StartFightButton.Radius);
+        UiTheme.DrawTextInRect(overlay, "开始对赌", UiTheme.StartFightButton.FontSize, UiTheme.StartFightButton.Text, _startFightRect);
     }
 
     public override void _UnhandledKeyInput(InputEvent @event)

@@ -36,6 +36,18 @@ public partial class EditorScreen : Control
     private Rect2 _backRect;
     private Rect2 _homeRect;
     private Rect2 _startRect;
+    private Rect2 _rosterRect;
+    private Rect2 _ropeOpenRect;
+    private RosterEditor? _rosterEditor;
+
+    // 绳子编辑器状态：绳子模式下，面板换成“选绳子→依次点两个方块”的界面。
+    private readonly List<string> _ropeIds = new();
+    private readonly List<Rect2> _ropeTileRects = new();
+    private bool _ropeMode;
+    private string? _ropeTypeId;
+    private BallState? _ropeFirstBall;
+    private string _ropeMessage = "";
+    private double _ropeMessageTimer;
 
     private bool _draggingBlock;
     private bool _draggingBall;
@@ -64,8 +76,24 @@ public partial class EditorScreen : Control
         _overlay.Position = Vector2.Zero;
 
         BuildPalette();
+        BuildRopeTiles();
         BuildRects();
         RebuildWorld();
+
+        // 参战名单行编辑器：盖在下方灰色面板上，默认隐藏；点「编辑名单」打开。
+        _rosterEditor = new RosterEditor();
+        AddChild(_rosterEditor);
+        _rosterEditor.Setup(_session, OnRosterChanged);
+        _rosterEditor.Visible = false;
+
+        QueueRedraw();
+    }
+
+    /// <summary>名单被行编辑改过之后：按最新名单重建预览世界，并刷新画面。</summary>
+    private void OnRosterChanged()
+    {
+        RebuildWorld();
+        _view.Refresh();
         QueueRedraw();
     }
 
@@ -91,10 +119,28 @@ public partial class EditorScreen : Control
         }
     }
 
+    /// <summary>绳子模式的面板格子：每种绳子一格（默认绳子0 / 默认绳子1 / 导线）。</summary>
+    private void BuildRopeTiles()
+    {
+        _ropeIds.Clear();
+        foreach (string ropeId in _session.Rules.RopeDefs.Keys)
+        {
+            _ropeIds.Add(ropeId);
+        }
+
+        _ropeTileRects.Clear();
+        for (int i = 0; i < _ropeIds.Count; i++)
+        {
+            _ropeTileRects.Add(new Rect2(8 + i * 100, 668, 88, 88));
+        }
+    }
+
     private void BuildRects()
     {
         _backRect = new Rect2(16, 616, 96, 40);
         _homeRect = new Rect2(124, 616, 96, 44);
+        _rosterRect = new Rect2(240, 616, 130, 44);
+        _ropeOpenRect = new Rect2(378, 616, 130, 44);
         Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
         _startRect = new Rect2(400 - startSize.X * 0.5f - 10, 300 - startSize.Y * 0.5f - 10, startSize.X + 20, startSize.Y + 20);
     }
@@ -195,6 +241,11 @@ public partial class EditorScreen : Control
             _view.Refresh();
         }
 
+        if (_ropeMessageTimer > 0)
+        {
+            _ropeMessageTimer = Math.Max(0, _ropeMessageTimer - delta);
+        }
+
         _overlay.Refresh();
         QueueRedraw();
     }
@@ -202,7 +253,11 @@ public partial class EditorScreen : Control
     public override void _Draw()
     {
         DrawPanel();
-        DrawPalette();
+        if (!_ropeMode)
+        {
+            DrawPalette();
+        }
+
         _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, null, _sidebarScroll);
         _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
     }
@@ -210,9 +265,71 @@ public partial class EditorScreen : Control
     private void DrawPanel()
     {
         DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
+        if (_ropeMode)
+        {
+            DrawRopePanel();
+            return;
+        }
+
         UiTheme.DrawButton(this, _backRect, "返回", UiTheme.EditorBackButton, _backRect.HasPoint(GetLocalMousePosition()));
         UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _homeRect.HasPoint(GetLocalMousePosition()));
-        UiTheme.DrawTextBold(this, "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收", 18, Color.Color8(60, 60, 90), 400, 880, centered: true);
+        if (_rosterEditor is not null && !_rosterEditor.Visible)
+        {
+            UiTheme.DrawButton(this, _rosterRect, "编辑名单", UiTheme.StartFightButton, _rosterRect.HasPoint(GetLocalMousePosition()));
+            UiTheme.DrawButton(this, _ropeOpenRect, "创建绳子", UiTheme.StartFightButton, _ropeOpenRect.HasPoint(GetLocalMousePosition()));
+        }
+
+        UiTheme.DrawTextBold(this, "拖图鉴进战场=加入；拖战场方块回面板=回收；点「编辑名单」逐行改名字/方块/队伍/坐标", 16, Color.Color8(60, 60, 90), 400, 880, centered: true);
+    }
+
+    /// <summary>绳子模式的面板：返回按钮、可选绳子格子、当前阶段提示、以及几秒后消失的红字提示。</summary>
+    private void DrawRopePanel()
+    {
+        Vector2 mouse = GetLocalMousePosition();
+        UiTheme.DrawButton(this, _backRect, "返回", UiTheme.EditorBackButton, _backRect.HasPoint(mouse));
+        UiTheme.DrawTextBold(this, "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）", 16, Color.Color8(60, 60, 90), 400, 636, centered: true);
+
+        for (int i = 0; i < _ropeIds.Count; i++)
+        {
+            string ropeId = _ropeIds[i];
+            Rect2 rect = _ropeTileRects[i];
+            bool selected = _ropeTypeId == ropeId;
+            bool hovered = rect.HasPoint(mouse);
+            Color fill = selected
+                ? Color.Color8(255, 214, 120)
+                : (hovered ? Color.Color8(240, 236, 220) : Color.Color8(252, 250, 242));
+            Color border = selected ? Color.Color8(210, 140, 20) : Color.Color8(150, 150, 150);
+            UiTheme.DrawRoundedRect(this, rect, fill, border, 2);
+
+            // 绳子小预览：一条横线示意“绳子”。
+            DrawLine(
+                new Vector2(rect.Position.X + 12, rect.Position.Y + rect.Size.Y * 0.38f),
+                new Vector2(rect.Position.X + rect.Size.X - 12, rect.Position.Y + rect.Size.Y * 0.38f),
+                Color.Color8(160, 110, 60),
+                3.0f);
+
+            UiTheme.DrawTextInRect(this, _session.Rules.RopeDefs[ropeId].DisplayName, 14, Color.Color8(60, 60, 60), new Rect2(rect.Position.X, rect.Position.Y + 52, rect.Size.X, 30));
+        }
+
+        string hint;
+        if (_ropeTypeId is null)
+        {
+            hint = "请点击选择一种绳子";
+        }
+        else if (_ropeFirstBall is null)
+        {
+            hint = "正在连接：请点击第 1 个方块";
+        }
+        else
+        {
+            hint = "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）";
+        }
+
+        UiTheme.DrawTextBold(this, hint, 18, Color.Color8(60, 60, 100), 400, 800, centered: true);
+        if (_ropeMessageTimer > 0 && _ropeMessage.Length > 0)
+        {
+            UiTheme.DrawTextBold(this, _ropeMessage, 18, Color.Color8(200, 40, 40), 400, 850, centered: true);
+        }
     }
 
     private void DrawPalette()
@@ -283,6 +400,19 @@ public partial class EditorScreen : Control
                 overlay.DrawRect(rect, new Color(0.3f, 0.3f, 0.35f, 0.65f));
             }
         }
+
+        // 绳子模式：已经选中第 1 个方块 → 给它画黄色选中框，提示接下来点第 2 个。
+        if (_ropeMode && _ropeFirstBall is not null)
+        {
+            var ring = new Rect2(
+                (float)_ropeFirstBall.X - 3, (float)_ropeFirstBall.Y - 3,
+                (float)_ropeFirstBall.HitboxWidth + 6, (float)_ropeFirstBall.HitboxHeight + 6);
+            Color yellow = Color.Color8(255, 200, 0);
+            overlay.DrawLine(ring.Position, new Vector2(ring.End.X, ring.Position.Y), yellow, 3.0f);
+            overlay.DrawLine(new Vector2(ring.End.X, ring.Position.Y), ring.End, yellow, 3.0f);
+            overlay.DrawLine(ring.End, new Vector2(ring.Position.X, ring.End.Y), yellow, 3.0f);
+            overlay.DrawLine(new Vector2(ring.Position.X, ring.End.Y), ring.Position, yellow, 3.0f);
+        }
     }
 
     public override void _GuiInput(InputEvent @event)
@@ -326,6 +456,42 @@ public partial class EditorScreen : Control
 
     private void HandlePress(Vector2 point)
     {
+        // 绳子模式优先：面板已经换成“选绳子/连方块”，拖拽暂不生效。
+        if (_ropeMode)
+        {
+            HandleRopePress(point);
+            return;
+        }
+
+        // 名单行编辑面板打开时，画布上的拖拽全部停用；只保留「开始游戏」。
+        if (_rosterEditor is not null && _rosterEditor.Visible)
+        {
+            if (_startRect.HasPoint(point))
+            {
+                StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+            }
+
+            return;
+        }
+
+        if (_ropeOpenRect.HasPoint(point))
+        {
+            OpenRopeMode();
+            return;
+        }
+
+        if (_rosterRect.HasPoint(point))
+        {
+            _rosterEditor?.RefreshRows();
+            if (_rosterEditor is not null)
+            {
+                _rosterEditor.Visible = true;
+            }
+
+            QueueRedraw();
+            return;
+        }
+
         if (_backRect.HasPoint(point))
         {
             BackRequested?.Invoke();
@@ -375,6 +541,11 @@ public partial class EditorScreen : Control
 
     private void HandleRelease(Vector2 point)
     {
+        if (_ropeMode)
+        {
+            return;
+        }
+
         if (_draggingBlock)
         {
             _draggingBlock = false;
@@ -404,5 +575,240 @@ public partial class EditorScreen : Control
                 RebuildWorld();
             }
         }
+    }
+
+    /// <summary>进入绳子模式：面板换成“点一种绳子，再依次点两个方块”的界面（Python 原版绳子编辑器的简化还原）。</summary>
+    public void OpenRopeMode()
+    {
+        _ropeMode = true;
+        _ropeTypeId = null;
+        _ropeFirstBall = null;
+        _ropeMessage = "";
+        _ropeMessageTimer = 0;
+        if (_rosterEditor is not null)
+        {
+            _rosterEditor.Visible = false;
+        }
+
+        QueueRedraw();
+    }
+
+    private void CloseRopeMode()
+    {
+        _ropeMode = false;
+        _ropeTypeId = null;
+        _ropeFirstBall = null;
+        _ropeMessage = "";
+        _ropeMessageTimer = 0;
+        QueueRedraw();
+    }
+
+    private void ShowRopeMessage(string message)
+    {
+        _ropeMessage = message;
+        _ropeMessageTimer = 2.0;
+    }
+
+    /// <summary>绳子模式下的点击：返回、选绳子、依次点两个方块（同阵营才能连，无阵营方块不限）。</summary>
+    private void HandleRopePress(Vector2 point)
+    {
+        if (_backRect.HasPoint(point))
+        {
+            if (_ropeTypeId is not null)
+            {
+                // 正在连接时按“返回”= 取消这次连接，回到选绳子界面。
+                _ropeTypeId = null;
+                _ropeFirstBall = null;
+                QueueRedraw();
+            }
+            else
+            {
+                CloseRopeMode();
+            }
+
+            return;
+        }
+
+        if (_ropeTypeId is null)
+        {
+            for (int i = 0; i < _ropeTileRects.Count; i++)
+            {
+                if (_ropeTileRects[i].HasPoint(point))
+                {
+                    _ropeTypeId = _ropeIds[i];
+                    _ropeFirstBall = null;
+                    ShowRopeMessage("已选中绳子「" + RopeDisplayName(_ropeTypeId) + "」，请点击第 1 个方块");
+                    QueueRedraw();
+                    return;
+                }
+            }
+
+            if (_startRect.HasPoint(point))
+            {
+                StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+            }
+
+            return;
+        }
+
+        if (_startRect.HasPoint(point))
+        {
+            StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+            return;
+        }
+
+        BallState? ball = PickBall(point);
+        if (ball is null)
+        {
+            return;
+        }
+
+        if (_ropeFirstBall is null)
+        {
+            _ropeFirstBall = ball;
+            ShowRopeMessage("正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）");
+            QueueRedraw();
+            return;
+        }
+
+        if (ReferenceEquals(ball, _ropeFirstBall))
+        {
+            return; // 同一个方块不能自己连自己
+        }
+
+        string firstName = BallName(_ropeFirstBall);
+        string secondName = BallName(ball);
+        if (RopeExists(_ropeTypeId, firstName, secondName))
+        {
+            ShowRopeMessage("不要重复添加绳子！");
+            _ropeFirstBall = null;
+            QueueRedraw();
+            return;
+        }
+
+        if (!RopeTeamsCompatible(TeamOf(_ropeFirstBall), TeamOf(ball)))
+        {
+            ShowRopeMessage("只能连接相同阵营的方块！");
+            _ropeFirstBall = null;
+            QueueRedraw();
+            return;
+        }
+
+        _session.DefaultRopes.Add((_ropeTypeId, firstName, secondName));
+        RebuildWorld();
+        ShowRopeMessage("绳子连接成功：" + firstName + " ↔ " + secondName + "（绳子「" + RopeDisplayName(_ropeTypeId) + "」）");
+
+        // 和 Python 原版一致：连好一条后回到“选绳子”阶段，方便继续连更多。
+        _ropeTypeId = null;
+        _ropeFirstBall = null;
+        QueueRedraw();
+    }
+
+    private BallState? PickBall(Vector2 point)
+    {
+        for (int i = _world.Balls.Count - 1; i >= 0; i--)
+        {
+            BallState ball = _world.Balls[i];
+            var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
+            if (ball.IsAlive && rect.HasPoint(point))
+            {
+                return ball;
+            }
+        }
+
+        return null;
+    }
+
+    private string RopeDisplayName(string ropeId)
+    {
+        return _session.Rules.RopeDefs.TryGetValue(ropeId, out RopeDef? def) ? def.DisplayName : ropeId;
+    }
+
+    private string BallName(BallState ball)
+    {
+        return _ballEntries.TryGetValue(ball, out RosterEntry? entry) ? entry.DisplayName : "";
+    }
+
+    private string? TeamOf(BallState ball)
+    {
+        return _ballEntries.TryGetValue(ball, out RosterEntry? entry) ? entry.Team : null;
+    }
+
+    /// <summary>阵营规则：任意一边没有阵营（如靶子）= 可以和任何方块连；否则必须阵营相同。</summary>
+    private static bool RopeTeamsCompatible(string? teamA, string? teamB)
+    {
+        if (teamA is null || teamB is null)
+        {
+            return true;
+        }
+
+        return teamA == teamB;
+    }
+
+    /// <summary>两个方块之间是否已经有同一种绳子（双向检查）。</summary>
+    private bool RopeExists(string ropeId, string nameA, string nameB)
+    {
+        foreach ((string id, string a, string b) in _session.DefaultRopes)
+        {
+            if (id != ropeId)
+            {
+                continue;
+            }
+
+            if ((a == nameA && b == nameB) || (a == nameB && b == nameA))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>无头自测（--editor-demo）：检查绳子规则（同阵营可连、不同阵营不可连、无阵营不限、重复绳拦截、能真的加进去）。</summary>
+    public bool DebugRopeRulesOk()
+    {
+        bool same = RopeTeamsCompatible("A", "A");
+        bool diff = !RopeTeamsCompatible("A", "B");
+        bool none = RopeTeamsCompatible(null, "A") && RopeTeamsCompatible("B", null);
+        bool dup = RopeExists("default_rope_0", "普通方块A1", "普通方块A2");
+
+        int before = _session.DefaultRopes.Count;
+        bool added = false;
+        if (_byName.ContainsKey("普通方块A1") && _byName.ContainsKey("普通方块A2")
+            && !RopeExists("default_rope_1", "普通方块A1", "普通方块A2"))
+        {
+            _session.DefaultRopes.Add(("default_rope_1", "普通方块A1", "普通方块A2"));
+            RebuildWorld();
+            added = _session.DefaultRopes.Count == before + 1;
+            _session.DefaultRopes.RemoveAt(_session.DefaultRopes.Count - 1);
+            RebuildWorld();
+        }
+
+        return same && diff && none && dup && added;
+    }
+
+    /// <summary>无头自测（--editor-demo）：绳子模式能打开、三种绳子格子都排进了面板。</summary>
+    public bool DebugOpenRopeModeCheck()
+    {
+        OpenRopeMode();
+        bool ok = _ropeMode
+                  && _ropeIds.Count == 3
+                  && _ropeTileRects.Count == 3
+                  && _ropeTileRects.All(rect => rect.Position.X >= 0 && rect.End.X <= 800 && rect.End.Y <= 900);
+        CloseRopeMode();
+        return ok;
+    }
+
+    /// <summary>无头自测（--editor-demo）：打开名单行编辑面板并返回它，供 Main 做增删改检查。</summary>
+    public RosterEditor DebugOpenRoster()
+    {
+        _rosterEditor?.RefreshRows();
+        if (_rosterEditor is not null)
+        {
+            _rosterEditor.Visible = true;
+        }
+
+        QueueRedraw();
+        return _rosterEditor!;
     }
 }
