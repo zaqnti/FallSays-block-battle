@@ -237,6 +237,7 @@ public partial class BattleScreen : Control
         }
 
         UpdateHover();
+        _view.Selected = _selected;
         _view.Refresh();
         _overlay.Refresh();
         QueueRedraw();
