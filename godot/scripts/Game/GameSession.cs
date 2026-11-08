@@ -47,6 +47,12 @@ public sealed class GameSession
     /// <summary>当前金币数量。</summary>
     public int Coins { get; private set; }
 
+    /// <summary>
+    /// 金币文件存在但内容异常（读不懂或为负数）时为 true：按 0 显示，但保存时不再覆盖原文件，
+    /// 避免把玩家手动放进去的文件悄悄改坏（与 Python 版口径一致）。
+    /// </summary>
+    private bool _coinsReadOnly;
+
     /// <summary>图鉴与常量数据。</summary>
     public ConfigData Data { get; private set; } = null!;
 
@@ -80,6 +86,21 @@ public sealed class GameSession
 
         session.DataResult = GameDataLoader.LoadFromTexts(json, skillConfigText, descriptionText);
         session.Data = session.DataResult.Data;
+
+        // 技能/特殊效果/说明配置有错时按“致命错误”处理：交给启动层显示中文错误界面，
+        // 不能只在控制台警告后静默降级（和 Python 版 show_config_error_screen 一致）。
+        if (session.DataResult.Errors.Count > 0)
+        {
+            var builder = new System.Text.StringBuilder();
+            builder.AppendLine("技能 / 特殊效果配置有问题：");
+            foreach (string error in session.DataResult.Errors)
+            {
+                builder.AppendLine("- " + error);
+            }
+
+            throw new InvalidOperationException(builder.ToString().TrimEnd());
+        }
+
         session.Rules = BattleRulesFactory.FromConfig(session.Data);
         session.LoadBlockDisplayNames();
         session.SetupDefaultRoster();
@@ -191,18 +212,29 @@ public sealed class GameSession
             if (File.Exists(CoinsPath))
             {
                 string text = File.ReadAllText(CoinsPath).Trim();
-                if (int.TryParse(text, out int value))
+                if (int.TryParse(text, out int value) && value >= 0)
                 {
                     Coins = value;
                     return;
                 }
+
+                // 文件在、但内容读不懂或是负数：按 0 显示，并且本次运行不覆盖它。
+                _coinsReadOnly = true;
+                Coins = 0;
+                GD.PushWarning("[P5] 金币文件内容异常，本次按 0 显示且不覆盖：" + CoinsPath);
+                return;
             }
         }
         catch (Exception error)
         {
-            GD.PushWarning("[P5] 读取金币文件失败：" + error.Message);
+            // 读取异常同样保护原文件，避免启动时被默认值覆盖。
+            _coinsReadOnly = true;
+            Coins = 0;
+            GD.PushWarning("[P5] 读取金币文件失败，本次按 0 显示且不覆盖：" + error.Message);
+            return;
         }
 
+        // 文件不存在：新玩家默认 100 金币（与 help.md 一致），第一次保存时创建文件。
         Coins = 100;
     }
 
@@ -221,6 +253,13 @@ public sealed class GameSession
     /// <summary>把当前金币写回文件；失败只打印警告，不中断游戏。返回是否保存成功。</summary>
     public bool SaveCoins()
     {
+        // 原文件内容异常时按只读处理，不覆盖玩家文件（与 Python 版口径一致）。
+        if (_coinsReadOnly)
+        {
+            GD.PushWarning("[P5] 金币文件内容异常，本次不覆盖原文件：" + CoinsPath);
+            return false;
+        }
+
         try
         {
             string? directory = Path.GetDirectoryName(CoinsPath);

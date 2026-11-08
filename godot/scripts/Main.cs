@@ -26,8 +26,12 @@ public partial class Main : Node2D
     {
         GD.Print("[P0] 主场景已启动");
         string[] args = OS.GetCmdlineUserArgs();
-        // 程序异常退出时把作战记录收个尾，别留下没写完的 .md 文件。
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => BattleRecorder.End("运行出错退出");
+        // 程序异常退出时把作战记录收个尾，并把异常写进运行日志，方便排查。
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            BattleRecorder.End("运行出错退出");
+            GameLog.WriteException("程序运行出错（未捕获异常）", e.ExceptionObject as Exception);
+        };
         try
         {
             _session = GameSession.Create();
@@ -35,6 +39,7 @@ public partial class Main : Node2D
         catch (Exception error)
         {
             GD.PushError("[P1] 数据加载失败：" + error.Message);
+            GameLog.WriteException("启动失败（游戏数据加载出错）", error);
             // 无头验收模式直接退出（脚本看退出码）；正常双击启动则显示中文错误界面，避免“一闪就没”。
             if (HasArg(args, "--selftest") || HasArg(args, "--arena-demo") || HasArg(args, "--editor-demo") || ArgValue(args, "--shot") is not null)
             {
