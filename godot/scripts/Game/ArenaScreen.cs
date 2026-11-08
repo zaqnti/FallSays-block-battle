@@ -871,7 +871,38 @@ public partial class ArenaScreen : Control
 
     private void DrawOverlayContent(DrawOverlay overlay)
     {
-        if (_world is null || _phase != Phase.PreBattle || _selectedSide is null)
+        if (_world is null)
+        {
+            return;
+        }
+
+        // 本场分出胜负后，在战场中央显示“xx 胜利了！”/“平局”大字（原版普通对局和赌斗场都显示）；
+        // 赌斗场在 RoundResult / Finished 阶段继续留着上一场的画面和文字。
+        if (_world.Victory is not null && _phase is Phase.RoundResult or Phase.Finished)
+        {
+            VictoryResult victory = _world.Victory;
+            string text;
+            Color color;
+            if (victory.IsDraw)
+            {
+                text = "平局";
+                color = UiTheme.DrawTextColor;
+            }
+            else if (victory.Team is not null)
+            {
+                text = UiTheme.TeamDisplayName(_session, victory.Team) + " 胜利！";
+                color = UiTheme.VictoryTextColor;
+            }
+            else
+            {
+                text = (victory.Ball?.Name ?? "方块") + " 胜利！";
+                color = UiTheme.VictoryTextColor;
+            }
+
+            UiTheme.DrawText(overlay, text, 60, color, 400, 300, centered: true, shadow: true);
+        }
+
+        if (_phase != Phase.PreBattle || _selectedSide is null)
         {
             return;
         }

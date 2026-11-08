@@ -348,6 +348,8 @@ public static class BattleRulesFactory
                 AttackBonus = ReadDouble(level, "attack_bonus", 0.0),
                 CollisionDamageReduce = ReadDouble(level, "collision_damage_reduce", 0.0),
                 BurnHealHp = ReadDouble(level, "burn_heal_hp", 0.0),
+                GlowRadius = ReadDouble(level, "glow_radius", 0.0),
+                GlowStrength = ReadDouble(level, "glow_strength", 0.0),
             });
         }
     }

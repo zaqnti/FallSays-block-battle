@@ -93,7 +93,47 @@ public partial class Main : Node2D
                 }
                 else
                 {
-                    var shotWorld = _session.CreateBattleFromRoster(startImmediately: true);
+                    BattleWorld shotWorld;
+                    if (HasArg(args, "--status"))
+                    {
+                        // 截图验收：用一个干净的小战场，检查冰冻 / 冰减速 / 烈焰升级的变色与变体贴图。
+                        shotWorld = _session.CreateWorld();
+                        _session.SpawnBlock(shotWorld, "block_1", 80, 140, "冰测普通", "A");
+                        _session.SpawnBlock(shotWorld, "block_guard", 260, 140, "冰测护盾", "A");
+                        _session.SpawnBlock(shotWorld, "block_ice", 440, 140, "冰测冰块", "B");
+                        _session.SpawnBlock(shotWorld, "block_fire", 620, 140, "冰测火焰", "B");
+                        _session.SpawnBlock(shotWorld, "block_1", 80, 360, "冰测普通2", "B");
+                        _session.SpawnBlock(shotWorld, "block_guard", 260, 360, "冰测护盾2", "B");
+                        _session.SpawnBlock(shotWorld, "block_fire", 440, 360, "火测火焰2", "A");
+                        _session.SpawnBlock(shotWorld, "block_1", 620, 360, "冰测普通3", "A");
+                        int index = 0;
+                        foreach (BallState ball in shotWorld.Balls)
+                        {
+                            index++;
+                            if (index == 1)
+                            {
+                                ball.Frozen = true;
+                            }
+                            else if (index == 2)
+                            {
+                                ball.IceSlowed = true;
+                            }
+                            else if (index == 4)
+                            {
+                                ball.FlameUpgradeLevel = 2;
+                            }
+                            else if (index == 7)
+                            {
+                                ball.FlameUpgradeLevel = 1;
+                            }
+                        }
+
+                        shotWorld.StartBattle();
+                    }
+                    else
+                    {
+                        shotWorld = _session.CreateBattleFromRoster(startImmediately: true);
+                    }
                     BattleScreen battle = ShowBattle(shotWorld, autoStart: true);
                     if (HasArg(args, "--select"))
                     {
@@ -462,3 +502,4 @@ public partial class Main : Node2D
         return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
     }
 }
+

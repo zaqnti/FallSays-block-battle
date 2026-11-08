@@ -96,6 +96,12 @@ public sealed class FlameUpgradeLevel
     public double CollisionDamageReduce { get; init; }
 
     public double BurnHealHp { get; init; }
+
+    /// <summary>升级后贴图高亮区域的半径比例（以中心到最远角落的距离为 1.0）。</summary>
+    public double GlowRadius { get; init; }
+
+    /// <summary>升级后贴图向中心高亮色混合的强度（0~1）。</summary>
+    public double GlowStrength { get; init; }
 }
 
 /// <summary>冰冻状态的数值规则（对应 config.py 的 STATUS_DEFS["frozen"]）。</summary>

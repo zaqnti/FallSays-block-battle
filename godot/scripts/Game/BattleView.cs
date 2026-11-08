@@ -16,11 +16,13 @@ public partial class BattleView : Node2D
     private const float FieldWidth = 800f;
     private const float FieldHeight = 600f;
 
-    private static readonly Color FrozenTint = new(0.45f, 0.7f, 1f, 0.45f);
-    private static readonly Color IceSlowTint = new(0.6f, 0.8f, 1f, 0.22f);
+    private static readonly Color IceTintColor = new(150f / 255f, 210f / 255f, 1f, 1f);
+    private const float IceSlowTintRatio = 0.35f;
+    private const float FrozenTintRatio = 0.7f;
     private static readonly Color FrozenTimeColor = Colors.White;
     private static readonly Color FreezeHitColor = Color.Color8(255, 220, 120);
     private static readonly Color ChargeNumColor = Color.Color8(55, 130, 255);
+    private static readonly Color BurnNumColor = Color.Color8(255, 235, 150);
     private static readonly Color SelectedOutlineColor = Color.Color8(255, 215, 70);
     private static readonly Color RopeWire = Color.Color8(212, 175, 55);
     private static readonly Color RopeDark = Color.Color8(120, 45, 35);
@@ -34,6 +36,12 @@ public partial class BattleView : Node2D
 
     /// <summary>方块 id → 贴图相对路径（由 GameSession 注入，例如 block_1 → units/block_1.png）。</summary>
     public Func<string, string?>? TextureProvider { get; set; }
+
+    /// <summary>冰冻 / 冰减速 / 烈焰升级的贴图变体缓存（原版是开局前做一次染色贴图，这里首次用时生成后缓存）。</summary>
+    private readonly Dictionary<(string BlockId, string Variant), Texture2D?> _variantTextures = new();
+
+    /// <summary>逐像素处理用的基础贴图副本缓存（同一方块只取一次）。</summary>
+    private readonly Dictionary<string, Image?> _variantImageCache = new();
 
     public void Refresh()
     {
@@ -244,9 +252,9 @@ public partial class BattleView : Node2D
     {
         var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
 
-        // 贴图（没有贴图时用深色方块兜底）
-        string? texturePath = TextureProvider?.Invoke(ball.Id);
-        Texture2D? texture = texturePath is not null ? UiTheme.LoadTexture(texturePath) : null;
+        // 贴图（没有贴图时用深色方块兜底）：状态 / 烈焰升级优先换“染色/变体”贴图，
+        // 和原版一样是整张贴图换掉，而不是在上面盖一层半透明色。
+        Texture2D? texture = GetBallTexture(ball);
         if (texture is not null)
         {
             DrawTextureRect(texture, rect, false);
@@ -254,16 +262,6 @@ public partial class BattleView : Node2D
         else
         {
             DrawRect(rect, Color.Color8(48, 48, 54));
-        }
-
-        // 冰冻/冰减速的淡蓝色覆盖层
-        if (ball.Frozen)
-        {
-            DrawRect(rect, FrozenTint);
-        }
-        else if (ball.IceSlowed)
-        {
-            DrawRect(rect, IceSlowTint);
         }
 
         // 队伍色边框：只有 A/B/C/D 四个正常队伍画；隐藏电极阵营不画（原版规则）。
@@ -282,14 +280,205 @@ public partial class BattleView : Node2D
         }
     }
 
+    /// <summary>按方块当前状态选择要画的贴图：烈焰升级 &gt; 冰冻 &gt; 冰减速 &gt; 普通。</summary>
+    private Texture2D? GetBallTexture(BallState ball)
+    {
+        if (ball.HasSkill("flame_upgrade") && ball.FlameUpgradeLevel > 0 && World is not null)
+        {
+            int index = Math.Min(ball.FlameUpgradeLevel - 1, World.Rules.FlameUpgradeLevels.Count - 1);
+            if (index >= 0)
+            {
+                FlameUpgradeLevel level = World.Rules.FlameUpgradeLevels[index];
+                Texture2D? flame = GetFlameTexture(ball.Id, index, level.GlowRadius, level.GlowStrength);
+                if (flame is not null)
+                {
+                    return flame;
+                }
+            }
+        }
+
+        if (ball.Frozen)
+        {
+            return GetTintedTexture(ball.Id, "frozen", FrozenTintRatio);
+        }
+
+        if (ball.IceSlowed)
+        {
+            return GetTintedTexture(ball.Id, "chilled", IceSlowTintRatio);
+        }
+
+        return GetBaseTexture(ball.Id);
+    }
+
+    private Texture2D? GetBaseTexture(string blockId)
+    {
+        var key = (blockId, "base");
+        if (_variantTextures.TryGetValue(key, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        string? path = TextureProvider?.Invoke(blockId);
+        Texture2D? texture = path is not null ? UiTheme.LoadTexture(path) : null;
+        _variantTextures[key] = texture;
+        return texture;
+    }
+
+    /// <summary>把基础贴图整体往冰蓝色混（对应原版 make_ice_tint：原色×(1-ratio)+冰蓝×ratio，透明度不变）。</summary>
+    private Texture2D? GetTintedTexture(string blockId, string variant, float ratio)
+    {
+        var key = (blockId, variant);
+        if (_variantTextures.TryGetValue(key, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        Image? image = GetEditableImage(blockId);
+        if (image is null)
+        {
+            _variantTextures[key] = null;
+            return null;
+        }
+
+        float keep = 1f - ratio;
+        for (int y = 0; y < image.GetHeight(); y++)
+        {
+            for (int x = 0; x < image.GetWidth(); x++)
+            {
+                Color color = image.GetPixel(x, y);
+                if (color.A <= 0.001f)
+                {
+                    continue;
+                }
+
+                color.R = color.R * keep + IceTintColor.R * ratio;
+                color.G = color.G * keep + IceTintColor.G * ratio;
+                color.B = color.B * keep + IceTintColor.B * ratio;
+                image.SetPixel(x, y, color);
+            }
+        }
+
+        var texture = ImageTexture.CreateFromImage(image);
+        _variantTextures[key] = texture;
+        return texture;
+    }
+
+    /// <summary>生成“烈焰升级后变亮”的贴图变体（对应原版 make_flame_glow_texture：中心高亮色向外扩散一圈）。</summary>
+    private Texture2D? GetFlameTexture(string blockId, int levelIndex, double glowRadius, double glowStrength)
+    {
+        string variant = "flame" + levelIndex;
+        var key = (blockId, variant);
+        if (_variantTextures.TryGetValue(key, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        Image? image = GetEditableImage(blockId);
+        if (image is null || glowRadius <= 0.0 || glowStrength <= 0.0)
+        {
+            _variantTextures[key] = image is null ? null : GetBaseTexture(blockId);
+            return _variantTextures[key];
+        }
+
+        int width = image.GetWidth();
+        int height = image.GetHeight();
+        float sampleLeft = Math.Max(0, width * 0.4f);
+        float sampleRight = Math.Min(width, width * 0.6f + 1f);
+        float sampleTop = Math.Max(0, height * 0.4f);
+        float sampleBottom = Math.Min(height, height * 0.6f + 1f);
+        float rSum = 0f;
+        float gSum = 0f;
+        float bSum = 0f;
+        int count = 0;
+        for (int y = (int)sampleTop; y < (int)sampleBottom; y++)
+        {
+            for (int x = (int)sampleLeft; x < (int)sampleRight; x++)
+            {
+                Color color = image.GetPixel(x, y);
+                rSum += color.R;
+                gSum += color.G;
+                bSum += color.B;
+                count++;
+            }
+        }
+
+        Color highlight = count > 0
+            ? new Color(rSum / count, gSum / count, bSum / count)
+            : Colors.White;
+        float centerX = (width - 1) * 0.5f;
+        float centerY = (height - 1) * 0.5f;
+        float maxDistance = Mathf.Sqrt(width * 0.5f * width * 0.5f + height * 0.5f * height * 0.5f);
+        float radius = (float)glowRadius;
+        float strength = (float)glowStrength;
+        float falloffWidth = Math.Max(0.0001f, radius * 0.25f);
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                Color color = image.GetPixel(x, y);
+                if (color.A <= 0.001f)
+                {
+                    continue;
+                }
+
+                float dx = x - centerX;
+                float dy = y - centerY;
+                float distance = Mathf.Sqrt(dx * dx + dy * dy) / maxDistance;
+                if (distance > radius)
+                {
+                    continue;
+                }
+
+                float edge = distance > radius - falloffWidth ? (radius - distance) / falloffWidth : 1f;
+                float blend = Mathf.Clamp(strength * edge, 0f, 1f);
+                color.R += (highlight.R - color.R) * blend;
+                color.G += (highlight.G - color.G) * blend;
+                color.B += (highlight.B - color.B) * blend;
+                image.SetPixel(x, y, color);
+            }
+        }
+
+        var texture = ImageTexture.CreateFromImage(image);
+        _variantTextures[key] = texture;
+        return texture;
+    }
+
+    /// <summary>取一张可逐像素读写的基础贴图副本（带缓存，供染色 / 烈焰变体使用）。</summary>
+    private Image? GetEditableImage(string blockId)
+    {
+        if (_variantImageCache.TryGetValue(blockId, out Image? cached))
+        {
+            return cached;
+        }
+
+        string? path = TextureProvider?.Invoke(blockId);
+        Texture2D? texture = path is not null ? UiTheme.LoadTexture(path) : null;
+        Image? image = texture?.GetImage();
+        if (image is not null)
+        {
+            image = (Image)image.Duplicate();
+            if (image.IsCompressed())
+            {
+                image.Decompress();
+            }
+
+            image.Convert(Image.Format.Rgba8);
+        }
+
+        _variantImageCache[blockId] = image;
+        return image;
+    }
+
     private void DrawBallBars(BallState ball)
     {
         float barWidth = (float)ball.HitboxWidth;
         float barX = (float)ball.X;
         float barY = (float)ball.Y - 6f - 16f;
 
-        // 方块贴着上墙时，血条改画到方块下方（原版规则：血条不能藏进墙里）
-        if (barY < WallThickness)
+        // 方块太靠上、头顶没地方放血条时，血条改画到方块下方（原版规则：bar_y < 0 才翻下去；
+        // 血条画在墙壁之上，所以压到上墙是允许的）。
+        bool flipped = barY < 0f;
+        if (flipped)
         {
             barY = (float)ball.Y + (float)ball.HitboxHeight + 6f;
         }
@@ -299,11 +488,11 @@ public partial class BattleView : Node2D
         DrawRect(new Rect2(barX + 1.5f, barY + 1.5f, Math.Max(0f, barWidth - 3f) * ratio, 13f), UiTheme.HpBarFill);
         UiTheme.DrawText(this, ((int)Math.Round(ball.Hp)).ToString(), 13, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, centered: true);
 
-        // 护盾条（血条上方：空隙 2，高 6，蓝色）
+        // 护盾条画在血条外侧：血条在上方就画在血条上方；血条翻到下方就画在血条下面。
         if (ball.Shield > 0)
         {
             float shieldRatio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Shield / ball.MaxHp, 0.0, 1.0);
-            float shieldY = barY - 2f - 6f;
+            float shieldY = flipped ? barY + 16f + 2f : barY - 2f - 6f;
             DrawRect(new Rect2(barX, shieldY, barWidth, 6f), Colors.Black);
             DrawRect(new Rect2(barX + 1f, shieldY + 1f, Math.Max(0f, barWidth - 2f) * shieldRatio, 4f), UiTheme.ShieldBarFill);
         }
@@ -338,6 +527,18 @@ public partial class BattleView : Node2D
         for (int i = 0; i < statuses.Count; i++)
         {
             UiTheme.DrawStatusIcon(this, statuses[i], new Rect2(iconX + i * (iconSize + 2f), iconY, iconSize, iconSize));
+        }
+
+        // 烧伤图标左下角画“等级”、右下角画“层数”（原版 BURN_NUM_* 颜色）。
+        int burnIndex = statuses.IndexOf("burn");
+        if (burnIndex >= 0 && ball.Statuses.TryGetValue("burn", out StatusInstance? burn))
+        {
+            float burnX = iconX + burnIndex * (iconSize + 2f);
+            string levelText = ((int)Math.Round(burn.GetParam("level"))).ToString();
+            string stacksText = ((int)Math.Round(burn.GetParam("stacks"))).ToString();
+            UiTheme.DrawTextBold(this, levelText, 9, BurnNumColor, burnX + 1f, iconY + iconSize - 7f);
+            float stacksWidth = UiTheme.FontBold.GetStringSize(stacksText, HorizontalAlignment.Left, -1, 9).X;
+            UiTheme.DrawTextBold(this, stacksText, 9, BurnNumColor, burnX + iconSize - stacksWidth - 1f, iconY + iconSize - 7f);
         }
     }
 
