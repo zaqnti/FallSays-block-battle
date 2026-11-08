@@ -321,10 +321,11 @@ public partial class Main : Node2D
             }
 
             bool recordOk = RunRecordSelfTest();
-            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}");
+            bool arenaOk = _session.SelfTestArenaLayouts(out string arenaDetail);
+            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
             GD.Print(
-                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，金币 {_session.Coins}");
-            GetTree().Quit(recordOk ? 0 : 1);
+                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
+            GetTree().Quit(recordOk && arenaOk ? 0 : 1);
         }
         catch (Exception error)
         {
@@ -348,7 +349,12 @@ public partial class Main : Node2D
                 Directory.Delete(dir, true);
             }
 
-            BattleWorld world = _session.CreateBattleFromRoster(startImmediately: true);
+            // 专门摆两个互相重叠的不同阵营方块：第一步就一定会碰撞，
+            // 这样“撞上 / 掉血”这些事件不依赖随机速度，自测不会偶发失败。
+            BattleWorld world = _session.CreateWorld();
+            _session.SpawnBlock(world, "block_1", 300, 300, "记录测试A", "A");
+            _session.SpawnBlock(world, "block_1", 320, 300, "记录测试B", "B");
+            world.StartBattle();
             BattleRecorder.Begin(_session.BuildRecordRoster(world));
             for (int i = 0; i < 600 && world.Victory is null; i++)
             {

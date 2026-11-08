@@ -471,26 +471,407 @@ public sealed class GameSession
         return string.Join("、", names);
     }
 
-    /// <summary>按“价格”随机生成赌斗场一侧的阵容（P5 简化版：随机挑 2 个方块，保证两边价格接近）。</summary>
-    public List<string> RollArenaSide(System.Random random, double targetPrice)
+    /// <summary>
+    /// 按“价格预算”随机生成赌斗场一侧的阵容（对应 Python 的 generate_arena_side）：
+    /// 每场从 ARENA_PRICE_RANGES 随机一个预算，尽量把预算花到 [预算-误差, 预算]；
+    /// 第 3 场预算到 620 时才可能买得起靶子（bazi，600 金币，彩蛋）；
+    /// 每边最多 ARENA_MAX_BLOCKS_PER_SIDE 块、最多 ARENA_MAX_ROPES_PER_SIDE 条绳子。
+    /// </summary>
+    public ArenaSideLayout RollArenaSide(System.Random random, int round, bool leftSide)
     {
-        var candidates = Data.Blocks.Keys.Where(id => id != "bazi").ToList();
-        var side = new List<string>();
-        double remaining = targetPrice;
-        while (side.Count < 2 && candidates.Count > 0)
+        (double minBudget, double maxBudget) = ReadArenaPriceRange(round);
+        double budget = minBudget + random.NextDouble() * Math.Max(0.0, maxBudget - minBudget);
+        double priceError = ReadConstantNumber("ARENA_PRICE_ERROR", 12.0);
+        int maxBlocks = Math.Max(1, (int)Math.Round(ReadConstantNumber("ARENA_MAX_BLOCKS_PER_SIDE", 14.0)));
+        int tries = Math.Max(1, (int)Math.Round(ReadConstantNumber("ARENA_GENERATE_TRIES", 6.0)));
+        List<string> pool = ReadArenaPool();
+
+        // 多试几次，取“总价最贴近预算”的一次；凑到误差范围内就可以提前收手。
+        List<string>? bestPicked = null;
+        double bestDistance = double.MaxValue;
+        for (int attempt = 0; attempt < tries; attempt++)
         {
-            // 优先选价格接近剩余预算的方块，选不到就随机。
-            string pick = candidates[random.Next(candidates.Count)];
-            if (side.Count == 0 || side.Count == 1)
+            var picked = new List<string>();
+            double total = 0;
+            while (picked.Count < maxBlocks)
             {
-                pick = candidates[random.Next(candidates.Count)];
+                double remaining = budget - total;
+                List<string> affordable = pool
+                    .Where(id => BlockPrice(id) <= remaining + priceError + 1e-9)
+                    .ToList();
+                if (affordable.Count == 0)
+                {
+                    break;
+                }
+
+                string pickId = PickArenaBlock(random, affordable, remaining);
+                picked.Add(pickId);
+                total += BlockPrice(pickId);
+                if (total >= budget - priceError)
+                {
+                    break;
+                }
             }
 
-            side.Add(pick);
-            candidates.Remove(pick);
-            remaining -= Data.Blocks[pick].Price;
+            double distance = Math.Abs(total - budget);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestPicked = picked;
+            }
+
+            if (total >= budget - priceError && total <= budget + priceError + 1e-9)
+            {
+                break;
+            }
         }
 
-        return side;
+        if (bestPicked is null || bestPicked.Count == 0)
+        {
+            bestPicked = new List<string> { pool.OrderBy(BlockPrice).First() };
+        }
+
+        var layout = new ArenaSideLayout();
+        double regionRatio = ReadConstantNumber("ARENA_SIDE_REGION_RATIO", 0.30);
+        double padding = ReadConstantNumber("ARENA_SIDE_PADDING", 8.0);
+        double regionWidth = BattleWidth * regionRatio;
+        double regionMinX = leftSide ? padding : BattleWidth - regionWidth + padding;
+        double regionMaxX = leftSide ? regionWidth - padding : BattleWidth - padding;
+        foreach (string blockId in bestPicked)
+        {
+            double hitbox = BlockHitbox(blockId);
+            (double x, double y) = FindArenaPosition(random, layout.Units, hitbox, regionMinX, regionMaxX);
+            layout.Units.Add(new ArenaUnit
+            {
+                BlockId = blockId,
+                X = x,
+                Y = y,
+                Hitbox = hitbox,
+            });
+        }
+
+        AddArenaRopes(random, layout);
+        return layout;
     }
+
+    /// <summary>从候选里挑一个方块：有预算时多数挑“最贴近剩余预算”的，偶尔随机，避免阵容总是最便宜那几个。</summary>
+    private string PickArenaBlock(System.Random random, List<string> affordable, double remaining)
+    {
+        if (remaining > 0 && random.NextDouble() < 0.65)
+        {
+            return affordable.OrderBy(id => Math.Abs(remaining - BlockPrice(id))).First();
+        }
+
+        return affordable[random.Next(affordable.Count)];
+    }
+
+    /// <summary>把一侧的方块摆进指定区域：先随机找不重叠的位置，找不到就退回网格排列。</summary>
+    private (double X, double Y) FindArenaPosition(System.Random random, List<ArenaUnit> placed, double hitbox, double regionMinX, double regionMaxX)
+    {
+        const double wall = 16.0; // 与 BattleWorld 的墙厚一致，用来夹住战场边缘。
+        double loX = Math.Max(regionMinX, wall);
+        double hiX = Math.Max(loX, regionMaxX - hitbox);
+        double loY = wall;
+        double hiY = Math.Max(loY, BattleHeight - wall - hitbox);
+        for (int attempt = 0; attempt < 80; attempt++)
+        {
+            double x = loX + random.NextDouble() * Math.Max(0.0, hiX - loX);
+            double y = loY + random.NextDouble() * Math.Max(0.0, hiY - loY);
+            if (!OverlapsAny(placed, x, y, hitbox))
+            {
+                return (x, y);
+            }
+        }
+
+        int index = placed.Count;
+        int columns = Math.Max(1, (int)((hiX - loX) / Math.Max(hitbox + 6.0, 1.0)) + 1);
+        double gridX = loX + (index % columns) * (hitbox + 6.0);
+        double gridY = loY + (index / columns) * (hitbox + 6.0);
+        return (Math.Min(gridX, hiX), Math.Min(gridY, hiY));
+    }
+
+    /// <summary>检查新方块是否和已放方块重叠（额外留 6 像素空隙，保证能挤进去）。</summary>
+    private static bool OverlapsAny(List<ArenaUnit> placed, double x, double y, double hitbox)
+    {
+        const double margin = 6.0;
+        foreach (ArenaUnit unit in placed)
+        {
+            if (x < unit.X + unit.Hitbox + margin
+                && unit.X < x + hitbox + margin
+                && y < unit.Y + unit.Hitbox + margin
+                && unit.Y < y + hitbox + margin)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>随机给一侧加绳子：每条按 ARENA_ROPE_CHANCE 概率出现，最多 ARENA_MAX_ROPES_PER_SIDE 条。</summary>
+    private void AddArenaRopes(System.Random random, ArenaSideLayout layout)
+    {
+        int maxRopes = Math.Max(0, (int)Math.Round(ReadConstantNumber("ARENA_MAX_ROPES_PER_SIDE", 3.0)));
+        double chance = ReadConstantNumber("ARENA_ROPE_CHANCE", 0.10);
+        List<string> ropeIds = ReadArenaRopeIds();
+        int guard = 0;
+        while (layout.Ropes.Count < maxRopes && layout.Units.Count >= 2 && guard++ < 128)
+        {
+            if (random.NextDouble() >= chance)
+            {
+                continue;
+            }
+
+            int a = random.Next(layout.Units.Count);
+            int b = random.Next(layout.Units.Count);
+            if (a == b)
+            {
+                continue;
+            }
+
+            bool duplicate = layout.Ropes.Any(rope =>
+                (rope.UnitA == a && rope.UnitB == b) || (rope.UnitA == b && rope.UnitB == a));
+            if (duplicate)
+            {
+                continue;
+            }
+
+            string ropeId = ropeIds.Count == 0 ? "default_rope_0" : ropeIds[random.Next(ropeIds.Count)];
+            layout.Ropes.Add((ropeId, a, b));
+        }
+    }
+
+    /// <summary>第 round 场（0 起）的押注倒计时秒数：旧版 config 是 8 / 10 / 11 秒。</summary>
+    public double ArenaBetSeconds(int round)
+    {
+        if (Data.Constants.TryGetValue("ARENA_BET_SECONDS", out JsonNode? node)
+            && node is JsonArray array
+            && array.Count > 0)
+        {
+            int index = Math.Clamp(round, 0, array.Count - 1);
+            if (array[index] is JsonValue value && value.TryGetValue(out double seconds) && seconds > 0)
+            {
+                return seconds;
+            }
+        }
+
+        return 10.0;
+    }
+
+    private double BlockPrice(string blockId)
+    {
+        return Data.Blocks.TryGetValue(blockId, out BlockDef? def) ? def.Price : 0.0;
+    }
+
+    /// <summary>方块碰撞箱外接正方形边长：方形取 Size，圆形取 2 倍半径。</summary>
+    private double BlockHitbox(string blockId)
+    {
+        if (!Data.Blocks.TryGetValue(blockId, out BlockDef? def))
+        {
+            return 50.0;
+        }
+
+        return string.Equals(def.HitboxType, "circle", StringComparison.OrdinalIgnoreCase)
+            ? def.Size * 2.0
+            : def.Size;
+    }
+
+    private double ReadConstantNumber(string name, double fallback)
+    {
+        if (Data.Constants.TryGetValue(name, out JsonNode? node)
+            && node is JsonValue value
+            && value.TryGetValue(out double number))
+        {
+            return number;
+        }
+
+        return fallback;
+    }
+
+    private (double Min, double Max) ReadArenaPriceRange(int round)
+    {
+        if (Data.Constants.TryGetValue("ARENA_PRICE_RANGES", out JsonNode? node)
+            && node is JsonArray ranges
+            && ranges.Count > 0)
+        {
+            int index = Math.Clamp(round, 0, ranges.Count - 1);
+            if (ranges[index] is JsonArray pair
+                && pair.Count >= 2
+                && pair[0] is JsonValue minNode && minNode.TryGetValue(out double min)
+                && pair[1] is JsonValue maxNode && maxNode.TryGetValue(out double max))
+            {
+                return (min, max);
+            }
+        }
+
+        return (140.0, 300.0);
+    }
+
+    private List<string> ReadArenaPool()
+    {
+        var pool = new List<string>();
+        if (Data.Constants.TryGetValue("ARENA_BLOCK_POOL", out JsonNode? node) && node is JsonArray array)
+        {
+            foreach (JsonNode? item in array)
+            {
+                if (item is JsonValue value
+                    && value.TryGetValue(out string? id)
+                    && !string.IsNullOrEmpty(id)
+                    && Data.Blocks.ContainsKey(id)
+                    && !pool.Contains(id))
+                {
+                    pool.Add(id);
+                }
+            }
+        }
+
+        if (pool.Count == 0)
+        {
+            pool.AddRange(Data.Blocks.Keys);
+        }
+
+        return pool;
+    }
+
+    private List<string> ReadArenaRopeIds()
+    {
+        var ids = new List<string>();
+        if (Data.Constants.TryGetValue("ARENA_RANDOM_ROPE_IDS", out JsonNode? node) && node is JsonArray array)
+        {
+            foreach (JsonNode? item in array)
+            {
+                if (item is JsonValue value
+                    && value.TryGetValue(out string? id)
+                    && !string.IsNullOrEmpty(id)
+                    && Rules.RopeDefs.ContainsKey(id))
+                {
+                    ids.Add(id);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// 赌斗场随机阵容自测（无头验收用）：固定种子生成三场左右两侧阵容，
+    /// 检查每边方块数与总价预算、方块站位在各自区域内、同侧不重叠、绳子数量与端点、靶子只可能出现在第 3 场。
+    /// </summary>
+    public bool SelfTestArenaLayouts(out string detail)
+    {
+        var random = new System.Random(20261108);
+        double priceError = ReadConstantNumber("ARENA_PRICE_ERROR", 12.0);
+        int maxBlocks = Math.Max(1, (int)Math.Round(ReadConstantNumber("ARENA_MAX_BLOCKS_PER_SIDE", 14.0)));
+        int maxRopes = Math.Max(0, (int)Math.Round(ReadConstantNumber("ARENA_MAX_ROPES_PER_SIDE", 3.0)));
+        double regionRatio = ReadConstantNumber("ARENA_SIDE_REGION_RATIO", 0.30);
+        for (int round = 0; round < 3; round++)
+        {
+            (double minBudget, double maxBudget) = ReadArenaPriceRange(round);
+            for (int side = 0; side < 2; side++)
+            {
+                bool leftSide = side == 0;
+                ArenaSideLayout layout = RollArenaSide(random, round, leftSide);
+                string label = $"第 {round + 1} 场 {(leftSide ? "A" : "B")} 侧";
+                if (layout.Units.Count < 1 || layout.Units.Count > maxBlocks)
+                {
+                    detail = $"{label}方块数 {layout.Units.Count} 超出 1..{maxBlocks}";
+                    return false;
+                }
+
+                double total = 0;
+                double regionMin = leftSide ? 0.0 : BattleWidth * (1.0 - regionRatio);
+                double regionMax = leftSide ? BattleWidth * regionRatio : BattleWidth;
+                foreach (ArenaUnit unit in layout.Units)
+                {
+                    if (!Data.Blocks.TryGetValue(unit.BlockId, out BlockDef? def))
+                    {
+                        detail = $"{label}含未知方块 {unit.BlockId}";
+                        return false;
+                    }
+
+                    total += def.Price;
+                    if (round < 2 && unit.BlockId == "bazi")
+                    {
+                        detail = $"{label}在预算较低的场次买到了靶子";
+                        return false;
+                    }
+
+                    if (unit.X < regionMin - 0.5
+                        || unit.X + unit.Hitbox > regionMax + 0.5
+                        || unit.Y < 15.5
+                        || unit.Y + unit.Hitbox > BattleHeight - 15.5)
+                    {
+                        detail = $"{label}方块 {unit.BlockId} 站到了区域外（{unit.X:0.#}, {unit.Y:0.#}）";
+                        return false;
+                    }
+                }
+
+                if (total < minBudget - priceError - 0.01 || total > maxBudget + priceError + 0.01)
+                {
+                    detail = $"{label}总价 {total:0.#} 不在预算 {minBudget:0.#}~{maxBudget:0.#}±{priceError:0.#} 内";
+                    return false;
+                }
+
+                for (int i = 0; i < layout.Units.Count; i++)
+                {
+                    for (int j = i + 1; j < layout.Units.Count; j++)
+                    {
+                        ArenaUnit a = layout.Units[i];
+                        ArenaUnit b = layout.Units[j];
+                        bool overlap = a.X < b.X + b.Hitbox - 0.5
+                                       && b.X < a.X + a.Hitbox - 0.5
+                                       && a.Y < b.Y + b.Hitbox - 0.5
+                                       && b.Y < a.Y + a.Hitbox - 0.5;
+                        if (overlap)
+                        {
+                            detail = $"{label}方块 {i + 1} 与 {j + 1} 重叠";
+                            return false;
+                        }
+                    }
+                }
+
+                if (layout.Ropes.Count > maxRopes)
+                {
+                    detail = $"{label}绳子 {layout.Ropes.Count} 条超过 {maxRopes}";
+                    return false;
+                }
+
+                foreach ((string ropeId, int unitA, int unitB) in layout.Ropes)
+                {
+                    if (unitA == unitB
+                        || unitA < 0 || unitB < 0
+                        || unitA >= layout.Units.Count || unitB >= layout.Units.Count)
+                    {
+                        detail = $"{label}有非法绳子端点";
+                        return false;
+                    }
+
+                    if (!Rules.RopeDefs.ContainsKey(ropeId))
+                    {
+                        detail = $"{label}绳子 id {ropeId} 不存在";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        detail = "三场两侧阵容均符合价格预算与站位规则";
+        return true;
+    }
+}
+
+/// <summary>赌斗场随机阵容里的一个单位：图鉴 id、初始坐标、碰撞箱边长（用于摆放避让）。</summary>
+public sealed class ArenaUnit
+{
+    public string BlockId { get; init; } = "block_1";
+    public double X { get; init; }
+    public double Y { get; init; }
+    public double Hitbox { get; init; } = 50.0;
+}
+
+/// <summary>赌斗场一侧的随机阵容：方块单位 + 同侧绳子（绳子端点用单位下标表示）。</summary>
+public sealed class ArenaSideLayout
+{
+    public List<ArenaUnit> Units { get; } = new();
+    public List<(string RopeId, int UnitA, int UnitB)> Ropes { get; } = new();
 }

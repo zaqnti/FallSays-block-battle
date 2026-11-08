@@ -16,11 +16,10 @@ namespace BallGame.Game;
 public partial class ArenaScreen : Control
 {
     private const double FixedDt = 1.0 / 60.0;
-    private const double PreBattleSeconds = 120.0;
+    private const double DefaultBetSeconds = 10.0;
     private const double RoundMaxSeconds = 180.0;
     private const int RoundCount = 3;
     private static readonly int[] BetCoins = { 50, 60, 75 };
-    private static readonly int[] PriceTargets = { 220, 300, 440 };
 
     public event Action? BackRequested;
     public event Action? DemoFinished;
@@ -47,7 +46,8 @@ public partial class ArenaScreen : Control
     private string? _selectedSide;
     private int _accumulated;
     private readonly List<string?> _roundWinners = new();
-    private double _betTimeLeft = PreBattleSeconds;
+    private double _betTimeLeft = DefaultBetSeconds;
+    private double _betLimit = DefaultBetSeconds;
     private double _roundTimer;
     private double _accum;
     private double _phaseElapsed;
@@ -160,7 +160,9 @@ public partial class ArenaScreen : Control
         _overlay.Visible = true;
         _selectedSide = null;
         _selected = null;
-        _betTimeLeft = PreBattleSeconds;
+        // 每场押注倒计时不同：旧版 config 是 8 / 10 / 11 秒。
+        _betLimit = _session.ArenaBetSeconds(_round - 1);
+        _betTimeLeft = _betLimit;
         _roundTimer = 0;
         _accum = 0;
         _phaseElapsed = 0;
@@ -173,25 +175,42 @@ public partial class ArenaScreen : Control
     {
         BattleWorld world = _session.CreateWorld();
         var random = new System.Random();
-        int target = PriceTargets[Math.Clamp(_round - 1, 0, PriceTargets.Length - 1)];
-        List<string> left = _session.RollArenaSide(random, target);
-        List<string> right = _session.RollArenaSide(random, target);
-        double[] ySlots = { 250, 420 };
-        double[] leftX = { 150, 150 };
-        double[] rightX = { 650, 650 };
-        for (int i = 0; i < left.Count && i < 2; i++)
-        {
-            string name = "A方" + _session.BlockDisplayName(left[i]) + (i + 1);
-            _session.SpawnBlock(world, left[i], leftX[i], ySlots[i], name, "A");
-        }
-
-        for (int i = 0; i < right.Count && i < 2; i++)
-        {
-            string name = "B方" + _session.BlockDisplayName(right[i]) + (i + 1);
-            _session.SpawnBlock(world, right[i], rightX[i], ySlots[i], name, "B");
-        }
-
+        // 每场随机预算不同，按价格把预算花完（第 3 场可能买到靶子），两侧各自在 30% 区域内摆开。
+        ArenaSideLayout left = _session.RollArenaSide(random, _round - 1, leftSide: true);
+        ArenaSideLayout right = _session.RollArenaSide(random, _round - 1, leftSide: false);
+        List<BallState> leftBalls = SpawnArenaSide(world, left, "A", "A方");
+        List<BallState> rightBalls = SpawnArenaSide(world, right, "B", "B方");
+        CreateArenaRopes(world, left, leftBalls);
+        CreateArenaRopes(world, right, rightBalls);
         return world;
+    }
+
+    /// <summary>按随机阵容生成一侧方块，返回每个单位对应的方块（电极会生成一对，这里取第一个）。</summary>
+    private List<BallState> SpawnArenaSide(BattleWorld world, ArenaSideLayout layout, string team, string namePrefix)
+    {
+        var balls = new List<BallState>();
+        for (int i = 0; i < layout.Units.Count; i++)
+        {
+            ArenaUnit unit = layout.Units[i];
+            string name = namePrefix + _session.BlockDisplayName(unit.BlockId) + (i + 1);
+            balls.Add(_session.SpawnBlock(world, unit.BlockId, unit.X, unit.Y, name, team));
+        }
+
+        return balls;
+    }
+
+    /// <summary>按随机阵容给一侧连上绳子（两端用单位下标表示）。</summary>
+    private static void CreateArenaRopes(BattleWorld world, ArenaSideLayout layout, List<BallState> balls)
+    {
+        foreach ((string ropeId, int unitA, int unitB) in layout.Ropes)
+        {
+            if (unitA < 0 || unitA >= balls.Count || unitB < 0 || unitB >= balls.Count || unitA == unitB)
+            {
+                continue;
+            }
+
+            world.CreateRope(ropeId, balls[unitA], balls[unitB]);
+        }
     }
 
     private void StartFight()
@@ -695,7 +714,7 @@ public partial class ArenaScreen : Control
         // 顶部红线：押注倒计时
         if (_phase == Phase.PreBattle)
         {
-            float ratio = (float)Math.Clamp(_betTimeLeft / PreBattleSeconds, 0.0, 1.0);
+            float ratio = (float)Math.Clamp(_betTimeLeft / Math.Max(0.001, _betLimit), 0.0, 1.0);
             DrawRect(new Rect2(0, 600, 800 * ratio, 8), UiTheme.BetLineColor);
             DrawRect(new Rect2(0, 600, 800, 8), new Color(220, 45, 45, 0.25f));
             DrawRect(new Rect2(0, 600, 800 * ratio, 8), UiTheme.BetLineColor);
