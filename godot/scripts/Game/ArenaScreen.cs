@@ -53,6 +53,7 @@ public partial class ArenaScreen : Control
     private double _phaseElapsed;
     private bool _paused;
     private bool _protectionApplied;
+    private string _settlementText = "";
     private BallState? _selected;
     private float _sidebarScroll;
     private float _sidebarContentHeight;
@@ -147,6 +148,7 @@ public partial class ArenaScreen : Control
         _accumulated = 0;
         _roundWinners.Clear();
         _protectionApplied = false;
+        _settlementText = "";
         StartRound();
     }
 
@@ -282,22 +284,64 @@ public partial class ArenaScreen : Control
     {
         _phase = Phase.Finished;
         int coinsBefore = _session.Coins;
-        int protectedCoins = coinsBefore + _accumulated;
+        int delta = _accumulated;
+        int protectedCoins = coinsBefore + delta;
+        bool noDeduct = false;
+        bool clampedToZero = false;
+
+        // 初级保护（唯一实现点，与 Python 原版一致）：
+        // 1) 余额本来 ≤0：整笔不扣；2) 余额 >0 但扣成负数：只扣到 0。
         if (protectedCoins < 0)
         {
-            protectedCoins = 0;
             _protectionApplied = true;
+            if (coinsBefore <= 0)
+            {
+                protectedCoins = coinsBefore;
+                noDeduct = true;
+            }
+            else
+            {
+                protectedCoins = 0;
+                clampedToZero = true;
+            }
         }
 
-        _session.AddCoins(protectedCoins - coinsBefore);
-        _session.SaveCoins();
-        GameLog.Write($"[赌斗场] 三场结算：累计 {_accumulated:+0;-0;0} 金币，金币 {coinsBefore} → {_session.Coins}" + (_protectionApplied ? "（初级保护生效）" : ""));
+        bool saved = _session.AddCoins(protectedCoins - coinsBefore);
+        int balance = _session.Coins;
+
+        if (noDeduct)
+        {
+            _settlementText = $"初级保护：金币不足，本次不扣除（应扣 {-delta}，现在 {balance} 金币）";
+        }
+        else if (clampedToZero)
+        {
+            _settlementText = $"初级保护：金币扣到 0（原本 {coinsBefore}，应扣 {-delta}）";
+        }
+        else if (delta > 0)
+        {
+            _settlementText = $"结算：+{delta} 金币，现在 {balance} 金币";
+        }
+        else if (delta < 0)
+        {
+            _settlementText = $"结算：-{-delta} 金币，现在 {balance} 金币";
+        }
+        else
+        {
+            _settlementText = "结算：0 金币";
+        }
+
+        if (!saved)
+        {
+            _settlementText += "（金币文件保存失败）";
+        }
+
+        GameLog.Write($"[赌斗场] 三场结算：累计 {delta:+0;-0;0} 金币，金币 {coinsBefore} → {balance}" + (_protectionApplied ? "（初级保护生效）" : ""));
         _phaseElapsed = 0;
         QueueRedraw();
 
         if (AutoPlay)
         {
-            GD.Print($"[ARENA] 自动演示完成：3 场累计 {_accumulated:+0;-0;0} 金币，当前金币 {_session.Coins}");
+            GD.Print($"[ARENA] 自动演示完成：3 场累计 {delta:+0;-0;0} 金币，当前金币 {balance}");
             DemoFinished?.Invoke();
         }
     }
@@ -726,6 +770,10 @@ public partial class ArenaScreen : Control
             }
 
             UiTheme.DrawText(this, resultText, 22, Color.Color8(60, 60, 60), 400, 762, centered: true);
+
+            // 下一场提示：三场打完后不再提示“准备中”，改为“正在结算”。
+            string nextHint = _round >= RoundCount ? "本次赌斗结束，正在结算…" : "下一场准备中…";
+            UiTheme.DrawText(this, nextHint, 20, Color.Color8(110, 100, 125), 400, 800, centered: true);
         }
 
         // 三场结算
@@ -750,11 +798,16 @@ public partial class ArenaScreen : Control
             }
 
             UiTheme.DrawText(this, summary, 24, Color.Color8(60, 60, 60), 400, 704, centered: true);
-            string settlement = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
-            UiTheme.DrawText(this, settlement, 22, UiTheme.AccumulatedColor(_accumulated), 400, 790, centered: true);
-            if (_protectionApplied)
+            string accumulatedText = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
+            UiTheme.DrawText(this, accumulatedText, 22, UiTheme.AccumulatedColor(_accumulated), 400, 790, centered: true);
+
+            // 结算明细（+X / -X / 0，初级保护两种口径，保存失败后缀）——由 FinishArena 生成，界面只负责显示。
+            if (_settlementText.Length > 0)
             {
-                UiTheme.DrawText(this, "初级保护：金币不会被扣成负数，本次只扣到 0", 20, UiTheme.SettlementProtect, 400, 820, centered: true);
+                Color settlementColor = _settlementText.StartsWith("初级保护", StringComparison.Ordinal)
+                    ? UiTheme.SettlementProtect
+                    : UiTheme.AccumulatedColor(_accumulated == 0 ? 0 : Math.Sign(_accumulated));
+                UiTheme.DrawText(this, _settlementText, 20, settlementColor, 400, 820, centered: true);
             }
         }
 

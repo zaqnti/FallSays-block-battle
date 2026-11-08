@@ -99,6 +99,7 @@ public partial class EditorScreen : Control
 
     private void BuildPalette()
     {
+        // 先按 Python 原版的习惯顺序排，再把图鉴里其余方块追加在后面（ED-03：不再硬编码死 8 个 id）。
         string[] preferred =
         {
             "block_1", "block_guard", "bazi", "block_ice",
@@ -106,16 +107,46 @@ public partial class EditorScreen : Control
         };
         foreach (string id in preferred)
         {
-            if (_session.Data.Blocks.ContainsKey(id))
+            if (_session.Data.Blocks.ContainsKey(id) && !_paletteBlockIds.Contains(id))
             {
                 _paletteBlockIds.Add(id);
             }
         }
 
-        _paletteRects.Clear();
-        for (int i = 0; i < _paletteBlockIds.Count; i++)
+        foreach (string id in _session.Data.Blocks.Keys)
         {
-            _paletteRects.Add(new Rect2(TileLeft + i * (TileSize + TileGap), TileTop, TileSize, TileSize));
+            if (!_paletteBlockIds.Contains(id))
+            {
+                _paletteBlockIds.Add(id);
+            }
+        }
+
+        BuildPaletteRects();
+    }
+
+    /// <summary>
+    /// 按图鉴数量排一格一行：默认 88 像素，方块多了就整体缩小，保证都能塞进 800 宽的面板
+    /// （对应 Python 原版按可用宽度自动分格）。
+    /// </summary>
+    private void BuildPaletteRects()
+    {
+        _paletteRects.Clear();
+        int count = _paletteBlockIds.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        const float sideMargin = 8f;
+        float available = 800f - sideMargin * 2f;
+        float slot = Math.Min(TileSize, (available - (count - 1) * TileGap) / count);
+        slot = Math.Max(40f, slot);
+        float totalWidth = count * slot + (count - 1) * TileGap;
+        float startX = (800f - totalWidth) * 0.5f;
+        float top = TileTop + (TileSize - slot) * 0.5f;
+        for (int i = 0; i < count; i++)
+        {
+            _paletteRects.Add(new Rect2(startX + i * (slot + TileGap), top, slot, slot));
         }
     }
 
@@ -191,8 +222,16 @@ public partial class EditorScreen : Control
 
     private void AddBlock(string blockId, Vector2 dropPoint)
     {
-        double x = Math.Clamp(dropPoint.X - 25, WallThickness, 800 - WallThickness - 50);
-        double y = Math.Clamp(dropPoint.Y - 25, WallThickness, 600 - WallThickness - 50);
+        // 夹取和居中都按方块真实碰撞箱算（圆：直径 2×尺寸；方：边长），
+        // 否则靶子这种大尺寸方块会被 50 像素写死的边界卡到墙外（ED-06）。
+        double hitbox = 50;
+        if (_session.Data.Blocks.TryGetValue(blockId, out BlockDef? def))
+        {
+            hitbox = def.HitboxType.Equals("circle", StringComparison.OrdinalIgnoreCase) ? def.Size * 2 : def.Size;
+        }
+
+        double x = Math.Clamp(dropPoint.X - hitbox / 2, WallThickness, 800 - WallThickness - hitbox);
+        double y = Math.Clamp(dropPoint.Y - hitbox / 2, WallThickness, 600 - WallThickness - hitbox);
         string displayName = MakeDisplayName(blockId);
         string team = dropPoint.X < 400 ? "A" : "B";
         _session.Roster.Add(new RosterEntry { DisplayName = displayName, X = x, Y = y, BlockId = blockId, Team = team });
@@ -346,7 +385,7 @@ public partial class EditorScreen : Control
                 continue; // 正在拖走的格子先不画
             }
 
-            float displaySize = GetDisplaySize(blockId);
+            float displaySize = GetDisplaySize(blockId, rect.Size.X);
             var textureRect = new Rect2(
                 rect.Position.X + (rect.Size.X - displaySize) * 0.5f,
                 rect.Position.Y + (rect.Size.Y - displaySize) * 0.5f,
@@ -362,18 +401,18 @@ public partial class EditorScreen : Control
                 DrawRect(textureRect, Color.Color8(60, 60, 66));
             }
 
-            // 方块 id 小字：Python 原版是 16 号加粗，画在槽位正下方。
-            UiTheme.DrawTextBold(this, blockId, 16, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
+            // 图鉴小字改为中文显示名（英文 id 会互相重叠、玩家也看不懂）。
+            UiTheme.DrawTextBold(this, _session.BlockDisplayName(blockId), 16, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
         }
     }
 
     /// <summary>图鉴里画多大：取方块真实尺寸，但不能超过槽位（对应 Python 的 min(size, slot_px)）。</summary>
-    private float GetDisplaySize(string blockId)
+    private float GetDisplaySize(string blockId, float slotSize)
     {
-        float size = TileSize;
+        float size = slotSize;
         if (_session.Data.Blocks.TryGetValue(blockId, out BlockDef? def))
         {
-            size = Math.Min((float)def.Size, TileSize);
+            size = Math.Min((float)def.Size, slotSize);
         }
 
         return Math.Max(16.0f, size);
@@ -389,7 +428,14 @@ public partial class EditorScreen : Control
         {
             Texture2D? texture = UiTheme.LoadTexture(ResolveTexture(_dragBlockId) ?? "");
             Vector2 mouse = GetLocalMousePosition();
-            float displaySize = GetDisplaySize(_dragBlockId);
+            float slot = TileSize;
+            int paletteIndex = _paletteBlockIds.IndexOf(_dragBlockId);
+            if (paletteIndex >= 0 && paletteIndex < _paletteRects.Count)
+            {
+                slot = _paletteRects[paletteIndex].Size.X;
+            }
+
+            float displaySize = GetDisplaySize(_dragBlockId, slot);
             var rect = new Rect2(mouse.X - displaySize * 0.5f, mouse.Y - displaySize * 0.5f, displaySize, displaySize);
             if (texture is not null)
             {

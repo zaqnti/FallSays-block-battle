@@ -206,8 +206,8 @@ public sealed class GameSession
         Coins = 100;
     }
 
-    /// <summary>改金币并立即写回文件（P5 唯一入口，界面不要自己写文件）。</summary>
-    public void AddCoins(int delta)
+    /// <summary>改金币并立即写回文件（P5 唯一入口，界面不要自己写文件）。返回是否保存成功。</summary>
+    public bool AddCoins(int delta)
     {
         Coins += delta;
         if (Coins < 0)
@@ -215,11 +215,11 @@ public sealed class GameSession
             Coins = 0;
         }
 
-        SaveCoins();
+        return SaveCoins();
     }
 
-    /// <summary>把当前金币写回文件；失败只打印警告，不中断游戏。</summary>
-    public void SaveCoins()
+    /// <summary>把当前金币写回文件；失败只打印警告，不中断游戏。返回是否保存成功。</summary>
+    public bool SaveCoins()
     {
         try
         {
@@ -230,10 +230,12 @@ public sealed class GameSession
             }
 
             File.WriteAllText(CoinsPath, Coins.ToString());
+            return true;
         }
         catch (Exception error)
         {
             GD.PushWarning("[P5] 保存金币失败：" + error.Message);
+            return false;
         }
     }
 
@@ -364,6 +366,35 @@ public sealed class GameSession
         }
 
         return string.Join("、", names);
+    }
+
+    /// <summary>技能 id → 中文名（config.json skills[].display_name；查不到原样返回 id）。</summary>
+    public string SkillName(string id) => TableText(id, Data.Skills, "display_name", id);
+
+    /// <summary>技能 id → 中文说明（没有就返回空串）。</summary>
+    public string SkillDescription(string id) => TableText(id, Data.Skills, "description", "");
+
+    /// <summary>特殊效果 id → 中文名（config.json effects[].display_name；查不到原样返回 id）。</summary>
+    public string EffectName(string id) => TableText(id, Data.Effects, "display_name", id);
+
+    /// <summary>特殊效果 id → 中文说明（没有就返回空串）。</summary>
+    public string EffectDescription(string id) => TableText(id, Data.Effects, "description", "");
+
+    /// <summary>状态 id → 中文说明（config.json statuses[].description；没有就返回空串）。</summary>
+    public string StatusDescription(string id) => TableText(id, Data.Statuses, "description", "");
+
+    /// <summary>从技能/效果/状态的 JsonObject 里取一个中文字段，取不到用 fallback。</summary>
+    private static string TableText(string id, IReadOnlyDictionary<string, JsonObject> table, string field, string fallback)
+    {
+        if (table.TryGetValue(id, out JsonObject? raw)
+            && raw[field] is JsonValue value
+            && value.TryGetValue(out string? text)
+            && !string.IsNullOrWhiteSpace(text))
+        {
+            return text;
+        }
+
+        return fallback;
     }
 
     /// <summary>

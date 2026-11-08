@@ -36,6 +36,7 @@ public partial class BattleScreen : Control
     private double _timer;
     private double _accum;
     private double _victoryElapsed;
+    private bool _victoryLogged;
     private BallState? _selected;
     private readonly List<FloatingNumber> _floats = new();
     private float _sidebarScroll;
@@ -144,6 +145,7 @@ public partial class BattleScreen : Control
         _timer = 0;
         _accum = 0;
         _victoryElapsed = 0;
+        _victoryLogged = false;
         _selected = null;
         _floats.Clear();
         if (IsInstanceValid(_view))
@@ -212,6 +214,23 @@ public partial class BattleScreen : Control
             if (_world.Victory is not null && !_paused)
             {
                 _victoryElapsed += delta;
+            }
+
+            // 倒计时结束、正式定格时写一次“战斗结束”日志（正常对局也要留档，与机制约定一致）。
+            if (_world.Victory is not null && !_victoryLogged && _victoryElapsed >= VictoryDelay)
+            {
+                _victoryLogged = true;
+                GameLog.WriteBattleEnd(_world.Victory);
+                int alive = 0;
+                foreach (BallState ball in _world.Balls)
+                {
+                    if (ball.IsAlive)
+                    {
+                        alive++;
+                    }
+                }
+
+                GameLog.Write($"比赛用时：{UiTheme.FormatTimer(_timer)}，场上还剩 {alive} 个方块");
             }
 
             UpdateFloats(delta);
@@ -480,6 +499,9 @@ public partial class BattleScreen : Control
 
         _world.StartBattle();
         _started = true;
+        _paused = false;
+        _victoryElapsed = 0;
+        _victoryLogged = false;
         _timer = 0;
         _accum = 0;
         StartRecorder();

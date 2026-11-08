@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BallGame.Core;
+using BallGame.Domain;
 using Godot;
 
 namespace BallGame.Game;
@@ -140,26 +141,61 @@ public static class SidebarDrawer
         var lines = new List<string>
         {
             "生命：" + (int)Math.Round(ball.Hp) + " / " + (int)Math.Round(ball.MaxHp),
-            "攻击：" + FormatNumber(ball.Attack),
-            "防御：" + FormatNumber(ball.Defense),
-            "移速：" + FormatNumber(ball.CruisingSpeed),
-            "尺寸：" + FormatNumber(ball.Size),
-            "质量：" + FormatNumber(ball.Mass),
         };
+
+        BlockDef? def = session.Data.Blocks.TryGetValue(ball.Id, out BlockDef? blockDef) ? blockDef : null;
+        if (def is not null && ball.MaxHp > def.MaxHp + 0.001)
+        {
+            lines.Add("（最大生命 +" + FormatNumber(ball.MaxHp - def.MaxHp) + "）");
+        }
+
+        // 冰冻中攻击按 0 显示，和原版侧边栏、伤害结算保持一致。
+        lines.Add(ball.Frozen ? "攻击：0（冰冻中）" : "攻击：" + FormatNumber(ball.Attack));
+
+        lines.Add("移速：" + FormatNumber(ball.Speed));
+        if (ball.SpeedBonusLeft > 0.001)
+        {
+            lines.Add("（巡航 " + FormatNumber(ball.CruisingSpeed) + "，+" + FormatNumber(ball.SpeedBonusLeft) + "）");
+        }
+
+        lines.Add("尺寸：" + FormatNumber(ball.Size) + (Math.Abs(ball.Size - ball.InitialSize) > 0.001 ? "（初始 " + FormatNumber(ball.InitialSize) + "）" : ""));
+        lines.Add("质量：" + FormatNumber(ball.Mass));
+        if (def is not null)
+        {
+            lines.Add("价格：" + FormatNumber(def.Price));
+        }
 
         if (ball.Shield > 0)
         {
             lines.Add("护盾：" + FormatNumber(ball.Shield));
         }
 
-        if (ball.SkillIds.Count > 0)
+        if (ball.Defense > 0)
         {
-            lines.Add("技能：" + string.Join(",", ball.SkillIds));
+            lines.Add("防御：" + FormatNumber(ball.Defense));
         }
 
-        if (ball.EffectIds.Count > 0)
+        // 技能 / 特殊效果：中文名下面跟一行说明，玩家不用再翻图鉴。
+        foreach (string skillId in ball.SkillIds)
         {
-            lines.Add("特殊效果：" + string.Join(",", ball.EffectIds));
+            lines.Add("技能：" + session.SkillName(skillId));
+            AddWrappedLine(lines, "    ", session.SkillDescription(skillId), width);
+        }
+
+        foreach (string effectId in ball.EffectIds)
+        {
+            lines.Add("特殊效果：" + session.EffectName(effectId));
+            AddWrappedLine(lines, "    ", session.EffectDescription(effectId), width);
+        }
+
+        // 状态（buff）：烧伤显示等级/层数，其它状态显示剩余秒数；后面再跟一行说明。
+        foreach (StatusInstance status in ball.Statuses.Values)
+        {
+            string suffix = status.Id == "burn"
+                ? "（等级 " + FormatNumber(status.GetParam("level")) + "，层数 " + FormatNumber(status.GetParam("stacks")) + "）"
+                : "（剩余 " + FormatNumber(status.TimeLeft) + " 秒）";
+            lines.Add("状态：" + status.Name + suffix);
+            AddWrappedLine(lines, "    ", session.StatusDescription(status.Id), width);
         }
 
         // 标签：用 TAG_DISPLAY_NAMES 翻成中文；太长时按卡片宽度折行（每行去掉前缀后缩进对齐）。
@@ -176,7 +212,9 @@ public static class SidebarDrawer
         float lineY = y + 12 + 28;
         foreach (string line in lines)
         {
-            UiTheme.DrawText(target, line, 15, UiTheme.CardBlockText, x + 14, lineY + 8, centered: false);
+            // 说明行以 4 个空格缩进开头，用略浅的字色，和数值行区分开。
+            bool wrapped = line.StartsWith("    ", StringComparison.Ordinal);
+            UiTheme.DrawText(target, line, 15, wrapped ? UiTheme.DetailHintColor : UiTheme.CardBlockText, x + 14, lineY + 8, centered: false);
             lineY += 21;
         }
 
