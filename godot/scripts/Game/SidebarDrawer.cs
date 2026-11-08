@@ -101,12 +101,47 @@ public static class SidebarDrawer
             return;
         }
 
-        float trackX = X + Width - ScrollbarMargin - ScrollbarWidth;
-        target.DrawRect(new Rect2(trackX, ContentTop, ScrollbarWidth, ContentViewHeight), ScrollbarTrackColor);
-        float thumbHeight = Math.Max(ScrollbarMinThumb, ContentViewHeight * ContentViewHeight / contentHeight);
-        float t = Math.Clamp(scrollY / maxScroll, 0f, 1f);
-        float thumbY = ContentTop + (ContentViewHeight - thumbHeight) * t;
-        target.DrawRect(new Rect2(trackX, thumbY, ScrollbarWidth, thumbHeight), ScrollbarThumbColor);
+        Rect2 track = ScrollbarTrackRect();
+        target.DrawRect(track, ScrollbarTrackColor);
+        float thumbHeight = ScrollbarThumbHeight(contentHeight);
+        float thumbY = ScrollbarThumbTop(contentHeight, scrollY);
+        target.DrawRect(new Rect2(track.Position.X, thumbY, ScrollbarWidth, thumbHeight), ScrollbarThumbColor);
+    }
+
+    /// <summary>滚动条轨道矩形（内容超出可视区时才有意义）。</summary>
+    public static Rect2 ScrollbarTrackRect()
+    {
+        return new Rect2(X + Width - ScrollbarMargin - ScrollbarWidth, ContentTop, ScrollbarWidth, ContentViewHeight);
+    }
+
+    /// <summary>滚动条滑块高度。</summary>
+    public static float ScrollbarThumbHeight(float contentHeight)
+    {
+        return Math.Max(ScrollbarMinThumb, ContentViewHeight * ContentViewHeight / Math.Max(1f, contentHeight));
+    }
+
+    /// <summary>滚动条滑块顶部 y 坐标。</summary>
+    public static float ScrollbarThumbTop(float contentHeight, float scrollY)
+    {
+        float maxScroll = Math.Max(0f, contentHeight - ContentViewHeight);
+        float thumbHeight = ScrollbarThumbHeight(contentHeight);
+        float t = maxScroll <= 0.5f ? 0f : Math.Clamp(scrollY / maxScroll, 0f, 1f);
+        return ContentTop + (ContentViewHeight - thumbHeight) * t;
+    }
+
+    /// <summary>把滑块拖到某个顶部位置时对应的 scrollY（供拖拽滚动条用）。</summary>
+    public static float ScrollFromThumbTop(float contentHeight, float thumbTop)
+    {
+        float maxScroll = Math.Max(0f, contentHeight - ContentViewHeight);
+        if (maxScroll <= 0.5f)
+        {
+            return 0f;
+        }
+
+        float thumbHeight = ScrollbarThumbHeight(contentHeight);
+        float travel = ContentViewHeight - thumbHeight;
+        float t = travel <= 0.5f ? 0f : Math.Clamp((thumbTop - ContentTop) / travel, 0f, 1f);
+        return t * maxScroll;
     }
 
     /// <summary>滚轮滚一格的目标值（供界面层调用）。</summary>

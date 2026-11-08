@@ -55,6 +55,8 @@ public partial class EditorScreen : Control
     private BallState? _dragBall;
     private float _sidebarScroll;
     private float _sidebarContentHeight;
+    private bool _sidebarDragging;
+    private float _sidebarDragOffset;
     private Vector2 _dragOffset;
 
     public void Setup(GameSession session)
@@ -475,6 +477,38 @@ public partial class EditorScreen : Control
             if (wheel.ButtonIndex == MouseButton.WheelDown)
             {
                 _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
+                return;
+            }
+        }
+
+        // 侧边栏滚动条：按住滑块拖动（列表过长时 help.md 承诺可拖动右侧细滚动条）
+        if (@event is InputEventMouseMotion dragMotion && _sidebarDragging)
+        {
+            _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, dragMotion.Position.Y - _sidebarDragOffset);
+            return;
+        }
+
+        if (@event is InputEventMouseButton sidebarButton && sidebarButton.ButtonIndex == MouseButton.Left)
+        {
+            if (!sidebarButton.Pressed)
+            {
+                _sidebarDragging = false;
+                return;
+            }
+
+            float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
+            if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
+            {
+                float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
+                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
+                bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
+                _sidebarDragging = true;
+                _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
+                if (!onThumb)
+                {
+                    _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
+                }
+
                 return;
             }
         }

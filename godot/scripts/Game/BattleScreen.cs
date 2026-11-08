@@ -41,6 +41,8 @@ public partial class BattleScreen : Control
     private readonly List<FloatingNumber> _floats = new();
     private float _sidebarScroll;
     private float _sidebarContentHeight;
+    private bool _sidebarDragging;
+    private float _sidebarDragOffset;
 
     private Rect2 _pauseRect;
     private Rect2 _homeRect;
@@ -71,6 +73,8 @@ public partial class BattleScreen : Control
         public Color Color;
         public int FontSize = 30;
         public double Age;
+        public BallState? Ball;
+        public float OffsetX;
     }
 
     public void Setup(GameSession session, bool autoStart = true, BattleWorld? world = null)
@@ -279,12 +283,26 @@ public partial class BattleScreen : Control
 
     private void AddFloat(string text, BallState ball, Color color, int fontSize)
     {
+        // 同一个方块短时间连出多个数字时，左右错开一点，避免完全叠在一起（原版 DAMAGE_OFFSET_* 的做法）。
+        int nearby = 0;
+        foreach (FloatingNumber existing in _floats)
+        {
+            if (ReferenceEquals(existing.Ball, ball) && existing.Age < 0.6)
+            {
+                nearby++;
+            }
+        }
+
+        int step = (nearby + 1) / 2;
+        float offsetX = nearby == 0 ? 0f : (nearby % 2 == 1 ? 18f : -18f) * step;
         _floats.Add(new FloatingNumber
         {
             Text = text,
-            Position = new Vector2((float)ball.CenterX, (float)ball.Y - 10),
+            Position = new Vector2((float)ball.CenterX + offsetX, (float)ball.Y - 10),
             Color = color,
             FontSize = fontSize,
+            Ball = ball,
+            OffsetX = offsetX,
         });
     }
 
@@ -292,8 +310,15 @@ public partial class BattleScreen : Control
     {
         for (int i = _floats.Count - 1; i >= 0; i--)
         {
-            _floats[i].Age += delta;
-            if (_floats[i].Age > 1.5)
+            FloatingNumber number = _floats[i];
+            number.Age += delta;
+            // 飘字贴着方块走：方块还活着时每帧跟着它移动，死亡后停在最后位置继续上升淡出。
+            if (number.Ball is not null && number.Ball.IsAlive)
+            {
+                number.Position = new Vector2((float)number.Ball.CenterX + number.OffsetX, (float)number.Ball.Y - 10);
+            }
+
+            if (number.Age > 1.5)
             {
                 _floats.RemoveAt(i);
             }
@@ -350,6 +375,38 @@ public partial class BattleScreen : Control
             if (wheel.ButtonIndex == MouseButton.WheelDown)
             {
                 _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
+                return;
+            }
+        }
+
+        // 侧边栏滚动条：按住滑块拖动（help.md 承诺“拖右侧细滚动条”）
+        if (@event is InputEventMouseMotion dragMotion && _sidebarDragging)
+        {
+            _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, dragMotion.Position.Y - _sidebarDragOffset);
+            return;
+        }
+
+        if (@event is InputEventMouseButton sidebarButton && sidebarButton.ButtonIndex == MouseButton.Left)
+        {
+            if (!sidebarButton.Pressed)
+            {
+                _sidebarDragging = false;
+                return;
+            }
+
+            float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
+            if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
+            {
+                float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
+                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
+                bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
+                _sidebarDragging = true;
+                _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
+                if (!onThumb)
+                {
+                    _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
+                }
+
                 return;
             }
         }
