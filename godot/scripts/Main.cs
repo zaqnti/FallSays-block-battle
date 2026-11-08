@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BallGame.Core;
@@ -195,11 +196,7 @@ public partial class Main : Node2D
         menu.Setup(_session);
         menu.CustomModePressed += ShowCustomMode;
         menu.ArenaPressed += () => ShowArena();
-        menu.QuitPressed += () =>
-        {
-            BattleRecorder.End("程序退出");
-            GetTree().Quit();
-        };
+        menu.QuitPressed += QuitGame;
         ShowScreen(menu);
     }
 
@@ -297,6 +294,8 @@ public partial class Main : Node2D
         var arena = new ArenaScreen { AutoPlay = autoPlay };
         arena.Setup(_session);
         arena.BackRequested += ShowMainMenu;
+        // 赌斗场对战中按 ESC：和 Python 原版一样直接退出游戏（不结算）。
+        arena.QuitRequested += QuitGame;
         if (autoPlay)
         {
             arena.DemoFinished += () => GetTree().Quit(0);
@@ -304,6 +303,23 @@ public partial class Main : Node2D
 
         ShowScreen(arena);
         return arena;
+    }
+
+    /// <summary>退出游戏前统一给作战记录收尾（菜单按钮、ESC、窗口关闭都走这里/或 _ExitTree）。</summary>
+    private void QuitGame()
+    {
+        BattleRecorder.End("程序退出");
+        GetTree().Quit();
+    }
+
+    /// <summary>对战/编辑器界面按 ESC 退出游戏（Python 原版主循环里 ESC 就是退出）。</summary>
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is InputEventKey key && key.Pressed && key.Keycode == Key.Escape
+            && _screen is BattleScreen or EditorScreen)
+        {
+            QuitGame();
+        }
     }
 
     /// <summary>截屏验收：等 60 帧让界面稳定，存 PNG 后退出。</summary>
@@ -479,10 +495,18 @@ public partial class Main : Node2D
             bool ropeRulesOk = editor.DebugRopeRulesOk();
             bool ropeModeOk = editor.DebugOpenRopeModeCheck();
 
+            // 空名单不能开战：清空名单时开始请求应被拦截，恢复后应能正常发出。
+            List<RosterEntry> savedRoster = new(_session.Roster);
+            _session.Roster.Clear();
+            bool emptyBlocked = !editor.DebugTryStartBattle();
+            _session.Roster.AddRange(savedRoster);
+            bool emptyAllowed = editor.DebugTryStartBattle();
+            bool rosterGuardOk = emptyBlocked && emptyAllowed;
+
             GD.Print(
                 $"[EDITOR] 名单行编辑：加一行/改队伍C/改方块ice = {added}，删除后恢复 = {removed}，" +
-                $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}");
-            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk ? 0 : 1);
+                $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}，空名单拦截 = {rosterGuardOk}");
+            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk && rosterGuardOk ? 0 : 1);
         }
         catch (Exception error)
         {

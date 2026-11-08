@@ -24,6 +24,9 @@ public partial class ArenaScreen : Control
     public event Action? BackRequested;
     public event Action? DemoFinished;
 
+    /// <summary>按 ESC 退出游戏（Python 原版在赌斗场对战/押注阶段按 ESC 会直接退出）。</summary>
+    public event Action? QuitRequested;
+
     /// <summary>自动演示（验收用）：自动押注、加速战斗、自动推进三场。</summary>
     public bool AutoPlay { get; set; }
 
@@ -929,7 +932,12 @@ public partial class ArenaScreen : Control
 
         if (_phase == Phase.Entry)
         {
+            // 入场画面按 ESC：回到游戏主界面（不直接退出游戏）。
             BackRequested?.Invoke();
+            return;
         }
+
+        // 对战 / 押注 / 结算画面按 ESC：和原版一样直接退出游戏（不结算）。
+        QuitRequested?.Invoke();
     }
 }

@@ -422,8 +422,13 @@ public partial class EditorScreen : Control
 
     private void DrawOverlayContent(DrawOverlay overlay)
     {
-        // 开始游戏文字
-        UiTheme.DrawText(overlay, "开始游戏", 60, UiTheme.StartTextColor, 400, 300, centered: true);
+        // 开始游戏文字：名单为空时变灰，并提示先拖方块（避免开出一场没有方块的比赛）。
+        bool canStart = _session.Roster.Count > 0;
+        UiTheme.DrawText(overlay, "开始游戏", 60, canStart ? UiTheme.StartTextColor : Color.Color8(150, 150, 150), 400, 300, centered: true);
+        if (!canStart)
+        {
+            UiTheme.DrawText(overlay, "参战名单是空的：先从下方图鉴拖一个方块进战场", 20, Color.Color8(200, 60, 60), 400, 362, centered: true);
+        }
 
         // 从图鉴拖拽时的半透明幽灵（按方块真实尺寸，和原版一致）
         if (_draggingBlock)
@@ -461,6 +466,29 @@ public partial class EditorScreen : Control
             overlay.DrawLine(ring.End, new Vector2(ring.Position.X, ring.End.Y), yellow, 3.0f);
             overlay.DrawLine(new Vector2(ring.Position.X, ring.End.Y), ring.Position, yellow, 3.0f);
         }
+    }
+
+    /// <summary>名单为空时不允许开始对战（原版会开出一场没有方块的比赛）。</summary>
+    private void TryStartBattle()
+    {
+        if (_session.Roster.Count == 0)
+        {
+            QueueRedraw();
+            return;
+        }
+
+        StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+    }
+
+    /// <summary>自测用：调用一次开始按钮逻辑，返回是否真的发出了开始请求（用于验证空名单拦截）。</summary>
+    public bool DebugTryStartBattle()
+    {
+        bool fired = false;
+        Action<BattleWorld> handler = _ => fired = true;
+        StartBattleRequested += handler;
+        TryStartBattle();
+        StartBattleRequested -= handler;
+        return fired;
     }
 
     public override void _GuiInput(InputEvent @event)
@@ -548,7 +576,7 @@ public partial class EditorScreen : Control
         {
             if (_startRect.HasPoint(point))
             {
-                StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+                TryStartBattle();
             }
 
             return;
@@ -586,7 +614,7 @@ public partial class EditorScreen : Control
 
         if (_startRect.HasPoint(point))
         {
-            StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+            TryStartBattle();
             return;
         }
 
@@ -725,7 +753,7 @@ public partial class EditorScreen : Control
 
             if (_startRect.HasPoint(point))
             {
-                StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+                TryStartBattle();
             }
 
             return;
@@ -733,7 +761,7 @@ public partial class EditorScreen : Control
 
         if (_startRect.HasPoint(point))
         {
-            StartBattleRequested?.Invoke(_session.CreateBattleFromRoster(false));
+            TryStartBattle();
             return;
         }
 

@@ -73,7 +73,8 @@ def step_p2() -> None:
 def step_build() -> None:
     print_step("第 2 步：构建 Godot 游戏工程（C# 编译）")
     code, out = run(["dotnet", "build", str(ROOT / "godot" / "BallGame.csproj")])
-    ok = code == 0 and "0 个错误" in out
+    # 构建必须 0 错误且 0 警告（警告往往意味着参数写错/API 过时，不能放过）。
+    ok = code == 0 and "0 个错误" in out and "0 个警告" in out
     RESULTS.append(("构建 Godot 工程", ok, "0 警告 0 错误" if ok else tail(out)))
     print(tail(out, 8))
 
