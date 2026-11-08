@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using BallGame.Core;
 using BallGame.Game;
@@ -25,6 +26,8 @@ public partial class Main : Node2D
     {
         GD.Print("[P0] 主场景已启动");
         string[] args = OS.GetCmdlineUserArgs();
+        // 程序异常退出时把作战记录收个尾，别留下没写完的 .md 文件。
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => BattleRecorder.End("运行出错退出");
         try
         {
             _session = GameSession.Create();
@@ -147,7 +150,11 @@ public partial class Main : Node2D
         menu.Setup(_session);
         menu.CustomModePressed += ShowCustomMode;
         menu.ArenaPressed += () => ShowArena();
-        menu.QuitPressed += () => GetTree().Quit();
+        menu.QuitPressed += () =>
+        {
+            BattleRecorder.End("程序退出");
+            GetTree().Quit();
+        };
         ShowScreen(menu);
     }
 
@@ -283,6 +290,12 @@ public partial class Main : Node2D
         GetTree().Quit();
     }
 
+    /// <summary>窗口关闭 / 退出游戏时统一给作战记录收尾（包括没走“退出游戏”按钮的情况）。</summary>
+    public override void _ExitTree()
+    {
+        BattleRecorder.End("程序退出");
+    }
+
     /// <summary>
     /// 无头自测入口（对应 Python 版 --selftest）：数据加载 + 默认阵容完整模拟一遍，
     /// 打印方块数、模拟步数与结局，作为“Godot 版能否正常跑完一场战斗”的验收证据。
@@ -307,15 +320,78 @@ public partial class Main : Node2D
                 GameLog.WriteBattleEnd(world.Victory);
             }
 
-            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}");
+            bool recordOk = RunRecordSelfTest();
+            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}");
             GD.Print(
-                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，金币 {_session.Coins}");
-            GetTree().Quit(0);
+                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，金币 {_session.Coins}");
+            GetTree().Quit(recordOk ? 0 : 1);
         }
         catch (Exception error)
         {
             GD.PushError("[SELFTEST] 失败：" + error.Message);
             GetTree().Quit(1);
+        }
+    }
+
+    /// <summary>
+    /// 作战记录自测（无头）：开一场小战斗 → 攒 600 步事件 → 标记一次 → 真写一个临时 .md →
+    /// 检查文件里有头部/参战方块/作战过程/比赛开始/碰撞/标记 → 收尾后再检查结束行。
+    /// 这样不用开窗口也能证明“按钮一按就真的生成作战记录”这条链路是通的。
+    /// </summary>
+    private bool RunRecordSelfTest()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "blockbattle_record_selftest");
+        try
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+
+            BattleWorld world = _session.CreateBattleFromRoster(startImmediately: true);
+            BattleRecorder.Begin(_session.BuildRecordRoster(world));
+            for (int i = 0; i < 600 && world.Victory is null; i++)
+            {
+                world.Step(BattleWorld.FixedDt);
+                BattleRecorder.Tick(BattleWorld.FixedDt);
+            }
+
+            BattleRecorder.Mark();
+            (bool success, string message) = BattleRecorder.StartRecording(dir);
+            // 先收尾（关闭文件）再读，避免 Windows 上“文件正被占用”的共享冲突。
+            BattleRecorder.End("测试结束");
+            bool created = success && File.Exists(message);
+            string text = created ? File.ReadAllText(message) : "";
+            bool contentOk = created
+                             && text.Contains("# 作战记录")
+                             && text.Contains("## 参战方块与初始属性")
+                             && text.Contains("## 作战过程")
+                             && text.Contains("**比赛开始**")
+                             && text.Contains("撞上")
+                             && text.Contains("次标记");
+            bool ended = created && text.Contains("作战记录到此结束：测试结束");
+            GD.Print($"[RECORD] 作战记录自测：创建 = {created}，内容 = {contentOk}，收尾 = {ended}，文件 = {message}");
+            return created && contentOk && ended;
+        }
+        catch (Exception error)
+        {
+            GD.PushError("[RECORD] 作战记录自测失败：" + error.Message);
+            return false;
+        }
+        finally
+        {
+            BattleRecorder.End("测试结束");
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, true);
+                }
+            }
+            catch
+            {
+                // 临时目录删不掉不影响验收结果。
+            }
         }
     }
 

@@ -54,6 +54,7 @@ public static class RopeSystem
         };
         world.Ropes.Add(rope);
         UpdateConnectionDistances(world);
+        BattleRecorder.Event($"绳子连接：{a.Name} ↔ {b.Name}（{def.DisplayName}）");
 
         // 导线连上“有阵营”和“没阵营”的电极时，把整条导线链的阵营同步过去。
         if (ropeId == "wire" && a.Team is not null && b.Team is null)
@@ -69,6 +70,7 @@ public static class RopeSystem
     {
         world.Ropes.Remove(rope);
         UpdateConnectionDistances(world);
+        BattleRecorder.Event($"绳子断开：{rope.BallA.Name} ↔ {rope.BallB.Name}（{rope.DisplayName}）");
     }
 
     /// <summary>移除所有连着某个方块的绳子。</summary>
@@ -81,6 +83,7 @@ public static class RopeSystem
             if (ReferenceEquals(rope.BallA, ball) || ReferenceEquals(rope.BallB, ball))
             {
                 world.Ropes.RemoveAt(i);
+                BattleRecorder.Event($"绳子断开：{rope.BallA.Name} ↔ {rope.BallB.Name}（{rope.DisplayName}）");
                 removed = true;
             }
         }

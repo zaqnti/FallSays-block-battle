@@ -174,16 +174,40 @@ public sealed class BattleWorld
             }
 
             Victory = VictoryResult.ForTeam(team, displayName);
+            RecordVictory();
             return;
         }
 
         if (loneBalls.Count == 1)
         {
             Victory = VictoryResult.ForBall(loneBalls[0]);
+            RecordVictory();
             return;
         }
 
         Victory = VictoryResult.Draw();
+        RecordVictory();
+    }
+
+    /// <summary>作战记录：胜负判定出来的那一刻记一条“比赛结束”（结尾一句）。</summary>
+    private void RecordVictory()
+    {
+        if (Victory is null)
+        {
+            return;
+        }
+
+        int alive = 0;
+        foreach (BallState ball in Balls)
+        {
+            if (ball.IsAlive)
+            {
+                alive += 1;
+            }
+        }
+
+        BattleRecorder.Event(
+            $"**比赛结束**：{Victory.DisplayName}（比赛用时 {BattleRecorder.FormatTime(BattleRecorder.Clock)}，场上还剩 {alive} 个方块）");
     }
 
     /// <summary>
@@ -313,6 +337,15 @@ public sealed class BattleWorld
             return false;
         }
 
+        // 作战记录：先记下被消灭的方块（移除之后就找不到它们了）。
+        foreach (BallState dead in Balls)
+        {
+            if (!dead.IsAlive)
+            {
+                BattleRecorder.Event($"{dead.Name} 被消灭");
+            }
+        }
+
         Balls.RemoveAll(ball => !ball.IsAlive);
 
         // 绳子：连着死亡方块的绳子一起移除（对应 Python 的 remove_ropes_with_ball），
@@ -322,6 +355,7 @@ public sealed class BattleWorld
         {
             if (!Ropes[i].BallA.IsAlive || !Ropes[i].BallB.IsAlive)
             {
+                BattleRecorder.Event($"绳子断开：{Ropes[i].BallA.Name} ↔ {Ropes[i].BallB.Name}（{Ropes[i].DisplayName}）");
                 Ropes.RemoveAt(i);
                 ropeRemoved = true;
             }
@@ -557,6 +591,10 @@ public sealed class BattleWorld
     /// </summary>
     private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
     {
+        // 作战记录：双方“刚撞上”时记一条（同队只弹开也记，方便看懂场上发生了什么）。
+        bool sameTeamContact = a.Team is not null && a.Team == b.Team;
+        BattleRecorder.Event($"{a.Name} 撞上 {b.Name}" + (sameTeamContact ? "（同队，只弹开）" : ""));
+
         // ① 火方块撞到任何方块时，自己也跟着烧起来（同队也烧自己，撞墙不算）。
         ApplySelfBurn(a);
         ApplySelfBurn(b);

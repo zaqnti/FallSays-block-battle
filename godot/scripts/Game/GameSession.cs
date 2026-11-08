@@ -366,6 +366,80 @@ public sealed class GameSession
         return string.Join("、", names);
     }
 
+    /// <summary>
+    /// 抓一份“参战方块 + 初始属性”快照给作战记录用：比赛开始那一刻调用，
+    /// 之后速度 / 攻击 / 生命都会变，记录里的初始属性只认比赛开始时的样子。
+    /// </summary>
+    public List<BattleRecorder.RosterInfo> BuildRecordRoster(BattleWorld world)
+    {
+        var result = new List<BattleRecorder.RosterInfo>();
+        foreach (BallState ball in world.Balls)
+        {
+            if (!ball.IsAlive)
+            {
+                continue;
+            }
+
+            string hitbox = ball.IsCircle
+                ? "圆形，半径 " + BattleRecorder.Number(ball.Size)
+                : "正方形，边长 " + BattleRecorder.Number(ball.HitboxWidth);
+
+            double price = 0.0;
+            if (Data.Blocks.TryGetValue(ball.Id, out BlockDef? def))
+            {
+                price = def.Price;
+            }
+
+            result.Add(new BattleRecorder.RosterInfo
+            {
+                Name = ball.Name,
+                BlockId = ball.Id,
+                TeamText = BattleRecorder.TeamText(ball),
+                Hp = ball.Hp,
+                MaxHp = ball.MaxHp,
+                Attack = ball.Attack,
+                Defense = ball.Defense,
+                Speed = ball.CruisingSpeed,
+                Mass = ball.Mass,
+                Price = price,
+                HitboxText = hitbox,
+                X = ball.X,
+                Y = ball.Y,
+                SkillText = DisplayNameList(ball.SkillIds, Data.Skills),
+                EffectText = DisplayNameList(ball.EffectIds, Data.Effects),
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>把技能 / 特殊效果 id 列表翻成中文显示名（没有登记就原样显示 id），用顿号连接。</summary>
+    private static string DisplayNameList(IReadOnlyList<string> ids, IReadOnlyDictionary<string, JsonObject> table)
+    {
+        if (ids.Count == 0)
+        {
+            return "无";
+        }
+
+        var names = new List<string>();
+        foreach (string id in ids)
+        {
+            if (table.TryGetValue(id, out JsonObject? raw)
+                && raw["display_name"] is JsonValue value
+                && value.TryGetValue(out string? name)
+                && !string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name);
+            }
+            else
+            {
+                names.Add(id);
+            }
+        }
+
+        return string.Join("、", names);
+    }
+
     /// <summary>按“价格”随机生成赌斗场一侧的阵容（P5 简化版：随机挑 2 个方块，保证两边价格接近）。</summary>
     public List<string> RollArenaSide(System.Random random, double targetPrice)
     {

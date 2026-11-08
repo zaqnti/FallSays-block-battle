@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.Json.Nodes;
 using BallGame.Core;
 using BallGame.Domain;
 using Godot;
@@ -29,6 +31,8 @@ public partial class BattleScreen : Control
     private bool _started;
     private bool _paused;
     private bool _recording;
+    private string _recordHintText = "";
+    private double _recordHintTimer;
     private double _timer;
     private double _accum;
     private double _victoryElapsed;
@@ -97,6 +101,7 @@ public partial class BattleScreen : Control
         {
             _world.StartBattle();
             _started = true;
+            StartRecorder();
         }
 
         QueueRedraw();
@@ -134,6 +139,8 @@ public partial class BattleScreen : Control
         _started = false;
         _paused = false;
         _recording = false;
+        _recordHintText = "";
+        _recordHintTimer = 0;
         _timer = 0;
         _accum = 0;
         _victoryElapsed = 0;
@@ -179,22 +186,30 @@ public partial class BattleScreen : Control
 
     public override void _Process(double delta)
     {
+        if (_recordHintTimer > 0)
+        {
+            _recordHintTimer -= delta;
+        }
+
         if (_world is not null)
         {
-            if (_started && !_paused && _world.Victory is null)
+            // 分出胜负后不立刻定格：继续模拟 VictoryDelay 秒，赛场保持运动，倒计时结束才冻结出字。
+            bool frozen = _world.Victory is not null && _victoryElapsed >= VictoryDelay;
+            if (_started && !_paused && !frozen)
             {
                 _accum += delta;
                 int steps = 0;
-                while (_accum >= FixedDt && steps < 8 && _world.Victory is null)
+                while (_accum >= FixedDt && steps < 8 && !frozen)
                 {
                     SnapshotAndStep();
                     _accum -= FixedDt;
                     _timer += FixedDt;
                     steps++;
+                    frozen = _world.Victory is not null && _victoryElapsed >= VictoryDelay;
                 }
             }
 
-            if (_world.Victory is not null)
+            if (_world.Victory is not null && !_paused)
             {
                 _victoryElapsed += delta;
             }
@@ -221,6 +236,7 @@ public partial class BattleScreen : Control
         }
 
         world.Step(FixedDt);
+        BattleRecorder.Tick(FixedDt);
 
         foreach ((BallState ball, double hpBefore) in before)
         {
@@ -280,7 +296,7 @@ public partial class BattleScreen : Control
         {
             hover = HoverTarget.Home;
         }
-        else if (_started && _world?.Victory is null && _recordRect.HasPoint(mouse))
+        else if (_started && _recordRect.HasPoint(mouse))
         {
             hover = HoverTarget.Record;
         }
@@ -336,10 +352,9 @@ public partial class BattleScreen : Control
         {
             BackRequested?.Invoke();
         }
-        else if (_started && _world?.Victory is null && _recordRect.HasPoint(point))
+        else if (_started && _recordRect.HasPoint(point))
         {
-            _recording = !_recording;
-            GameLog.Write("[记录] " + (_recording ? "开始标记本次作战" : "取消标记") + "，当前时间 " + UiTheme.FormatTimer(_timer));
+            HandleRecordClick();
         }
         else if (_resetRect.HasPoint(point))
         {
@@ -358,6 +373,83 @@ public partial class BattleScreen : Control
         {
             _selected = PickBall(point);
         }
+    }
+
+    private void HandleRecordClick()
+    {
+        if (!BattleRecorder.HasBattle)
+        {
+            return;
+        }
+
+        if (_recording)
+        {
+            MarkRecording();
+        }
+        else
+        {
+            StartRecordingFlow();
+        }
+    }
+
+    /// <summary>按下「记录本次作战」：建 .md 文件，把比赛开始以来缓存的事件补写进去。</summary>
+    private void StartRecordingFlow()
+    {
+        string directory = Path.Combine(GameSession.DataDirectory, RecordText("BATTLE_RECORD_DIR_NAME", "作战记录"));
+        (bool success, string message) = BattleRecorder.StartRecording(directory);
+        if (success)
+        {
+            _recording = true;
+            _recordHintText = "作战记录已创建：" + Path.GetFileName(message);
+            GameLog.Write("[记录] 已创建作战记录：" + message);
+        }
+        else
+        {
+            _recordHintText = RecordText("BATTLE_RECORD_FAIL_TEXT", "记录创建失败") + "：" + message;
+            GameLog.Write("[记录] 创建失败：" + message);
+        }
+
+        _recordHintTimer = RecordNumber("BATTLE_RECORD_HINT_SECONDS", 2.0);
+    }
+
+    /// <summary>已开始记录后再按：插入一次“第 N 次标记”。</summary>
+    private void MarkRecording()
+    {
+        int count = BattleRecorder.Mark();
+        if (count <= 0)
+        {
+            return;
+        }
+
+        _recordHintText = RecordText("BATTLE_RECORD_MARK_HINT_TEXT", "已经完成标记") + "（第 " + count + " 次）";
+        _recordHintTimer = RecordNumber("BATTLE_RECORD_HINT_SECONDS", 2.0);
+        GameLog.Write("[记录] 第 " + count + " 次标记，当前时间 " + UiTheme.FormatTimer(_timer));
+    }
+
+    /// <summary>读 config.json 里的中文常量（找不到就用 fallback，避免界面出现空白按钮）。</summary>
+    private string RecordText(string name, string fallback)
+    {
+        if (_session.Data.Constants.TryGetValue(name, out JsonNode? node)
+            && node is JsonValue value
+            && value.TryGetValue(out string? text)
+            && !string.IsNullOrWhiteSpace(text))
+        {
+            return text;
+        }
+
+        return fallback;
+    }
+
+    private double RecordNumber(string name, double fallback)
+    {
+        if (_session.Data.Constants.TryGetValue(name, out JsonNode? node)
+            && node is JsonValue value
+            && value.TryGetValue(out double number))
+        {
+            return number;
+        }
+
+        return fallback;
     }
 
     private BallState? PickBall(Vector2 point)
@@ -390,10 +482,23 @@ public partial class BattleScreen : Control
         _started = true;
         _timer = 0;
         _accum = 0;
+        StartRecorder();
+    }
+
+    /// <summary>开打时让作战记录开始攒事件（按钮没按也先攒在内存里，按下时才建文件补写）。</summary>
+    private void StartRecorder()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        BattleRecorder.Begin(_session.BuildRecordRoster(_world));
     }
 
     private void ResetBattle()
     {
+        BattleRecorder.End("整局重置");
         _world = _session.CreateBattleFromRoster(false);
         SetWorld(_world);
     }
@@ -414,10 +519,13 @@ public partial class BattleScreen : Control
         UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, active: _paused);
         UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _hover == HoverTarget.Home);
 
-        // 记录本次作战（战斗开始后出现）
-        if (_started && _world?.Victory is null)
+        // 记录本次作战（战斗开始后出现；已记录时变成“标记当前时刻”）
+        if (_started)
         {
-            UiTheme.DrawButton(this, _recordRect, "记录本次作战", UiTheme.RecordButton, _hover == HoverTarget.Record, active: _recording);
+            string recordText = _recording
+                ? RecordText("BATTLE_RECORD_MARK_BUTTON_TEXT", "标记当前时刻")
+                : RecordText("BATTLE_RECORD_BUTTON_TEXT", "记录本次作战");
+            UiTheme.DrawButton(this, _recordRect, recordText, UiTheme.RecordButton, _hover == HoverTarget.Record, active: _recording);
         }
 
         // 计时器
@@ -442,6 +550,12 @@ public partial class BattleScreen : Control
 
     private void DrawOverlayContent(DrawOverlay overlay)
     {
+        // 记录按钮的提示文字（“已经完成标记（第 N 次）”“作战记录已创建：…”等），显示几秒后自动消失。
+        if (_recordHintTimer > 0 && !string.IsNullOrEmpty(_recordHintText))
+        {
+            UiTheme.DrawText(overlay, _recordHintText, 18, Color.Color8(60, 60, 90), 400, 676, centered: true);
+        }
+
         // 伤害/回血飘字
         foreach (FloatingNumber number in _floats)
         {
@@ -464,8 +578,8 @@ public partial class BattleScreen : Control
             return;
         }
 
-        // 结局文字
-        if (_world.Victory is not null)
+        // 结局文字：分出胜负后先让赛场继续动 3 秒，倒计时结束才定格出字。
+        if (_world.Victory is not null && _victoryElapsed >= VictoryDelay)
         {
             VictoryResult victory = _world.Victory;
             string text;

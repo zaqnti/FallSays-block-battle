@@ -642,6 +642,10 @@ public static class DamageSystem
 
         double hpLost = Math.Max(0.0, hpBefore - target.Hp);
 
+        // 作战记录：所有掉血都从这里走，所以这里记一条“生命 -x（现在 …），原因：…”。
+        // 记录只在有战斗时才会真正写入（BattleRecorder 内部判断），没开战斗时开销为 0。
+        BattleRecorder.HpChanged(target, hpBefore, RecordReason(context, target));
+
         // ⑦ 掉血触发：通知身上带“被攻击 / 失去生命 / 生命减少”触发条件的通用技能。
         // 三个条件各自触发一次；同一次掉血可能同时满足多个（例：方块攻击既算被攻击、也算生命减少）。
         bool attacked = context.Source == DamageSource.Block && kind == DamageKind.Attack;
@@ -657,6 +661,45 @@ public static class DamageSystem
             AbsorbedByShield = absorbed,
             HpBefore = hpBefore,
         };
+    }
+
+    /// <summary>
+    /// 给作战记录拼一条中文“掉血原因”（例：“被 普通方块B1 的碰撞伤害击中” / “烧伤”）。
+    /// 只用于记录文字，不参与任何战斗数值判定。
+    /// </summary>
+    private static string RecordReason(DamageContext context, BallState target)
+    {
+        string typeText = context.Type switch
+        {
+            DamageType.Fire => "火焰伤害",
+            DamageType.Ice => "冰冻伤害",
+            DamageType.Lightning => "雷电伤害",
+            _ => "普通伤害",
+        };
+
+        string kindText = context.Kind switch
+        {
+            DamageKind.LoseLife => "失去生命",
+            DamageKind.ReduceLife => "生命减少",
+            _ => typeText,
+        };
+
+        if (context.Kind == DamageKind.Attack && context.Subtype == DamageSubtype.Collision)
+        {
+            kindText += "（碰撞）";
+        }
+
+        if (context.Attacker is not null && !ReferenceEquals(context.Attacker, target))
+        {
+            return $"被 {context.Attacker.Name} 的{kindText}击中";
+        }
+
+        if (context.Source == DamageSource.Other)
+        {
+            return $"受{kindText}影响";
+        }
+
+        return kindText;
     }
 
     /// <summary>
