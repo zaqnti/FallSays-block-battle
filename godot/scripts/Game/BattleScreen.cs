@@ -19,7 +19,6 @@ public partial class BattleScreen : Control
 
     public event Action? BackRequested;
     public event Action? CreateRequested;
-    public event Action? RopeRequested;
 
     private GameSession _session = null!;
     private BattleWorld? _world;
@@ -49,7 +48,6 @@ public partial class BattleScreen : Control
     private Rect2 _recordRect;
     private Rect2 _resetRect;
     private Rect2 _startRect;
-    private Rect2 _createRopeRect;
     private Rect2 _createBlockRect;
 
     private enum HoverTarget
@@ -60,7 +58,6 @@ public partial class BattleScreen : Control
         Record,
         Reset,
         Start,
-        CreateRope,
         CreateBlock,
     }
 
@@ -167,7 +164,6 @@ public partial class BattleScreen : Control
         _homeRect = new Rect2(124, 616, 96, 44);
         _recordRect = new Rect2(315, 616, 170, 44);
         _resetRect = new Rect2(688, 840, 96, 44);
-        _createRopeRect = new Rect2(16, 780, 120, 44);
         _createBlockRect = new Rect2(16, 840, 120, 44);
 
         Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
@@ -349,10 +345,6 @@ public partial class BattleScreen : Control
         {
             hover = HoverTarget.Reset;
         }
-        else if (!_started && _world?.Victory is null && _createRopeRect.HasPoint(mouse))
-        {
-            hover = HoverTarget.CreateRope;
-        }
         else if (!_started && _world?.Victory is null && _createBlockRect.HasPoint(mouse))
         {
             hover = HoverTarget.CreateBlock;
@@ -437,13 +429,9 @@ public partial class BattleScreen : Control
         {
             ResetBattle();
         }
-        else if (!_started && _world?.Victory is null && _createRopeRect.HasPoint(point))
-        {
-            // 「创建绳子」= 打开编辑器的绳子模式；「创建方块」= 打开普通的方块编辑界面。
-            RopeRequested?.Invoke();
-        }
         else if (!_started && _world?.Victory is null && _createBlockRect.HasPoint(point))
         {
+            // 「创建方块」= 打开编辑器；编辑器面板里再选「创建方块」或「创建绳子」。
             CreateRequested?.Invoke();
         }
         else if (point.Y < 600 && _started && _world is not null)
@@ -623,7 +611,6 @@ public partial class BattleScreen : Control
         UiTheme.DrawTextInRect(this, timerText, 30, UiTheme.TimerText, timerBox);
 
         bool canCreate = !_started && _world?.Victory is null;
-        UiTheme.DrawButton(this, _createRopeRect, "创建绳子", UiTheme.CreateRopeButton, _hover == HoverTarget.CreateRope, enabled: canCreate);
         UiTheme.DrawButton(this, _createBlockRect, "创建方块", UiTheme.CreateBlockButton, _hover == HoverTarget.CreateBlock, enabled: canCreate);
         UiTheme.DrawButton(this, _resetRect, "重置", UiTheme.ResetButton, _hover == HoverTarget.Reset);
 

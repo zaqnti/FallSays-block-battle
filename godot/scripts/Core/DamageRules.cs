@@ -140,6 +140,15 @@ public sealed class BattleRules
     /// <summary>僵持多久后换向（秒，config.py 的 ROPE_DIRECTION_CHANGE_INTERVAL = 1.2）。</summary>
     public double RopeDirectionChangeInterval { get; init; } = 1.2;
 
+    /// <summary>
+    /// 战斗僵持多少秒（期间没有任何方块相撞）后做一次小角度方向偏转。
+    /// 用于修“两条对称弹道互相追不上、整局不分胜负”的情况；偏转设计参考旧版绳子僵持换向。
+    /// </summary>
+    public double StallNudgeSeconds { get; init; } = 8.0;
+
+    /// <summary>防僵持偏转的最大角度（度）；0.5 × 90 = 45 度，与旧版绳子僵持换向最大角度一致。</summary>
+    public double StallNudgeMaxDeg { get; init; } = 45.0;
+
     /// <summary>“原地转圈”判定：垂直绳子方向速度阈值（config.py 的 ROPE_STUCK_SPIN_TAN_SPEED = 20）。</summary>
     public double RopeStuckSpinTanSpeed { get; init; } = 20.0;
 

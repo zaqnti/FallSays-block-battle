@@ -172,8 +172,8 @@ public partial class EditorScreen : Control
     {
         _backRect = new Rect2(16, 616, 96, 40);
         _homeRect = new Rect2(124, 616, 96, 44);
-        _rosterRect = new Rect2(240, 616, 130, 44);
-        _ropeOpenRect = new Rect2(378, 616, 130, 44);
+        _rosterRect = new Rect2(240, 616, 110, 44);
+        _ropeOpenRect = new Rect2(358, 616, 110, 44);
         Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
         _startRect = new Rect2(400 - startSize.X * 0.5f - 10, 300 - startSize.Y * 0.5f - 10, startSize.X + 20, startSize.Y + 20);
     }
@@ -316,8 +316,8 @@ public partial class EditorScreen : Control
         UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _homeRect.HasPoint(GetLocalMousePosition()));
         if (_rosterEditor is not null && !_rosterEditor.Visible)
         {
-            UiTheme.DrawButton(this, _rosterRect, "编辑名单", UiTheme.StartFightButton, _rosterRect.HasPoint(GetLocalMousePosition()));
-            UiTheme.DrawButton(this, _ropeOpenRect, "创建绳子", UiTheme.StartFightButton, _ropeOpenRect.HasPoint(GetLocalMousePosition()));
+            UiTheme.DrawButton(this, _rosterRect, "编辑名单", UiTheme.EditorListButton, _rosterRect.HasPoint(GetLocalMousePosition()));
+            UiTheme.DrawButton(this, _ropeOpenRect, "创建绳子", UiTheme.EditorRopeButton, _ropeOpenRect.HasPoint(GetLocalMousePosition()));
         }
 
         UiTheme.DrawTextBold(this, "拖图鉴进战场=加入；拖战场方块回面板=回收；点「编辑名单」逐行改名字/方块/队伍/坐标", 16, Color.Color8(60, 60, 90), 400, 880, centered: true);
@@ -520,24 +520,32 @@ public partial class EditorScreen : Control
         {
             if (!sidebarButton.Pressed)
             {
-                _sidebarDragging = false;
-                return;
-            }
-
-            float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
-            if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
-            {
-                float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
-                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
-                bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
-                _sidebarDragging = true;
-                _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
-                if (!onThumb)
+                // 只有“正在拖滚动条”时，这里的松开事件才算被它用掉；
+                // 否则必须继续往下走，让 HandleRelease 收到松开事件，
+                // 否则图鉴/战场方块拖到一半松开鼠标永远放不下去。
+                if (_sidebarDragging)
                 {
-                    _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
+                    _sidebarDragging = false;
+                    return;
                 }
+            }
+            else
+            {
+                float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
+                if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
+                {
+                    float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
+                    float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
+                    bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
+                    _sidebarDragging = true;
+                    _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
+                    if (!onThumb)
+                    {
+                        _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
+                    }
 
-                return;
+                    return;
+                }
             }
         }
 
@@ -773,8 +781,9 @@ public partial class EditorScreen : Control
 
         if (_ropeFirstBall is null)
         {
+            // 第 1 个方块只负责记录；下一步提示由 DrawRopePanel 的阶段提示统一显示，
+            // 不再额外弹红字，避免同一个提示出现两遍（用户反馈的“提示词重复”）。
             _ropeFirstBall = ball;
-            ShowRopeMessage("正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）");
             QueueRedraw();
             return;
         }

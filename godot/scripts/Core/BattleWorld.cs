@@ -110,6 +110,7 @@ public sealed class BattleWorld
     public void StartBattle()
     {
         Started = true;
+        _stallSeconds = 0.0;
         foreach (BallState ball in Balls)
         {
             double angle = Random.NextDouble() * Math.PI * 2.0;
@@ -225,6 +226,13 @@ public sealed class BattleWorld
     // 用 (方块, 方块) 元组做键：BallState 是引用类型，默认按引用比较，正合适。
     private readonly Dictionary<(BallState A, BallState B), bool> _colliding = new();
 
+    /// <summary>
+    /// 距离上一次“有方块刚撞上”过去了多少秒。
+    /// 用来修“两条对称弹道互相追不上、整局 6 分钟不分胜负”的僵局：
+    /// 超过 BattleRules.StallNudgeSeconds 没有任何新碰撞，就给每个存活方块做一次小角度偏转。
+    /// </summary>
+    private double _stallSeconds;
+
     // 贴墙状态：上一步这个方块是否贴着墙（用来判断“刚刚贴上墙”，只偏转一次）。
     private readonly Dictionary<BallState, bool> _wallTouching = new();
 
@@ -286,6 +294,19 @@ public sealed class BattleWorld
             for (int j = i + 1; j < Balls.Count; j++)
             {
                 ResolvePairCollision(Balls[i], Balls[j]);
+            }
+        }
+
+        // 2.5 防僵持：长时间没有任何方块相撞（例如两条对称弹道互相追不上）时，
+        // 参考旧版“僵持换向”的设计，给每个存活方块在自身方向附近做一次小角度偏转：
+        // 速度大小不变，只把方向拧一点，让轨迹慢慢岔开、重新撞上，而不是永远不分胜负。
+        if (Started && Victory is null)
+        {
+            _stallSeconds += dt;
+            if (_stallSeconds >= Rules.StallNudgeSeconds)
+            {
+                _stallSeconds = 0.0;
+                NudgeStalledBalls();
             }
         }
 
@@ -543,6 +564,34 @@ public sealed class BattleWorld
     }
 
     /// <summary>
+    /// 防僵持偏转：给每个存活方块的方向随机拧一个小角度（最多 StallNudgeMaxDeg 度），
+    /// 速度大小保持不变。做法参考旧版绳子“僵持换向”的设计：不突然换随机方向，
+    /// 只在原方向附近偏一点，观感自然。
+    /// </summary>
+    private void NudgeStalledBalls()
+    {
+        double maxOffsetRad = Rules.StallNudgeMaxDeg * Math.PI / 180.0;
+        foreach (BallState ball in Balls)
+        {
+            if (!ball.IsAlive)
+            {
+                continue;
+            }
+
+            double speed = Math.Sqrt(ball.Vx * ball.Vx + ball.Vy * ball.Vy);
+            if (speed <= 0.001)
+            {
+                continue;
+            }
+
+            double angle = Math.Atan2(ball.Vy, ball.Vx);
+            angle += (Random.NextDouble() * 2.0 - 1.0) * maxOffsetRad;
+            ball.Vx = speed * Math.Cos(angle);
+            ball.Vy = speed * Math.Sin(angle);
+        }
+    }
+
+    /// <summary>
     /// 检查并处理两个方块的碰撞。
     /// 正方形对正方形：按 x/y 重叠量较小的一轴推开，再按质量弹性交换该轴速度。
     /// 任一方是圆形：按圆心距离推开，再按法线方向弹性交换速度。
@@ -591,6 +640,9 @@ public sealed class BattleWorld
     /// </summary>
     private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
     {
+        // 有新的碰撞发生：防僵持计时清零。
+        _stallSeconds = 0.0;
+
         // 作战记录：双方“刚撞上”时记一条（同队只弹开也记，方便看懂场上发生了什么）。
         bool sameTeamContact = a.Team is not null && a.Team == b.Team;
         BattleRecorder.Event($"{a.Name} 撞上 {b.Name}" + (sameTeamContact ? "（同队，只弹开）" : ""));

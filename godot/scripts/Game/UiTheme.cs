@@ -228,7 +228,11 @@ public static class UiTheme
     {
         Vector2 size = Font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
         float px = rect.Position.X + (rect.Size.X - size.X) * 0.5f;
-        float py = rect.Position.Y + (rect.Size.Y - size.Y) * 0.5f + fontSize * 0.78f;
+        // 用字体的 ascent/descent 精确算基线：文字实际墨迹高度 = ascent + descent，
+        // 这样字号大小不同、按钮高矮不同时都能真正落在按钮正中间（不再靠经验偏移）。
+        float ascent = Font.GetAscent(fontSize);
+        float descent = Font.GetDescent(fontSize);
+        float py = rect.Position.Y + (rect.Size.Y - (ascent + descent)) * 0.5f + ascent;
         if (shadow)
         {
             target.DrawString(Font, new Vector2(px + 2, py + 2), text, HorizontalAlignment.Left, -1, fontSize, new Color(0f, 0f, 0f, 0.4f));
@@ -331,6 +335,14 @@ public static class UiTheme
 
     public static readonly ButtonStyle EditorBackButton = new(
         Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 22, radius: 0);
+
+    // 编辑器面板上的小按钮（「编辑名单」「创建绳子」）：和战斗面板按钮一样是方角、小字号，
+    // 用大号「开始对赌」样式会把文字撑出按钮（用户反馈的“文字超出按钮”）。
+    public static readonly ButtonStyle EditorListButton = new(
+        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 18, radius: 0);
+
+    public static readonly ButtonStyle EditorRopeButton = new(
+        Color.Color8(170, 230, 180), Color.Color8(130, 205, 145), Color.Color8(50, 80, 60), Color.Color8(20, 40, 25), 18, radius: 0);
 
     public static readonly ButtonStyle GrayButton = new(
         Color.Color8(70, 82, 100), Color.Color8(98, 114, 138), Color.Color8(150, 165, 185), Color.Color8(232, 240, 250), 22, borderWidth: 2, radius: 10);

@@ -36,6 +36,8 @@ public static class BattleRulesFactory
             RopePullCoef = ReadConstantDouble(data, "ROPE_PULL_COEF", 2.8),
             RopeDirectionChangeRatio = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_RATIO", 0.5),
             RopeDirectionChangeInterval = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_INTERVAL", 1.2),
+            StallNudgeSeconds = ReadConstantDouble(data, "BATTLE_STALL_NUDGE_SECONDS", 8.0),
+            StallNudgeMaxDeg = ReadConstantDouble(data, "BATTLE_STALL_NUDGE_MAX_DEG", 45.0),
             RopeStuckSpinTanSpeed = ReadConstantDouble(data, "ROPE_STUCK_SPIN_TAN_SPEED", 20.0),
             RopeStuckSpinCmSpeed = ReadConstantDouble(data, "ROPE_STUCK_SPIN_CM_SPEED", 20.0),
             RopeStuckStopCmSpeed = ReadConstantDouble(data, "ROPE_STUCK_STOP_CM_SPEED", 10.0),

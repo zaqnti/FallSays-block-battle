@@ -89,7 +89,6 @@ public partial class Main : Node2D
                     battle.DebugSetSidebarScroll(240f);
                     battle.BackRequested += ShowMainMenu;
                     battle.CreateRequested += () => ShowEditor();
-                    battle.RopeRequested += () => ShowEditor(ropeMode: true);
                     ShowScreen(battle);
                 }
                 else
@@ -236,7 +235,7 @@ public partial class Main : Node2D
         _pausedScreen = null;
     }
 
-    private void ShowEditor(bool ropeMode = false)
+    private void ShowEditor()
     {
         DiscardPausedScreen();
         var editor = new EditorScreen();
@@ -245,12 +244,6 @@ public partial class Main : Node2D
         // 编辑器“返回”= 回到普通界面（未开始的对战预览）；“主界面”= 回主菜单，和 Python 原版一致。
         editor.BackRequested += () => ShowBattle(_session.CreateBattleFromRoster(startImmediately: false), autoStart: false);
         editor.HomeRequested += ShowMainMenu;
-        if (ropeMode)
-        {
-            // 从对战界面的「创建绳子」进来：直接切到绳子模式。
-            editor.OpenRopeMode();
-        }
-
         ShowScreen(editor);
     }
 
@@ -260,7 +253,6 @@ public partial class Main : Node2D
         battle.Setup(_session, autoStart, world);
         battle.BackRequested += ShowMainMenu;
         battle.CreateRequested += () => ShowEditor();
-        battle.RopeRequested += () => ShowEditor(ropeMode: true);
         ShowScreen(battle);
         return battle;
     }
