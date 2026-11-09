@@ -448,7 +448,13 @@ public partial class BattleScreen : Control
         }
         else if (point.Y < 600 && _started && _world is not null)
         {
-            _selected = PickBall(point);
+            // Python 原版：点空地不清空选中，方便观战时一直盯着同一个方块看。
+            BallState? picked = PickBall(point);
+            if (picked is not null && !ReferenceEquals(picked, _selected))
+            {
+                _selected = picked;
+                _sidebarScroll = 0f;
+            }
         }
     }
 

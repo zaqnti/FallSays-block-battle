@@ -630,6 +630,16 @@ public partial class ArenaScreen : Control
             {
                 StartFight();
             }
+            else if (point.Y < 600)
+            {
+                // 押注阶段点方块：只查看属性，不拖动（与 Python 原版一致；点空地不清空）。
+                BallState? picked = PickBall(point);
+                if (picked is not null && !ReferenceEquals(picked, _selected))
+                {
+                    _selected = picked;
+                    _sidebarScroll = 0f;
+                }
+            }
         }
         else if (_phase == Phase.Battle)
         {
@@ -640,7 +650,13 @@ public partial class ArenaScreen : Control
             }
             else if (point.Y < 600)
             {
-                _selected = PickBall(point);
+                // 战斗阶段点方块选中查看；点空地不清空（与 Python 原版一致）。
+                BallState? picked = PickBall(point);
+                if (picked is not null && !ReferenceEquals(picked, _selected))
+                {
+                    _selected = picked;
+                    _sidebarScroll = 0f;
+                }
             }
         }
     }
