@@ -632,7 +632,7 @@ public static class BattleRulesFactory
                 bonusNegative, "阵营增幅", "生命上限", defaults.FactionNegativeHpBonus),
             YellowStartChance = ReadConstantDouble(
                 data, "POSITIVE_YELLOW_CHARGE_CHANCE_START", defaults.YellowStartChance),
-            YellowStep = ReadConstantDouble(data, "POSITIVE_YELLOW_CHARGE_STEP", defaults.YellowStep),
+            YellowStep = ReadConstantDouble(data, "POSITIVE_YELLOW_CHARGE_CHANCE_STEP", defaults.YellowStep),
             YellowFailBonus = ReadConstantDouble(
                 data, "POSITIVE_YELLOW_CHARGE_FAIL_BONUS", defaults.YellowFailBonus),
             YellowRecoverDelay = ReadConstantDouble(

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.Json.Nodes;
 using BallGame.Core;
 using BallGame.Domain;
 using Godot;
@@ -11,11 +10,20 @@ namespace BallGame.Game;
 /// <summary>
 /// 对战界面（对应 Python 原版普通界面）：上方 800×600 战斗区 + 左下 800×300 灰色操作面板 + 右侧 260 参战名单栏。
 /// 画面样式按 Python 原版还原：白底黑墙、绿色血条、彩色按钮、开始/结局文字。
+/// 界面文字与目录名不再从 config.json 读取（config.json 只放游戏数据）。
 /// </summary>
 public partial class BattleScreen : Control
 {
     private const double FixedDt = 1.0 / 60.0;
     private const double VictoryDelay = 3.0;
+
+    // 作战记录按钮/提示的界面文案（原先在 config.json 的 BATTLE_RECORD_* 常量里，按“界面设置不进 config”约定改放代码）。
+    private const string RecordButtonText = "记录本次作战";
+    private const string RecordMarkButtonText = "标记当前时刻";
+    private const string RecordMarkHintText = "已经完成标记";
+    private const string RecordFailText = "记录创建失败";
+    private const string RecordDirectoryName = "作战记录";
+    private const double RecordHintSeconds = 2.0;
 
     public event Action? BackRequested;
     public event Action? CreateRequested;
@@ -466,7 +474,7 @@ public partial class BattleScreen : Control
     /// <summary>按下「记录本次作战」：建 .md 文件，把比赛开始以来缓存的事件补写进去。</summary>
     private void StartRecordingFlow()
     {
-        string directory = Path.Combine(GameSession.DataDirectory, RecordText("BATTLE_RECORD_DIR_NAME", "作战记录"));
+        string directory = Path.Combine(GameSession.DataDirectory, RecordDirectoryName);
         (bool success, string message) = BattleRecorder.StartRecording(directory);
         if (success)
         {
@@ -476,11 +484,11 @@ public partial class BattleScreen : Control
         }
         else
         {
-            _recordHintText = RecordText("BATTLE_RECORD_FAIL_TEXT", "记录创建失败") + "：" + message;
+            _recordHintText = RecordFailText + "：" + message;
             GameLog.Write("[记录] 创建失败：" + message);
         }
 
-        _recordHintTimer = RecordNumber("BATTLE_RECORD_HINT_SECONDS", 2.0);
+        _recordHintTimer = RecordHintSeconds;
     }
 
     /// <summary>已开始记录后再按：插入一次“第 N 次标记”。</summary>
@@ -492,35 +500,9 @@ public partial class BattleScreen : Control
             return;
         }
 
-        _recordHintText = RecordText("BATTLE_RECORD_MARK_HINT_TEXT", "已经完成标记") + "（第 " + count + " 次）";
-        _recordHintTimer = RecordNumber("BATTLE_RECORD_HINT_SECONDS", 2.0);
+        _recordHintText = RecordMarkHintText + "（第 " + count + " 次）";
+        _recordHintTimer = RecordHintSeconds;
         GameLog.Write("[记录] 第 " + count + " 次标记，当前时间 " + UiTheme.FormatTimer(_timer));
-    }
-
-    /// <summary>读 config.json 里的中文常量（找不到就用 fallback，避免界面出现空白按钮）。</summary>
-    private string RecordText(string name, string fallback)
-    {
-        if (_session.Data.Constants.TryGetValue(name, out JsonNode? node)
-            && node is JsonValue value
-            && value.TryGetValue(out string? text)
-            && !string.IsNullOrWhiteSpace(text))
-        {
-            return text;
-        }
-
-        return fallback;
-    }
-
-    private double RecordNumber(string name, double fallback)
-    {
-        if (_session.Data.Constants.TryGetValue(name, out JsonNode? node)
-            && node is JsonValue value
-            && value.TryGetValue(out double number))
-        {
-            return number;
-        }
-
-        return fallback;
     }
 
     private BallState? PickBall(Vector2 point)
@@ -596,9 +578,7 @@ public partial class BattleScreen : Control
         // 记录本次作战（战斗开始后出现；已记录时变成“标记当前时刻”）
         if (_started)
         {
-            string recordText = _recording
-                ? RecordText("BATTLE_RECORD_MARK_BUTTON_TEXT", "标记当前时刻")
-                : RecordText("BATTLE_RECORD_BUTTON_TEXT", "记录本次作战");
+            string recordText = _recording ? RecordMarkButtonText : RecordButtonText;
             UiTheme.DrawButton(this, _recordRect, recordText, UiTheme.RecordButton, _hover == HoverTarget.Record, active: _recording);
         }
 
