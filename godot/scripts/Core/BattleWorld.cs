@@ -96,6 +96,12 @@ public sealed class BattleWorld
     /// <summary>本局胜负结果（还没分出胜负时为 null）。</summary>
     public VictoryResult? Victory { get; private set; }
 
+    /// <summary>防僵持方案①（无进展轻推）触发过几次；只读，给无头自测和排错用。</summary>
+    public int StallNudgeCount { get; private set; }
+
+    /// <summary>防僵持方案②（同一水平线反复碰撞轻推）触发过几次；只读，给无头自测和排错用。</summary>
+    public int SameLineNudgeCount { get; private set; }
+
     // 电极隐藏阵营 / 分裂克隆体名字的递增编号。
     private int _electrodeFactionCounter;
     private int _poleIndexCounter;
@@ -110,7 +116,11 @@ public sealed class BattleWorld
     public void StartBattle()
     {
         Started = true;
-        _stallSeconds = 0.0;
+        _noProgressSeconds = 0.0;
+        _lastTotalHp = -1.0;
+        _sameLineContacts.Clear();
+        StallNudgeCount = 0;
+        SameLineNudgeCount = 0;
         foreach (BallState ball in Balls)
         {
             double angle = Random.NextDouble() * Math.PI * 2.0;
@@ -227,11 +237,19 @@ public sealed class BattleWorld
     private readonly Dictionary<(BallState A, BallState B), bool> _colliding = new();
 
     /// <summary>
-    /// 距离上一次“有方块刚撞上”过去了多少秒。
-    /// 用来修“两条对称弹道互相追不上、整局 6 分钟不分胜负”的僵局：
-    /// 超过 BattleRules.StallNudgeSeconds 没有任何新碰撞，就给每个存活方块做一次小角度偏转。
+    /// 防僵持（方案 1：无进展）：双方总生命连续多少秒没有任何变化，就认为战斗卡住了。
+    /// 不按“有没有碰撞”判断——两条对称弹道互相追不上时完全没有碰撞，总生命也不会变。
     /// </summary>
-    private double _stallSeconds;
+    private double _noProgressSeconds;
+
+    /// <summary>上一步全场合计生命（只看存活方块）；-1 表示还没初始化。</summary>
+    private double _lastTotalHp = -1.0;
+
+    /// <summary>
+    /// 防僵持（方案 2：同一水平线反复碰撞）的检测表。
+    /// 键是同一对方块（引用比较），Count = 时间窗口内撞了几次，Age = 距离上次碰撞过了多少秒。
+    /// </summary>
+    private readonly Dictionary<(BallState A, BallState B), (int Count, double Age)> _sameLineContacts = new();
 
     // 贴墙状态：上一步这个方块是否贴着墙（用来判断“刚刚贴上墙”，只偏转一次）。
     private readonly Dictionary<BallState, bool> _wallTouching = new();
@@ -297,17 +315,15 @@ public sealed class BattleWorld
             }
         }
 
-        // 2.5 防僵持：长时间没有任何方块相撞（例如两条对称弹道互相追不上）时，
-        // 参考旧版“僵持换向”的设计，给每个存活方块在自身方向附近做一次小角度偏转：
-        // 速度大小不变，只把方向拧一点，让轨迹慢慢岔开、重新撞上，而不是永远不分胜负。
+        // 2.5 防僵持（触发条件改成看“战斗有没有进展”，不再直接数“多久没碰撞”）：
+        // ① 无进展：双方总生命连续一段时间没有变化 → 每个存活方块在自身方向附近轻轻偏一点
+        //    （默认最多 3°，速度大小不变），让轨迹慢慢岔开、重新撞上；
+        // ② 同一水平线反复弹：同一对方块短时间内反复“刚撞上”、且撞前几乎同高 → 只把这一对
+        //    反向各偏 3° 左右，让它们离开这条线（检测在 HandleNewContact 里做）。
         if (Started && Victory is null)
         {
-            _stallSeconds += dt;
-            if (_stallSeconds >= Rules.StallNudgeSeconds)
-            {
-                _stallSeconds = 0.0;
-                NudgeStalledBalls();
-            }
+            UpdateNoProgress(dt);
+            UpdateSameLineContacts(dt);
         }
 
         // 3. 速度回归：只朝巡航速度拉回大小，方向不变。
@@ -338,6 +354,71 @@ public sealed class BattleWorld
         }
 
         CheckVictory();
+    }
+
+    /// <summary>
+    /// 防僵持①：累计“双方总生命没有变化”的时间。
+    /// 到阈值就让所有存活方块各自小角度偏转一次（默认最多 3°），速度大小不变。
+    /// 只要有任何方块掉血 / 回血 / 死亡 / 新生成，计时就清零。
+    /// </summary>
+    private void UpdateNoProgress(double dt)
+    {
+        double totalHp = 0.0;
+        foreach (BallState ball in Balls)
+        {
+            totalHp += Math.Max(0.0, ball.Hp);
+        }
+
+        if (_lastTotalHp < 0.0)
+        {
+            _lastTotalHp = totalHp;
+            return;
+        }
+
+        if (Math.Abs(totalHp - _lastTotalHp) > 1e-6)
+        {
+            _lastTotalHp = totalHp;
+            _noProgressSeconds = 0.0;
+            return;
+        }
+
+        _noProgressSeconds += dt;
+        if (_noProgressSeconds >= Rules.StallNoProgressSeconds)
+        {
+            _noProgressSeconds = 0.0;
+            NudgeStalledBalls();
+        }
+    }
+
+    /// <summary>
+    /// 防僵持②的计时维护：每个物理步给每对“同线碰撞”记录加年龄，
+    /// 超过时间窗口或任一方已死亡就从表里删掉（下次碰撞重新从 1 次数起）。
+    /// </summary>
+    private void UpdateSameLineContacts(double dt)
+    {
+        if (_sameLineContacts.Count == 0)
+        {
+            return;
+        }
+
+        List<(BallState A, BallState B)> stale = new();
+        foreach (var pair in _sameLineContacts)
+        {
+            double age = pair.Value.Age + dt;
+            if (age > Rules.StallSameLineWindow || !pair.Key.A.IsAlive || !pair.Key.B.IsAlive)
+            {
+                stale.Add(pair.Key);
+            }
+            else
+            {
+                _sameLineContacts[pair.Key] = (pair.Value.Count, age);
+            }
+        }
+
+        foreach (var key in stale)
+        {
+            _sameLineContacts.Remove(key);
+        }
     }
 
     /// <summary>
@@ -564,31 +645,72 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 防僵持偏转：给每个存活方块的方向随机拧一个小角度（最多 StallNudgeMaxDeg 度），
+    /// 防僵持①的偏转：给每个存活方块的方向随机拧一个小角度（最多 StallNudgeDeg 度，默认 3°），
     /// 速度大小保持不变。做法参考旧版绳子“僵持换向”的设计：不突然换随机方向，
     /// 只在原方向附近偏一点，观感自然。
+    /// 只剩 2 个方块时让它们反向偏转，保证两者的相对方向一定改变——否则两边同时
+    /// 朝同一边偏、仍然平行，就可能一直追不上。
     /// </summary>
     private void NudgeStalledBalls()
     {
-        double maxOffsetRad = Rules.StallNudgeMaxDeg * Math.PI / 180.0;
+        var alive = new List<BallState>();
         foreach (BallState ball in Balls)
         {
-            if (!ball.IsAlive)
+            if (ball.IsAlive)
             {
-                continue;
+                alive.Add(ball);
             }
-
-            double speed = Math.Sqrt(ball.Vx * ball.Vx + ball.Vy * ball.Vy);
-            if (speed <= 0.001)
-            {
-                continue;
-            }
-
-            double angle = Math.Atan2(ball.Vy, ball.Vx);
-            angle += (Random.NextDouble() * 2.0 - 1.0) * maxOffsetRad;
-            ball.Vx = speed * Math.Cos(angle);
-            ball.Vy = speed * Math.Sin(angle);
         }
+
+        double maxOffsetRad = Rules.StallNudgeDeg * Math.PI / 180.0;
+        StallNudgeCount++;
+        if (alive.Count == 2)
+        {
+            // 0.5~1 倍最大角、随机正负；两个方块反向转，相对角度至少改变 1 度左右。
+            double baseOffset = (0.5 + Random.NextDouble() * 0.5) * maxOffsetRad;
+            if (Random.NextDouble() < 0.5)
+            {
+                baseOffset = -baseOffset;
+            }
+
+            RotateVelocity(alive[0], baseOffset);
+            RotateVelocity(alive[1], -baseOffset);
+            return;
+        }
+
+        foreach (BallState ball in alive)
+        {
+            double sign = Random.NextDouble() < 0.5 ? -1.0 : 1.0;
+            double offset = sign * (0.5 + Random.NextDouble() * 0.5) * maxOffsetRad;
+            RotateVelocity(ball, offset);
+        }
+    }
+
+    /// <summary>
+    /// 防僵持②的偏转：让一对“卡在同一水平线”的方块反向各偏一点（默认 ±3° 以内，速度不变），
+    /// 撞完这一下它们就会朝上下两个方向分开，不再沿原线反复弹。
+    /// </summary>
+    private void NudgeBallsApart(BallState a, BallState b)
+    {
+        double maxOffsetRad = Rules.StallNudgeDeg * Math.PI / 180.0;
+        SameLineNudgeCount++;
+        double baseOffset = (Random.NextDouble() * 2.0 - 1.0) * maxOffsetRad;
+        RotateVelocity(a, baseOffset);
+        RotateVelocity(b, -baseOffset);
+    }
+
+    /// <summary>把方块的速度方向旋转 offsetRad（弧度），速度大小保持不变；速度接近 0 时不动。</summary>
+    private static void RotateVelocity(BallState ball, double offsetRad)
+    {
+        double speed = Math.Sqrt(ball.Vx * ball.Vx + ball.Vy * ball.Vy);
+        if (speed <= 0.001)
+        {
+            return;
+        }
+
+        double angle = Math.Atan2(ball.Vy, ball.Vx) + offsetRad;
+        ball.Vx = speed * Math.Cos(angle);
+        ball.Vy = speed * Math.Sin(angle);
     }
 
     /// <summary>
@@ -640,8 +762,33 @@ public sealed class BattleWorld
     /// </summary>
     private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
     {
-        // 有新的碰撞发生：防僵持计时清零。
-        _stallSeconds = 0.0;
+        // 防僵持②：同一对方块在同一水平线上反复弹（撞一次就互换水平速度，很快又沿原线撞回来）。
+        // 判定看“撞上之前”的状态：两者中心 Y 差很小、速度以水平方向为主。
+        // 在时间窗口内累计到指定次数，就把这一对反向各偏一个小角度，让它们离开这条线。
+        // 注意：这里不重置“无进展”计时——同线反复撞也在掉血，属于“有进展”，由方案①之外的
+        // 同线检测负责；两条互相追不上的弹道才由方案①（总生命不变）处理。
+        double sameLineDeltaY = Math.Abs(a.CenterY - b.CenterY);
+        bool mostlyHorizontal = Math.Abs(aVx0) + Math.Abs(bVx0) > Math.Abs(aVy0) + Math.Abs(bVy0);
+        if (sameLineDeltaY <= Rules.StallSameLineMaxDeltaY && mostlyHorizontal)
+        {
+            var sameLineKey = (a, b);
+            int sameLineCount = 1;
+            if (_sameLineContacts.TryGetValue(sameLineKey, out var sameLineState)
+                && sameLineState.Age <= Rules.StallSameLineWindow)
+            {
+                sameLineCount = sameLineState.Count + 1;
+            }
+
+            if (sameLineCount >= Rules.StallSameLineContacts)
+            {
+                _sameLineContacts[sameLineKey] = (0, 0.0);
+                NudgeBallsApart(a, b);
+            }
+            else
+            {
+                _sameLineContacts[sameLineKey] = (sameLineCount, 0.0);
+            }
+        }
 
         // 作战记录：双方“刚撞上”时记一条（同队只弹开也记，方便看懂场上发生了什么）。
         bool sameTeamContact = a.Team is not null && a.Team == b.Team;

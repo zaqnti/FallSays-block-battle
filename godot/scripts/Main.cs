@@ -374,11 +374,12 @@ public partial class Main : Node2D
             }
 
             bool recordOk = RunRecordSelfTest();
+            bool stallOk = RunStallSelfTest(out string stallDetail);
             bool arenaOk = _session.SelfTestArenaLayouts(out string arenaDetail);
-            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
+            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，防僵持 {stallOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
             GD.Print(
-                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
-            GetTree().Quit(recordOk && arenaOk ? 0 : 1);
+                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，防僵持 = {stallOk}（{stallDetail}），赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
+            GetTree().Quit(recordOk && stallOk && arenaOk ? 0 : 1);
         }
         catch (Exception error)
         {
@@ -452,6 +453,82 @@ public partial class Main : Node2D
                 // 临时目录删不掉不影响验收结果。
             }
         }
+    }
+
+    /// <summary>
+    /// 防僵持自测（无头）：两个确定性小场景，检查“新触发条件 + 3° 轻推”真的能把卡死局面救出来：
+    ///   ① 同一水平线反复对撞：两个方块在 y=300 上来回弹，应该被“同线检测”反向轻推；
+    ///   ② 两条平行弹道互相追不上：两个方块速度完全相同、上下离得很远，20 秒内不会相撞，
+    ///      应该在“无进展”触发后出现轻推。
+    /// 用 BattleWorld 的触发计数（StallNudgeCount / SameLineNudgeCount）判断，避免被撞墙小偏转干扰。
+    /// </summary>
+    private bool RunStallSelfTest(out string detail)
+    {
+        bool sameLineOk;
+        bool noProgressOk;
+        try
+        {
+            // 场景①：同一水平线反复碰撞触发轻推。
+            // 不靠真实弹道（撞墙小偏转会很快让两者岔开），而是按“接触一次 → 分开 → 再接触”的节奏
+            // 手动摆位，确定性制造 3 次同线水平接触，验证“检测 + 轻推”整条链路。
+            BattleWorld lineWorld = _session.CreateWorld();
+            BallState lineA = _session.SpawnBlock(lineWorld, "block_1", 300, 300, "同线测试A", "A");
+            BallState lineB = _session.SpawnBlock(lineWorld, "block_1", 500, 300, "同线测试B", "B");
+            lineWorld.StartBattle();
+            for (int contact = 0; contact < 3; contact++)
+            {
+                // 先分开放一步，让碰撞状态记录变成“没碰上”。
+                lineA.X = 300;
+                lineA.Y = 300;
+                lineA.Vx = 200.0;
+                lineA.Vy = 0.0;
+                lineB.X = 500;
+                lineB.Y = 300;
+                lineB.Vx = -200.0;
+                lineB.Vy = 0.0;
+                lineWorld.Step(BattleWorld.FixedDt);
+
+                // 再摆到重叠位置撞一步：中心同高、速度以水平为主 → 记一次“同线接触”。
+                lineA.X = 340;
+                lineA.Y = 300;
+                lineA.Vx = 200.0;
+                lineA.Vy = 0.0;
+                lineB.X = 360;
+                lineB.Y = 300;
+                lineB.Vx = -200.0;
+                lineB.Vy = 0.0;
+                lineWorld.Step(BattleWorld.FixedDt);
+            }
+
+            sameLineOk = lineWorld.SameLineNudgeCount > 0
+                         && (Math.Abs(lineA.Vy) > 0.01 || Math.Abs(lineB.Vy) > 0.01);
+
+            // 场景②：两条平行弹道，速度、方向完全一样，上下隔得很远（20 秒内靠撞墙小偏转也撞不上）。
+            BattleWorld parallelWorld = _session.CreateWorld();
+            BallState parallelA = _session.SpawnBlock(parallelWorld, "block_1", 200, 60, "平行测试A", "A");
+            BallState parallelB = _session.SpawnBlock(parallelWorld, "block_1", 200, 540, "平行测试B", "B");
+            parallelWorld.StartBattle();
+            parallelA.Vx = 200.0;
+            parallelA.Vy = 0.0;
+            parallelB.Vx = 200.0;
+            parallelB.Vy = 0.0;
+            for (int i = 0; i < 1500 && parallelWorld.Victory is null; i++)
+            {
+                parallelWorld.Step(BattleWorld.FixedDt);
+            }
+
+            noProgressOk = parallelWorld.StallNudgeCount > 0;
+        }
+        catch (Exception error)
+        {
+            GD.PushError("[STALL] 防僵持自测失败：" + error.Message);
+            detail = "自测异常";
+            return false;
+        }
+
+        detail = $"同线反复碰撞轻推 = {sameLineOk}，无进展轻推 = {noProgressOk}";
+        GD.Print("[STALL] 防僵持自测：" + detail);
+        return sameLineOk && noProgressOk;
     }
 
     /// <summary>

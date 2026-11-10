@@ -141,13 +141,25 @@ public sealed class BattleRules
     public double RopeDirectionChangeInterval { get; init; } = 1.2;
 
     /// <summary>
-    /// 战斗僵持多少秒（期间没有任何方块相撞）后做一次小角度方向偏转。
-    /// 用于修“两条对称弹道互相追不上、整局不分胜负”的情况；偏转设计参考旧版绳子僵持换向。
+    /// 防僵持（无进展）：双方总生命连续多少秒没有任何变化，就认为战斗卡住了。
+    /// 不按“有没有碰撞”判断——两条对称弹道互相追不上时完全没有碰撞，总生命也不会变。
     /// </summary>
-    public double StallNudgeSeconds { get; init; } = 8.0;
+    public double StallNoProgressSeconds { get; init; } = 20.0;
 
-    /// <summary>防僵持偏转的最大角度（度）；0.5 × 90 = 45 度，与旧版绳子僵持换向最大角度一致。</summary>
-    public double StallNudgeMaxDeg { get; init; } = 45.0;
+    /// <summary>
+    /// 防僵持单次偏转的最大角度（度）。偏转很小、速度大小不变，看起来只是轨迹慢慢岔开，
+    /// 不会像突然换方向那样生硬。
+    /// </summary>
+    public double StallNudgeDeg { get; init; } = 3.0;
+
+    /// <summary>“同一水平线反复碰撞”判定：在窗口时间内同一对方块撞到多少次就轻推一次。</summary>
+    public int StallSameLineContacts { get; init; } = 3;
+
+    /// <summary>“同一水平线反复碰撞”判定的时间窗口（秒）。</summary>
+    public double StallSameLineWindow { get; init; } = 6.0;
+
+    /// <summary>“同一水平线”判定：碰撞前两个方块中心 Y 的差不超过多少像素（越小越严格；默认 20）。</summary>
+    public double StallSameLineMaxDeltaY { get; init; } = 20.0;
 
     /// <summary>“原地转圈”判定：垂直绳子方向速度阈值（config.py 的 ROPE_STUCK_SPIN_TAN_SPEED = 20）。</summary>
     public double RopeStuckSpinTanSpeed { get; init; } = 20.0;
