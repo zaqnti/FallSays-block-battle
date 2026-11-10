@@ -21,6 +21,12 @@ public partial class ArenaScreen : Control
     private const int RoundCount = 3;
     private static readonly int[] BetCoins = { 50, 60, 75 };
 
+    /// <summary>
+    /// 是否启用「金币不足不能押注」规则。初级场按用户决定禁用（金币不够也能押注，输了有初级保护兜底），
+    /// 但判断代码保留，供以后的高一级场次打开。
+    /// </summary>
+    private const bool CoinBetLimitEnabled = false;
+
     public event Action? BackRequested;
     public event Action? DemoFinished;
 
@@ -664,7 +670,8 @@ public partial class ArenaScreen : Control
     private void ChooseSide(string side)
     {
         int bet = BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
-        if (_session.Coins < bet)
+        // 初级场禁用余额限制（CoinBetLimitEnabled = false），保留判断供以后场次启用。
+        if (CoinBetLimitEnabled && _session.Coins < bet)
         {
             return;
         }
@@ -804,7 +811,8 @@ public partial class ArenaScreen : Control
         // 押注阶段：筹码与两家按钮
         if (_phase == Phase.PreBattle)
         {
-            bool canBet = _session.Coins >= bet;
+            // 初级场金币不足也能押注（CoinBetLimitEnabled = false）；这个开关保留给以后场次。
+            bool canBet = !CoinBetLimitEnabled || _session.Coins >= bet;
             string betText = bet.ToString();
             Vector2 betSize = UiTheme.Font.GetStringSize(betText, HorizontalAlignment.Left, -1, 38);
             float betX = 400 - (betSize.X + 8 + 34) * 0.5f;
@@ -870,8 +878,6 @@ public partial class ArenaScreen : Control
             }
 
             UiTheme.DrawText(this, summary, 24, Color.Color8(60, 60, 60), 400, 704, centered: true);
-            string accumulatedText = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
-            UiTheme.DrawText(this, accumulatedText, 22, UiTheme.AccumulatedColor(_accumulated), 400, 790, centered: true);
 
             // 结算明细（+X / -X / 0，初级保护两种口径，保存失败后缀）——由 FinishArena 生成，界面只负责显示。
             if (_settlementText.Length > 0)
@@ -883,9 +889,10 @@ public partial class ArenaScreen : Control
             }
         }
 
-        // 当前已积累金币
+        // 三场累计金币（每场差值累加，结算前实时显示；原「当前已积累金币」与「本场累计金币」重复，按用户决定只留这一行）。
         var accumulatedColor = UiTheme.AccumulatedColor(_accumulated);
-        UiTheme.DrawText(this, "当前已积累金币：" + (_accumulated > 0 ? "+" : "") + _accumulated, 22, accumulatedColor, 400, 850, centered: true);
+        string accumulatedText = _accumulated == 0 ? "本场累计金币：0" : $"本场累计金币：{_accumulated:+0;-0;0}";
+        UiTheme.DrawText(this, accumulatedText, 22, accumulatedColor, 400, 850, centered: true);
     }
 
     private void DrawOverlayContent(DrawOverlay overlay)

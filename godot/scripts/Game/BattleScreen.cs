@@ -479,7 +479,8 @@ public partial class BattleScreen : Control
         if (success)
         {
             _recording = true;
-            _recordHintText = "作战记录已创建：" + Path.GetFileName(message);
+            // 按用户决定：创建成功后不在底部提示文件名，路径只写进运行日志。
+            _recordHintText = string.Empty;
             GameLog.Write("[记录] 已创建作战记录：" + message);
         }
         else

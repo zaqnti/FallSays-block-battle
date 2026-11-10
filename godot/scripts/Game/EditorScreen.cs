@@ -235,7 +235,9 @@ public partial class EditorScreen : Control
         double x = Math.Clamp(dropPoint.X - hitbox / 2, WallThickness, 800 - WallThickness - hitbox);
         double y = Math.Clamp(dropPoint.Y - hitbox / 2, WallThickness, 600 - WallThickness - hitbox);
         string displayName = MakeDisplayName(blockId);
-        string team = dropPoint.X < 400 ? "A" : "B";
+        // 拖进战场只决定位置，不自动分 A/B 队：新方块默认「无阵营」（Python 旧版行为），
+        // 要分队请点「编辑名单」逐行改。
+        string? team = null;
         _session.Roster.Add(new RosterEntry { DisplayName = displayName, X = x, Y = y, BlockId = blockId, Team = team });
         RebuildWorld();
     }

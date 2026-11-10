@@ -102,7 +102,7 @@
   },
   "ROPE_DEFS": {
    "default_rope_0": {
-    "display_name": "默认绳子0",
+    "display_name": "普通绳",
     "default_length": 150.0,
     "toughness": 0.5,
     "pull_exponent": 1.7,
@@ -111,7 +111,7 @@
     "texture": "ropes/default_rope_0.png"
    },
    "default_rope_1": {
-    "display_name": "默认绳子1",
+    "display_name": "易断绳",
     "default_length": 150.0,
     "toughness": 0.5,
     "pull_exponent": 1.1,
