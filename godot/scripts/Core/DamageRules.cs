@@ -144,7 +144,7 @@ public sealed class BattleRules
     /// 防僵持（无进展）：双方总生命连续多少秒没有任何变化，就认为战斗卡住了。
     /// 不按“有没有碰撞”判断——两条对称弹道互相追不上时完全没有碰撞，总生命也不会变。
     /// </summary>
-    public double StallNoProgressSeconds { get; init; } = 20.0;
+    public double StallNoProgressSeconds { get; init; } = 15.0;
 
     /// <summary>
     /// 防僵持单次偏转的最大角度（度）。偏转很小、速度大小不变，看起来只是轨迹慢慢岔开，

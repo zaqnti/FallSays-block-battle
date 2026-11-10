@@ -247,9 +247,11 @@ public sealed class BattleWorld
 
     /// <summary>
     /// 防僵持（方案 2：同一水平线反复碰撞）的检测表。
-    /// 键是同一对方块（引用比较），Count = 时间窗口内撞了几次，Age = 距离上次碰撞过了多少秒。
+    /// 键是同一对方块（引用比较）；QuickCount = 时间窗口内撞了几次，AlignedCount = 连续“高度差很小”撞了几次，
+    /// Elapsed = 距离这一串碰撞的第一次过了多少秒。两个计数各自达到阈值都会触发轻推（取并集）：
+    /// 这样方块速度慢、6 秒内撞不满 3 次时，只要一直保持几乎相同高度，连续撞到 3 次也会触发。
     /// </summary>
-    private readonly Dictionary<(BallState A, BallState B), (int Count, double Age)> _sameLineContacts = new();
+    private readonly Dictionary<(BallState A, BallState B), (int QuickCount, int AlignedCount, double Elapsed)> _sameLineContacts = new();
 
     // 贴墙状态：上一步这个方块是否贴着墙（用来判断“刚刚贴上墙”，只偏转一次）。
     private readonly Dictionary<BallState, bool> _wallTouching = new();
@@ -391,8 +393,9 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 防僵持②的计时维护：每个物理步给每对“同线碰撞”记录加年龄，
-    /// 超过时间窗口或任一方已死亡就从表里删掉（下次碰撞重新从 1 次数起）。
+    /// 防僵持②的计时维护：每个物理步给每对“同线碰撞”记录加年龄，任一方已死亡就从表里删掉。
+    /// 时间窗口只用来清零 QuickCount（6 秒内连撞的快速序列）；AlignedCount 不受时间限制，
+    /// 只要每次碰撞前两者高度差都很小就会继续累计，方块慢、6 秒内撞不满时靠它兜底。
     /// </summary>
     private void UpdateSameLineContacts(double dt)
     {
@@ -404,15 +407,15 @@ public sealed class BattleWorld
         List<(BallState A, BallState B)> stale = new();
         foreach (var pair in _sameLineContacts)
         {
-            double age = pair.Value.Age + dt;
-            if (age > Rules.StallSameLineWindow || !pair.Key.A.IsAlive || !pair.Key.B.IsAlive)
+            if (!pair.Key.A.IsAlive || !pair.Key.B.IsAlive)
             {
                 stale.Add(pair.Key);
+                continue;
             }
-            else
-            {
-                _sameLineContacts[pair.Key] = (pair.Value.Count, age);
-            }
+
+            double elapsed = pair.Value.Elapsed + dt;
+            int quickCount = elapsed > Rules.StallSameLineWindow ? 0 : pair.Value.QuickCount;
+            _sameLineContacts[pair.Key] = (quickCount, pair.Value.AlignedCount, elapsed);
         }
 
         foreach (var key in stale)
@@ -762,32 +765,44 @@ public sealed class BattleWorld
     /// </summary>
     private void HandleNewContact(BallState a, BallState b, double aVx0, double aVy0, double bVx0, double bVy0)
     {
-        // 防僵持②：同一对方块在同一水平线上反复弹（撞一次就互换水平速度，很快又沿原线撞回来）。
+        // 防僵持②：同一对方块在同一高度上反复弹（撞一次就互换水平速度，很快又沿原线撞回来）。
         // 判定看“撞上之前”的状态：两者中心 Y 差很小、速度以水平方向为主。
-        // 在时间窗口内累计到指定次数，就把这一对反向各偏一个小角度，让它们离开这条线。
+        // 触发条件取并集：① 6 秒窗口内撞满 StallSameLineContacts 次（快速来回）；
+        // ② 连续在“高度差很小”的条件下撞满 StallSameLineContacts 次（方块慢、6 秒撞不满时兜底）。
+        // 触发后把这一对反向各偏一个小角度，让它们离开这条高度线。
         // 注意：这里不重置“无进展”计时——同线反复撞也在掉血，属于“有进展”，由方案①之外的
         // 同线检测负责；两条互相追不上的弹道才由方案①（总生命不变）处理。
         double sameLineDeltaY = Math.Abs(a.CenterY - b.CenterY);
         bool mostlyHorizontal = Math.Abs(aVx0) + Math.Abs(bVx0) > Math.Abs(aVy0) + Math.Abs(bVy0);
+        var sameLineKey = (a, b);
         if (sameLineDeltaY <= Rules.StallSameLineMaxDeltaY && mostlyHorizontal)
         {
-            var sameLineKey = (a, b);
-            int sameLineCount = 1;
-            if (_sameLineContacts.TryGetValue(sameLineKey, out var sameLineState)
-                && sameLineState.Age <= Rules.StallSameLineWindow)
+            int quickCount = 1;
+            int alignedCount = 1;
+            if (_sameLineContacts.TryGetValue(sameLineKey, out var sameLineState))
             {
-                sameLineCount = sameLineState.Count + 1;
+                if (sameLineState.Elapsed <= Rules.StallSameLineWindow)
+                {
+                    quickCount = sameLineState.QuickCount + 1;
+                }
+
+                alignedCount = sameLineState.AlignedCount + 1;
             }
 
-            if (sameLineCount >= Rules.StallSameLineContacts)
+            if (quickCount >= Rules.StallSameLineContacts || alignedCount >= Rules.StallSameLineContacts)
             {
-                _sameLineContacts[sameLineKey] = (0, 0.0);
+                _sameLineContacts[sameLineKey] = (0, 0, 0.0);
                 NudgeBallsApart(a, b);
             }
             else
             {
-                _sameLineContacts[sameLineKey] = (sameLineCount, 0.0);
+                _sameLineContacts[sameLineKey] = (quickCount, alignedCount, 0.0);
             }
+        }
+        else
+        {
+            // 这对不再“同一高度、水平对撞”，连续计数从这里断掉。
+            _sameLineContacts.Remove(sameLineKey);
         }
 
         // 作战记录：双方“刚撞上”时记一条（同队只弹开也记，方便看懂场上发生了什么）。

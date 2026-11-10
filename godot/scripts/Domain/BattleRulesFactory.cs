@@ -36,7 +36,7 @@ public static class BattleRulesFactory
             RopePullCoef = ReadConstantDouble(data, "ROPE_PULL_COEF", 2.8),
             RopeDirectionChangeRatio = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_RATIO", 0.5),
             RopeDirectionChangeInterval = ReadConstantDouble(data, "ROPE_DIRECTION_CHANGE_INTERVAL", 1.2),
-            StallNoProgressSeconds = ReadConstantDouble(data, "BATTLE_STALL_NO_PROGRESS_SECONDS", 20.0),
+            StallNoProgressSeconds = ReadConstantDouble(data, "BATTLE_STALL_NO_PROGRESS_SECONDS", 15.0),
             StallNudgeDeg = ReadConstantDouble(data, "BATTLE_STALL_NUDGE_DEG", 3.0),
             StallSameLineContacts = (int)Math.Round(ReadConstantDouble(data, "BATTLE_STALL_SAME_LINE_CONTACTS", 3.0)),
             StallSameLineWindow = ReadConstantDouble(data, "BATTLE_STALL_SAME_LINE_WINDOW", 6.0),
