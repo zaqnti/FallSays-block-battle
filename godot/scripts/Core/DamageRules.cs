@@ -599,6 +599,7 @@ public static class DamageSystem
         // ① 充能闪避：成功时这次伤害完全无效（不扣护盾、不扣血）。
         if (TryChargeDodge(world, target, damage))
         {
+            BattleRecorder.Event($"{target.Name} 闪避了这次攻击");
             return new DamageResult { Remaining = 0.0, Dodged = true };
         }
 
@@ -612,6 +613,10 @@ public static class DamageSystem
             absorbed = Math.Min(target.Shield, damage);
             target.Shield -= absorbed;
             remaining = damage - absorbed;
+            if (absorbed > 0.0)
+            {
+                BattleRecorder.Event($"{target.Name} 的护盾抵挡了 {BattleRecorder.Number(absorbed)} 点伤害（剩余 {BattleRecorder.Number(target.Shield)} 点护盾）");
+            }
         }
 
         // ③ 把“额外伤害”和“本体伤害”拆开：防御 / 减伤只作用于本体部分。
@@ -812,6 +817,7 @@ public static class DamageSystem
 
         BallState shieldTarget = candidates[index];
         shieldTarget.Shield += rule.Shield;
+        BattleRecorder.Event($"{shieldTarget.Name} 获得护盾 {BattleRecorder.Number(rule.Shield)} 点（现在 {BattleRecorder.Number(shieldTarget.Shield)} 点）");
         return shieldTarget;
     }
 

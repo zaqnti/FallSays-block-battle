@@ -493,6 +493,109 @@ public partial class EditorScreen : Control
         return fired;
     }
 
+    /// <summary>
+    /// 编队快捷键（对应 Python 原版编辑器）：鼠标放到某个方块上，
+    /// 按 A/B/C/D → 把它编入对应队伍；按 Q → 让它离开队伍。
+    /// 电极正/负极方块成对处理（一起进 / 一起出），并把结果写回参战名单。
+    /// </summary>
+    public override void _UnhandledKeyInput(InputEvent @event)
+    {
+        if (@event is not InputEventKey key || !key.Pressed || key.Echo)
+        {
+            return;
+        }
+
+        // 绳子模式和名单行编辑面板打开时，编队快捷键不生效。
+        if (_ropeMode || (_rosterEditor is not null && _rosterEditor.Visible) || _draggingBlock || _draggingBall)
+        {
+            return;
+        }
+
+        string? team = key.Keycode switch
+        {
+            Key.A => "A",
+            Key.B => "B",
+            Key.C => "C",
+            Key.D => "D",
+            _ => null,
+        };
+
+        if (team is null && key.Keycode != Key.Q)
+        {
+            return;
+        }
+
+        BallState? ball = FindBallAt(GetLocalMousePosition());
+        if (ball is null)
+        {
+            return;
+        }
+
+        if (TryAssignTeam(ball, team))
+        {
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
+    /// <summary>把某个方块编入队伍（null = 离队）；电极对一起处理，并把结果写回参战名单。</summary>
+    private bool TryAssignTeam(BallState ball, string? team)
+    {
+        string ballName = ball.Name;
+        if (ball.ElectrodePartner is not null)
+        {
+            // 一对方块必须一起加入同一个队伍 / 一起离队（与 Python 原版一致）。
+            PoleSystem.ApplyTeamToElectrodePair(_world, ball, team);
+        }
+        else
+        {
+            ball.Team = team;
+        }
+
+        // 编队结果写回参战名单，否则下一次重建预览世界时会被旧数据覆盖。
+        if (!_ballEntries.TryGetValue(ball, out RosterEntry? entry))
+        {
+            return false;
+        }
+
+        entry.Team = team;
+        RebuildWorld();
+        QueueRedraw();
+        GameLog.Write(team is null ? $"编队：{ballName} 离开队伍" : $"编队：{ballName} 加入 {team} 队");
+        return true;
+    }
+
+    /// <summary>自测用：给预览世界里第一个方块编队 / 离队，返回是否成功（验证快捷键逻辑）。</summary>
+    public bool DebugAssignFirstBallTeam(string? team)
+    {
+        if (_world.Balls.Count == 0)
+        {
+            return false;
+        }
+
+        return TryAssignTeam(_world.Balls[0], team);
+    }
+
+    /// <summary>找鼠标下的战场方块（编辑器的战场在 y&lt;600 区域）。</summary>
+    private BallState? FindBallAt(Vector2 point)
+    {
+        if (point.Y >= 600)
+        {
+            return null;
+        }
+
+        for (int i = _world.Balls.Count - 1; i >= 0; i--)
+        {
+            BallState ball = _world.Balls[i];
+            var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
+            if (rect.HasPoint(point))
+            {
+                return ball;
+            }
+        }
+
+        return null;
+    }
+
     public override void _GuiInput(InputEvent @event)
     {
         // 侧边栏滚轮滚动

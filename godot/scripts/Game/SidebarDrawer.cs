@@ -295,7 +295,8 @@ public static class SidebarDrawer
         UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, height), UiTheme.CardBackground, UiTheme.CardBorder, 1, 8);
         target.DrawRect(new Rect2(x + 1, y + 1, 4, height - 2), UiTheme.TeamColor(team));
 
-        string teamText = team.Length == 0 ? "阵营：无" : "阵营：" + team;
+        // 无阵营方块沿用 Python 原版的标题「无阵营单位：」。
+        string teamText = team.Length == 0 ? "无阵营单位：" : "阵营：" + team;
         UiTheme.DrawText(target, teamText, 18, UiTheme.CardFactionText, x + 16, y + 10 + 10, centered: false);
         target.DrawCircle(new Vector2(x + 20, y + 34), 4.0f, UiTheme.TeamColor(team));
 

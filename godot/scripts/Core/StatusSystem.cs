@@ -165,6 +165,7 @@ public static class StatusSystem
 
         // 解冻：移除状态 → 恢复速度 → 解冻伤害 → 补做账本。
         RemoveStatus(ball, "frozen");
+        BattleRecorder.Event($"{ball.Name} 解冻");
 
         double originalSpeed = frozen.GetParam("orig_speed");
         double speedNow = ball.Speed;
@@ -251,6 +252,7 @@ public static class StatusSystem
         }
 
         RemoveStatus(ball, "ice_slow");
+        BattleRecorder.Event($"{ball.Name} 冰-减速结束");
         double originalSpeed = iceSlow.GetParam("orig_speed");
         double speedNow = ball.Speed;
         if (originalSpeed > 0.0 && speedNow > 0.0)
@@ -279,6 +281,7 @@ public static class StatusSystem
         if (boost.TimeLeft <= 0.0)
         {
             RemoveStatus(ball, "charge_boost");
+            BattleRecorder.Event($"{ball.Name} 充能加成结束");
         }
     }
 
@@ -339,6 +342,7 @@ public static class StatusSystem
             ["frozen_elapsed"] = 0.0,
             ["uncap_logged"] = 0.0,
         });
+        BattleRecorder.Event($"{ball.Name} 被冰冻（{BattleRecorder.Number(seconds)} 秒）");
     }
 
     /// <summary>
@@ -383,6 +387,7 @@ public static class StatusSystem
             double previousSpeed = existing.GetParam("orig_speed");
             RemoveStatus(hitBall, "ice_slow");
             DoFreeze(world, hitBall, freezeSeconds.Value, previousSpeed);
+            BattleRecorder.Event($"{hitBall.Name} 的冰-减速升级为冰冻");
             return;
         }
 
@@ -395,6 +400,7 @@ public static class StatusSystem
             ["orig_speed"] = currentSpeed,
             ["attack_bonus"] = -rules.IceSlow.AttackReduceRatio,
         });
+        BattleRecorder.Event($"{hitBall.Name} 被冰-减速（持续 {BattleRecorder.Number(iceSlowSeconds.Value)} 秒）");
     }
 
     /// <summary>
@@ -454,6 +460,12 @@ public static class StatusSystem
             });
         }
 
+        StatusInstance? burnNow = GetStatus(ball, "burn");
+        if (burnNow is not null)
+        {
+            BattleRecorder.Event($"{ball.Name} 烧伤：等级 {BattleRecorder.Number(burnNow.GetParam("level"))}，层数 {BattleRecorder.Number(burnNow.GetParam("stacks"))}");
+        }
+
         TryFlameUpgrade(world, ball);
     }
 
@@ -493,16 +505,19 @@ public static class StatusSystem
             if (HasStatus(ball, "frozen"))
             {
                 ball.PendingHealHp += ball.BurnHealHp;
+                BattleRecorder.Event($"{ball.Name} 烧伤回血 {BattleRecorder.Number(ball.BurnHealHp)} 被冻结暂存，解冻后补做");
             }
             else
             {
                 ball.Hp = Math.Min(ball.MaxHp, ball.Hp + ball.BurnHealHp);
+                BattleRecorder.Event($"{ball.Name} 因烧伤回复 {BattleRecorder.Number(ball.BurnHealHp)} 生命（现在 {BattleRecorder.Number(ball.Hp)}/{BattleRecorder.Number(ball.MaxHp)}）");
             }
         }
 
         if (burn.GetParam("stacks") <= 0.0)
         {
             RemoveStatus(ball, "burn");
+            BattleRecorder.Event($"{ball.Name} 的烧伤熄灭");
         }
     }
 
@@ -543,6 +558,7 @@ public static class StatusSystem
 
         RemoveStatus(ball, "burn");
         ball.FlameUpgradeLevel = index + 1;
+        BattleRecorder.Event($"{ball.Name} 烈焰升级到第 {index + 1} 级");
 
         if (index == 0)
         {

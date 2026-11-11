@@ -264,6 +264,7 @@ public static class ChargeSystem
             Y = from.CenterY,
         };
         world.ChargeBalls.Add(ball);
+        BattleRecorder.Event($"{from.Name} 向 {to.Name} 发射充能球");
         return ball;
     }
 
@@ -334,6 +335,7 @@ public static class ChargeSystem
             // 负极收到球 → 充能加成状态；如果本来就在加成中 → 发射电球。
             bool alreadyBoosted = to.ChargeBoosted;
             StatusSystem.SetStatus(world.Rules, to, "charge_boost", rules.NegativeBoostSeconds, null);
+            BattleRecorder.Event($"{to.Name} 获得充能加成（{BattleRecorder.Number(rules.NegativeBoostSeconds)} 秒）");
             if (alreadyBoosted)
             {
                 ElectricBallSystem.Fire(world, to);
@@ -381,6 +383,7 @@ public static class ChargeSystem
         int max = ball.IsPositive ? rules.PositiveChargeMax : rules.NegativeChargeMax;
         if (ball.ChargeCount < max)
         {
+            BattleRecorder.Event($"{ball.Name} 充能 {ball.ChargeCount}/{max}");
             return;
         }
 
@@ -388,6 +391,7 @@ public static class ChargeSystem
 
         if (ball.IsPositive)
         {
+            BattleRecorder.Event($"{ball.Name} 充能充满：给整条电集团的正极回血");
             if (ball.Frozen)
             {
                 // 冻住时先记账，解冻后补做（对应 pending_full_count）。
@@ -399,6 +403,7 @@ public static class ChargeSystem
             return;
         }
 
+        BattleRecorder.Event($"{ball.Name} 充能充满");
         if (ball.Frozen)
         {
             if (!ball.PendingEffects.Contains("charge_heal"))
@@ -410,6 +415,7 @@ public static class ChargeSystem
         }
 
         ball.Hp = Math.Min(ball.MaxHp, ball.Hp + rules.NegativeFullHeal);
+        BattleRecorder.Event($"{ball.Name} 充满回复 {BattleRecorder.Number(rules.NegativeFullHeal)} 生命（现在 {BattleRecorder.Number(ball.Hp)}/{BattleRecorder.Number(ball.MaxHp)}）");
     }
 
     /// <summary>正极充满：整条电集团里的正极各回 POSITIVE_FULL_HEAL 点血。</summary>
@@ -424,6 +430,7 @@ public static class ChargeSystem
             }
 
             member.Hp = Math.Min(member.MaxHp, member.Hp + rules.PositiveFullHeal);
+            BattleRecorder.Event($"{member.Name} 正极充满回血 +{BattleRecorder.Number(rules.PositiveFullHeal)}（现在 {BattleRecorder.Number(member.Hp)}/{BattleRecorder.Number(member.MaxHp)}）");
         }
     }
 

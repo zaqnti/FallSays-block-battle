@@ -78,6 +78,7 @@ public static class PoleSystem
     public static void ApplyTeamToElectrodePair(BattleWorld world, BallState ball, string? team)
     {
         string? target = team ?? ball.ElectrodeFaction;
+        bool changed = ball.Team != target;
         ball.Team = target;
         if (ball.ElectrodePartner is not null && world.Balls.Contains(ball.ElectrodePartner))
         {
@@ -85,6 +86,10 @@ public static class PoleSystem
         }
 
         RopeSystem.UpdateConnectionDistances(world);
+        if (changed)
+        {
+            BattleRecorder.Event($"{ball.Name} 的电极对阵营改为 {target ?? "无阵营"}");
+        }
     }
 
     /// <summary>
@@ -112,6 +117,7 @@ public static class PoleSystem
             if (!HasWire(world, ball, ball.ElectrodePartner))
             {
                 world.CreateRope("wire", ball, ball.ElectrodePartner);
+                BattleRecorder.Event($"电极成对自动连线：{ball.Name} ↔ {ball.ElectrodePartner.Name}");
             }
         }
 
@@ -146,6 +152,7 @@ public static class PoleSystem
                 if (CanAutoConnectPoles(world, a, b))
                 {
                     world.CreateRope("wire", a, b);
+                    BattleRecorder.Event($"电极自动连线：{a.Name} ↔ {b.Name}");
                 }
             }
         }
@@ -316,6 +323,8 @@ public static class PoleSystem
                 {
                     ball.MaxHp += rules.FactionPositiveHpBonus;
                 }
+
+                BattleRecorder.Event($"阵营加成：{team} 队正极生命上限 +{BattleRecorder.Number(rules.FactionPositiveHpBonus)}");
             }
 
             List<BallState> negatives = FactionPoleMembers(world, team, rules.NegativeBlockId);
@@ -326,6 +335,8 @@ public static class PoleSystem
                 {
                     ball.MaxHp += rules.FactionNegativeHpBonus;
                 }
+
+                BattleRecorder.Event($"阵营加成：{team} 队负极生命上限 +{BattleRecorder.Number(rules.FactionNegativeHpBonus)}");
             }
         }
     }
@@ -344,6 +355,7 @@ public static class PoleSystem
 
         ApplyBallSize(world, mother, mother.Size + rules.GrowthAmount);
         mother.GrowCount += 1;
+        BattleRecorder.Event($"{mother.Name} 长大（第 {mother.GrowCount} 次，尺寸 {BattleRecorder.Number(mother.Size)}）");
         if (mother.GrowCount < rules.GrowthTimes)
         {
             return;
@@ -351,6 +363,7 @@ public static class PoleSystem
 
         ApplyBallSize(world, mother, mother.InitialSize);
         mother.GrowCount = 0;
+        BattleRecorder.Event($"{mother.Name} 长满，恢复初始尺寸并分裂");
         TrySpawnFromPositive(world, mother);
     }
 
@@ -442,6 +455,7 @@ public static class PoleSystem
 
         PlaceAtFreeSpot(world, clone);
         world.Balls.Add(clone);
+        BattleRecorder.Event($"{mother.Name} 分裂出 {clone.Name}");
         return clone;
     }
 

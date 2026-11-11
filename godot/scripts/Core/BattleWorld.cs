@@ -697,7 +697,9 @@ public sealed class BattleWorld
     {
         double maxOffsetRad = Rules.StallNudgeDeg * Math.PI / 180.0;
         SameLineNudgeCount++;
-        double baseOffset = (Random.NextDouble() * 2.0 - 1.0) * maxOffsetRad;
+        // 至少偏 0.5 倍最大角（约 1.5°），避免随机到接近 0 度时“看似推了但几乎没分开”。
+        double magnitude = (0.5 + Random.NextDouble() * 0.5) * maxOffsetRad;
+        double baseOffset = Random.NextDouble() < 0.5 ? magnitude : -magnitude;
         RotateVelocity(a, baseOffset);
         RotateVelocity(b, -baseOffset);
     }

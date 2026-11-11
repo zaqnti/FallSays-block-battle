@@ -572,10 +572,17 @@ public partial class Main : Node2D
             bool emptyAllowed = editor.DebugTryStartBattle();
             bool rosterGuardOk = emptyBlocked && emptyAllowed;
 
+            // 快捷键编队：给第一个方块按 C，再按 Q 离队，检查名单里的队伍字段跟着变。
+            bool teamAssignOk = editor.DebugAssignFirstBallTeam("C")
+                                && _session.Roster[0].Team == "C"
+                                && editor.DebugAssignFirstBallTeam(null)
+                                && _session.Roster[0].Team is null;
+
             GD.Print(
                 $"[EDITOR] 名单行编辑：加一行/改队伍C/改方块ice = {added}，删除后恢复 = {removed}，" +
-                $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}，空名单拦截 = {rosterGuardOk}");
-            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk && rosterGuardOk ? 0 : 1);
+                $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}，空名单拦截 = {rosterGuardOk}，" +
+                $"快捷键编队 = {teamAssignOk}");
+            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk && rosterGuardOk && teamAssignOk ? 0 : 1);
         }
         catch (Exception error)
         {

@@ -53,8 +53,7 @@ public partial class ConfigErrorScreen : Control
             y += 32;
         }
 
-        UiTheme.DrawText(this, "配置文件位置：godot/assets/data/（config.json、技能配置.txt、技能说明配置.txt）", 18,
-            Color.Color8(190, 204, 222), 530, 676, centered: true);
+        // 按用户决定：不再显示配置文件路径（路径属于开发信息，玩家看到也帮不上忙）。
         UiTheme.DrawButton(this, _quitRect, "退出游戏", UiTheme.GrayButton, _hoverRect == _quitRect);
         UiTheme.DrawText(this, "按 ESC 键也可以退出游戏", 18, Color.Color8(170, 186, 208), 530, 850, centered: true);
     }
