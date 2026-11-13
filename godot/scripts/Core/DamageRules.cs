@@ -573,6 +573,8 @@ public static class DamageSystem
     /// <summary>
     /// 伤害唯一入口：所有掉血都必须走这里。返回结算结果（是否被闪避、扣了多少）。
     /// 实现对应 Python 版 apply_damage_to_ball 的“闪避 → 护盾 → 防御 → 减伤 → 扣血”顺序。
+    /// 具体阶段已拆到 <see cref="DamagePipeline"/>（碰撞体系 P2），这里只做兼容转发，
+    /// 保证 P2Verify、无头自测和各系统调用点的签名不变。
     /// </summary>
     public static DamageResult ApplyDamageToBall(
         BattleWorld world,
@@ -580,152 +582,7 @@ public static class DamageSystem
         double damage,
         DamageContext context)
     {
-        if (damage <= 0.0)
-        {
-            return new DamageResult();
-        }
-
-        DamageType type = context.Type;
-        DamageSubtype subtype = context.Subtype;
-        DamageKind kind = context.Kind;
-
-        // 只有“攻击”类伤害区分类型和子类型；失去生命 / 生命减少一律按普通伤害处理。
-        if (kind != DamageKind.Attack)
-        {
-            type = DamageType.Normal;
-            subtype = DamageSubtype.None;
-        }
-
-        // ① 充能闪避：成功时这次伤害完全无效（不扣护盾、不扣血）。
-        if (TryChargeDodge(world, target, damage))
-        {
-            BattleRecorder.Event($"{target.Name} 闪避了这次攻击");
-            return new DamageResult { Remaining = 0.0, Dodged = true };
-        }
-
-        double hpBefore = target.Hp;
-
-        // ② 护盾：只挡“攻击”类伤害（除非特殊效果写了 shield_blocks_all）。
-        double remaining = damage;
-        double absorbed = 0.0;
-        if (target.Shield > 0.0 && ShieldBlocksDamage(world, target, kind))
-        {
-            absorbed = Math.Min(target.Shield, damage);
-            target.Shield -= absorbed;
-            remaining = damage - absorbed;
-            if (absorbed > 0.0)
-            {
-                BattleRecorder.Event($"{target.Name} 的护盾抵挡了 {BattleRecorder.Number(absorbed)} 点伤害（剩余 {BattleRecorder.Number(target.Shield)} 点护盾）");
-            }
-        }
-
-        // ③ 把“额外伤害”和“本体伤害”拆开：防御 / 减伤只作用于本体部分。
-        double extraPart = Math.Clamp(context.ExtraDamage, -damage, damage);
-        double basePart = damage - extraPart;
-        double absorbedFromBase = Math.Min(absorbed, basePart);
-        double baseLeft = basePart - absorbedFromBase;
-        double extraLeft = extraPart - Math.Max(0.0, absorbed - absorbedFromBase);
-        remaining = baseLeft + extraLeft;
-
-        // ④ 防御：只减“攻击”类伤害，1 点防御减 1 点伤害。
-        if (kind == DamageKind.Attack && remaining > 0.0)
-        {
-            double defense = Math.Max(0.0, target.Defense);
-            double baseAfter = Math.Max(0.0, baseLeft - defense);
-            double totalAfter = Math.Max(0.0, remaining - defense);
-            double extraAfter = totalAfter - baseAfter;
-            baseLeft = baseAfter;
-            extraLeft = extraAfter;
-            remaining = totalAfter;
-        }
-
-        // ⑤ 免疫（伤害减免）：只乘本体部分，额外伤害不参与减伤。
-        if (kind == DamageKind.Attack && remaining > 0.0)
-        {
-            double multiplier = 1.0;
-            bool any = false;
-            foreach (DamageReductionRule rule in GetDamageReductions(world, target, type, subtype))
-            {
-                multiplier *= rule.Multiplier;
-                any = true;
-            }
-
-            if (any)
-            {
-                remaining = Math.Max(0.0, baseLeft * multiplier) + extraLeft;
-                if (remaining < 0.0)
-                {
-                    remaining = 0.0;
-                }
-            }
-        }
-
-        // ⑥ 扣血：生命值可以降到 0 以下；什么时候从战场移除由 BattleWorld 统一处理。
-        if (remaining > 0.0)
-        {
-            target.Hp -= remaining;
-        }
-
-        double hpLost = Math.Max(0.0, hpBefore - target.Hp);
-
-        // 作战记录：所有掉血都从这里走，所以这里记一条“生命 -x（现在 …），原因：…”。
-        // 记录只在有战斗时才会真正写入（BattleRecorder 内部判断），没开战斗时开销为 0。
-        BattleRecorder.HpChanged(target, hpBefore, RecordReason(context, target));
-
-        // ⑦ 掉血触发：通知身上带“被攻击 / 失去生命 / 生命减少”触发条件的通用技能。
-        // 三个条件各自触发一次；同一次掉血可能同时满足多个（例：方块攻击既算被攻击、也算生命减少）。
-        bool attacked = context.Source == DamageSource.Block && kind == DamageKind.Attack;
-        bool loseLife = kind == DamageKind.LoseLife && hpLost > 0.0;
-        bool lifeReduced = hpLost > 0.0;
-        world.NotifyDamageTriggers(target, attacked, loseLife, lifeReduced, context.Attacker);
-
-        return new DamageResult
-        {
-            Remaining = remaining,
-            Dodged = false,
-            HpLost = hpLost,
-            AbsorbedByShield = absorbed,
-            HpBefore = hpBefore,
-        };
-    }
-
-    /// <summary>
-    /// 给作战记录拼一条中文“掉血原因”（例：“被 普通方块B1 的碰撞伤害击中” / “烧伤”）。
-    /// 只用于记录文字，不参与任何战斗数值判定。
-    /// </summary>
-    private static string RecordReason(DamageContext context, BallState target)
-    {
-        string typeText = context.Type switch
-        {
-            DamageType.Fire => "火焰伤害",
-            DamageType.Ice => "冰冻伤害",
-            DamageType.Lightning => "雷电伤害",
-            _ => "普通伤害",
-        };
-
-        string kindText = context.Kind switch
-        {
-            DamageKind.LoseLife => "失去生命",
-            DamageKind.ReduceLife => "生命减少",
-            _ => typeText,
-        };
-
-        if (context.Kind == DamageKind.Attack && context.Subtype == DamageSubtype.Collision)
-        {
-            kindText += "（碰撞）";
-        }
-
-        if (context.Attacker is not null && !ReferenceEquals(context.Attacker, target))
-        {
-            return $"被 {context.Attacker.Name} 的{kindText}击中";
-        }
-
-        if (context.Source == DamageSource.Other)
-        {
-            return $"受{kindText}影响";
-        }
-
-        return kindText;
+        return DamagePipeline.Resolve(world, target, damage, context);
     }
 
     /// <summary>
@@ -840,57 +697,6 @@ public static class DamageSystem
         }
 
         return false;
-    }
-
-    /// <summary>收集这个方块身上命中“伤害类型 + 子类型”的减伤规则。</summary>
-    private static IEnumerable<DamageReductionRule> GetDamageReductions(
-        BattleWorld world,
-        BallState ball,
-        DamageType type,
-        DamageSubtype subtype)
-    {
-        foreach (string effectId in ball.EffectIds)
-        {
-            if (!world.Rules.DamageReductions.TryGetValue(effectId, out DamageReductionRule? rule))
-            {
-                continue;
-            }
-
-            bool typeMatches = false;
-            foreach (DamageType ruleType in rule.DamageTypes)
-            {
-                if (ruleType == type)
-                {
-                    typeMatches = true;
-                    break;
-                }
-            }
-
-            if (!typeMatches)
-            {
-                continue;
-            }
-
-            if (rule.DamageSubtypes is not null)
-            {
-                bool subtypeMatches = false;
-                foreach (DamageSubtype ruleSubtype in rule.DamageSubtypes)
-                {
-                    if (ruleSubtype == subtype)
-                    {
-                        subtypeMatches = true;
-                        break;
-                    }
-                }
-
-                if (!subtypeMatches)
-                {
-                    continue;
-                }
-            }
-
-            yield return rule;
-        }
     }
 
     private static string OppositeDirection(string direction)
