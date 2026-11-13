@@ -17,6 +17,12 @@ public enum BattleEventKind
 
     /// <summary>方块刚走进一片火焰区（站在里面不重复发）。</summary>
     FireZoneEntered,
+
+    /// <summary>电球命中了敌方方块。</summary>
+    ElectricBallHit,
+
+    /// <summary>电球撞到墙并消失。</summary>
+    ElectricBallWallHit,
 }
 
 /// <summary>
@@ -52,6 +58,9 @@ public readonly struct BattleEvent
     /// <summary>刚走进去的火焰区（火焰区进入事件用）。</summary>
     public FireZoneState? Zone { get; init; }
 
+    /// <summary>发生接触的电球（电球命中/撞墙事件用）。</summary>
+    public ElectricBallState? ElectricBall { get; init; }
+
     /// <summary>构造一条“刚撞上”事件。</summary>
     public static BattleEvent ContactStarted(BallState a, BallState b, bool sameTeam)
     {
@@ -85,6 +94,27 @@ public readonly struct BattleEvent
             Kind = BattleEventKind.FireZoneEntered,
             Ball = ball,
             Zone = zone,
+        };
+    }
+
+    /// <summary>构造一条“电球命中方块”事件。</summary>
+    public static BattleEvent ElectricBallHit(BallState hit, ElectricBallState bullet)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ElectricBallHit,
+            Ball = hit,
+            ElectricBall = bullet,
+        };
+    }
+
+    /// <summary>构造一条“电球撞墙”事件。</summary>
+    public static BattleEvent ElectricBallWallHit(ElectricBallState bullet)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ElectricBallWallHit,
+            ElectricBall = bullet,
         };
     }
 }

@@ -137,53 +137,24 @@ public static class ElectricBallSystem
             bullet.X += bullet.DirX * rules.ElectricBallSpeed * dt;
             bullet.Y += bullet.DirY * rules.ElectricBallSpeed * dt;
 
-            // 边缘碰到四面任意一堵墙 → 立刻消失。
-            if (bullet.X < world.Area.Left || bullet.X > world.Area.Right ||
-                bullet.Y < world.Area.Top || bullet.Y > world.Area.Bottom)
-            {
-                world.ElectricBalls.RemoveAt(i);
-                BattleRecorder.Event("电球撞到墙，消失");
-                continue;
-            }
-
-            // 命中判定：两圆心距 ≤ 电球半径 + 方块碰撞箱半径。
-            BallState? hit = null;
-            foreach (BallState ball in world.Balls)
-            {
-                if (!ball.IsAlive || !IsEnemy(ball, bullet.Team))
-                {
-                    continue;
-                }
-
-                double dx = ball.CenterX - bullet.X;
-                double dy = ball.CenterY - bullet.Y;
-                double distance = Math.Sqrt(dx * dx + dy * dy);
-                if (distance <= bullet.Radius + ball.Radius)
-                {
-                    hit = ball;
-                    break;
-                }
-            }
-
-            if (hit is null)
+            // 接触检测只读：先判墙、再判第一个命中的敌人（顺序与旧版一致）。
+            ElectricContact contact = ElectricContactSystem.Detect(world, bullet);
+            if (!contact.HasContact)
             {
                 continue;
             }
 
-            world.ElectricBalls.RemoveAt(i);
-            BattleRecorder.Event($"电球命中 {hit.Name}");
-            DamageSystem.ApplyDamageToBall(
-                world,
-                hit,
-                rules.ElectricBallDamage,
-                new DamageContext
-                {
-                    Type = DamageType.Lightning,
-                    Kind = DamageKind.Attack,
-                    Source = DamageSource.Block,
-                    Subtype = DamageSubtype.None,
-                    Attacker = null,
-                });
+            // 先发事件，再由规则登记表执行删除/记录/伤害。
+            if (contact.HitWall)
+            {
+                BattleEventBus.Emit(BattleEvent.ElectricBallWallHit(bullet));
+            }
+            else if (contact.Hit is not null)
+            {
+                BattleEventBus.Emit(BattleEvent.ElectricBallHit(contact.Hit, bullet));
+            }
+
+            ElectricContactRuleRegistry.Handle(world, in contact);
         }
     }
 

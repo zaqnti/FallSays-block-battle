@@ -54,6 +54,7 @@ internal static class Program
         RunContactRuleOrderTests();
         RunWallContactTests();
         RunFireZoneContactTests();
+        RunElectricContactTests();
         RunBattleEventTests();
 
         Console.WriteLine();
@@ -2137,6 +2138,68 @@ internal static class Program
             ReferenceEquals(sink.Last.Zone, zone) &&
             ReferenceEquals(sink.Last.Ball, ally),
             $"火焰区进入事件：刚进入的方块各发一次（实际 {sink.Count} 条）");
+    }
+
+    /// <summary>
+    /// 电球接触：命中与撞墙都改成“检测 → 事件 → 规则”。
+    /// 这里测规则排序、命中删球/事件/伤害、撞墙删球/事件。
+    /// </summary>
+    private static void RunElectricContactTests()
+    {
+        string actual = string.Join(",", ElectricContactRuleRegistry.Rules.Select(rule => $"{rule.Priority}:{rule.Id}"));
+        CheckTrue(
+            actual == "10:electric_wall_hit,20:electric_hit",
+            $"电球接触规则按优先级自动排序（实际 {actual}）");
+
+        var world = new BattleWorld { Rules = BattleRules.CreateDefault(), Random = new FixedRandomSource(0.5) };
+        BallState enemy = Square("block_1", 200, 300);
+        enemy.Team = "B";
+        enemy.Defense = 0;
+        world.Balls.Add(enemy);
+        double hpBefore = enemy.Hp;
+
+        var bullet = new ElectricBallState { Team = "A", X = 200, Y = 300, DirX = 1, DirY = 0, Radius = 10 };
+        world.ElectricBalls.Add(bullet);
+
+        var sink = new RecordingEventSink();
+        BattleEventBus.Subscribe(sink);
+        ElectricBallSystem.Update(world, BattleWorld.FixedDt);
+        BattleEventBus.Unsubscribe(sink);
+
+        CheckTrue(
+            world.ElectricBalls.Count == 0 &&
+            sink.Count == 1 &&
+            sink.Last.Kind == BattleEventKind.ElectricBallHit &&
+            ReferenceEquals(sink.Last.Ball, enemy) &&
+            ReferenceEquals(sink.Last.ElectricBall, bullet),
+            $"电球命中：删球并发出命中事件（实际 {world.ElectricBalls.Count} 颗，{sink.Count} 条事件）");
+        CheckTrue(
+            Math.Abs((hpBefore - enemy.Hp) - world.Rules.Pole.ElectricBallDamage) < 0.01,
+            $"电球命中伤害等于雷电伤害（实际掉血 {hpBefore - enemy.Hp}）");
+
+        var wallWorld = new BattleWorld { Rules = BattleRules.CreateDefault(), Random = new FixedRandomSource(0.5) };
+        var wallBullet = new ElectricBallState
+        {
+            Team = "A",
+            X = BattleWorld.PlayArea.Right + 5,
+            Y = 300,
+            DirX = 1,
+            DirY = 0,
+            Radius = 10,
+        };
+        wallWorld.ElectricBalls.Add(wallBullet);
+
+        var wallSink = new RecordingEventSink();
+        BattleEventBus.Subscribe(wallSink);
+        ElectricBallSystem.Update(wallWorld, BattleWorld.FixedDt);
+        BattleEventBus.Unsubscribe(wallSink);
+
+        CheckTrue(
+            wallWorld.ElectricBalls.Count == 0 &&
+            wallSink.Count == 1 &&
+            wallSink.Last.Kind == BattleEventKind.ElectricBallWallHit &&
+            ReferenceEquals(wallSink.Last.ElectricBall, wallBullet),
+            $"电球撞墙：删球并发出撞墙事件（实际 {wallWorld.ElectricBalls.Count} 颗，{wallSink.Count} 条事件）");
     }
 
     /// <summary>
