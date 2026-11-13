@@ -52,6 +52,7 @@ public static class BattleRulesFactory
         BuildTagTables(data, rules);
         BuildFlameUpgradeLevels(data, rules);
         BuildEffectNumbers(data, rules);
+        BuildSubstituteRules(data, rules);
         BuildDodgeChargeRules(data, rules);
         BuildDamageReductionRules(data, rules);
         BuildRopeRules(data, rules);
@@ -373,6 +374,68 @@ public static class BattleRulesFactory
             }
 
             rules.EffectNumbers[pair.Key] = numbers;
+
+            // 顺带记下中文名：作战记录里的「触发【替身】」等文字要用。
+            string displayName = ReadString(pair.Value, "display_name");
+            if (displayName.Length > 0)
+            {
+                rules.EffectDisplayNames[pair.Key] = displayName;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 替身（template = substitute 的特殊效果）
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 遍历特殊效果图鉴：凡是 template 为 substitute 的都生成一条替身规则。
+    /// 必填字段：stand_block_ids（替身方块 id，逗号分隔）。可选字段：
+    /// stand_name_suffixes / summon_radius / revive_seconds / revive_condition / revive_hp_ratio。
+    /// 未知的 revive_condition 启动即报中文错（不许悄悄按默认值跑）。
+    /// </summary>
+    private static void BuildSubstituteRules(ConfigData data, BattleRules rules)
+    {
+        foreach (KeyValuePair<string, JsonObject> pair in data.Effects)
+        {
+            JsonObject effect = pair.Value;
+            if (ReadString(effect, "template") != SubstituteSystem.TemplateId)
+            {
+                continue;
+            }
+
+            List<string> standBlockIds = SplitNames(effect["stand_block_ids"]);
+            if (standBlockIds.Count == 0)
+            {
+                throw new FormatException(
+                    $"特殊效果「{pair.Key}」是替身模板（template = substitute），但没有写 stand_block_ids（替身方块 id 列表）");
+            }
+
+            string conditionText = ReadStringOrDefault(effect, "revive_condition", "all_alive");
+            SubstituteReviveCondition reviveCondition;
+            switch (conditionText)
+            {
+                case "all_alive":
+                    reviveCondition = SubstituteReviveCondition.AllAlive;
+                    break;
+                case "at_least_one_alive":
+                    reviveCondition = SubstituteReviveCondition.AtLeastOneAlive;
+                    break;
+                default:
+                    throw new FormatException(
+                        $"特殊效果「{pair.Key}」的 revive_condition「{conditionText}」不认识：只支持 all_alive / at_least_one_alive");
+            }
+
+            rules.Substitutes[pair.Key] = new SubstituteRule
+            {
+                EffectId = pair.Key,
+                StandBlockIds = standBlockIds,
+                StandNameSuffixes = SplitNames(effect["stand_name_suffixes"]),
+                SummonRadius = ReadDouble(effect, "summon_radius", SubstituteSystem.DefaultSummonRadius),
+                ReviveSeconds = ReadDouble(effect, "revive_seconds", SubstituteSystem.DefaultReviveSeconds),
+                ReviveCondition = reviveCondition,
+                ReviveHpRatio = ReadDouble(effect, "revive_hp_ratio", 1.0),
+            };
         }
     }
 

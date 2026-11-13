@@ -56,6 +56,7 @@ internal static class Program
         RunFireZoneContactTests();
         RunElectricContactTests();
         RunBattleEventTests();
+        RunSubstituteTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -1373,9 +1374,13 @@ internal static class Program
         CheckTrue(usedTags.Contains("restriction"), "自定义技能 rehealth 的特殊效果 tag restriction 进入汇总");
 
         // 方块合并 tag：自身 + 全部技能 tag + 效果 tag + 特殊效果 tag + 特殊效果图鉴 tag。
-        CheckTrue(rules.BlockTags.Count == 8, "8 个方块都生成合并 tag");
+        CheckTrue(rules.BlockTags.Count == data.Blocks.Count, "每个方块都生成合并 tag");
         CheckTagSet(rules.BlockTags["block_1"], "block_1 只有 basic", "basic");
         CheckTagSet(rules.BlockTags["block_electrode"], "block_electrode 合并 tag", "summoner", "electric", "summon");
+        CheckTagSet(
+            rules.BlockTags["ice_fire_song"],
+            "ice_fire_song 合并 tag",
+            "summoner", "summon", "life", "defense");
         CheckTagSet(
             rules.BlockTags["block_ice"],
             "block_ice 合并 tag",
@@ -2420,6 +2425,180 @@ internal static class Program
             Shield = shield,
         };
         return rules;
+    }
+
+    /// <summary>
+    /// 替身机制（新机制）规则断言：
+    /// ① config.json 的 substitute 模板能被读成 SubstituteRule，冰与火之歌属性正确；
+    /// ② 本体死亡时退场、召唤替身，本体不算死亡；
+    /// ③ 替身全部存活到判定时间 → 本体在替身中点按比例复活、替身退场；
+    /// ④ 替身全部死亡 → 本体真正死亡；
+    /// ⑤ 判定时只死了一部分 → 不复活但本体不算死亡，等替身全死才判死；
+    /// ⑥ revive_condition = at_least_one_alive 时死一个也能复活；
+    /// ⑦ 替身单独在场时，胜负文字显示本体名（算本体及其阵营胜利）。
+    /// </summary>
+    private static void RunSubstituteTests()
+    {
+        // ① 配置 → 规则
+        string? configPath = FindConfigPath();
+        CheckTrue(configPath is not null, "替身：找到 config.json");
+        if (configPath is not null)
+        {
+            ConfigData data = ConfigData.LoadFromFile(configPath);
+            BattleRules rules = BattleRulesFactory.FromConfig(data);
+            CheckTrue(rules.Substitutes.ContainsKey("substitute"), "替身：config 里读出一条 substitute 规则");
+            if (rules.Substitutes.TryGetValue("substitute", out SubstituteRule? configured))
+            {
+                CheckTrue(configured.StandBlockIds.Count == 2
+                          && configured.StandBlockIds[0] == "block_ice"
+                          && configured.StandBlockIds[1] == "block_fire",
+                    "替身：替身方块依次是冰方块 / 火焰方块");
+                CheckTrue(configured.StandNameSuffixes.Count == 2
+                          && configured.StandNameSuffixes[0] == "·冰"
+                          && configured.StandNameSuffixes[1] == "·火",
+                    "替身：替身名字后缀是 ·冰 / ·火");
+                CheckClose(configured.SummonRadius, 110.0, "替身：召唤半径 110");
+                CheckClose(configured.ReviveSeconds, 30.0, "替身：30 秒后判定复活");
+                CheckTrue(configured.ReviveCondition == SubstituteReviveCondition.AllAlive,
+                    "替身：复活条件 = 替身全部存活");
+                CheckClose(configured.ReviveHpRatio, 1.0, "替身：复活时满血");
+            }
+
+            CheckTrue(rules.EffectDisplayName("substitute") == "替身", "替身：特殊效果中文名 = 替身");
+
+            CheckTrue(data.Blocks.ContainsKey("ice_fire_song"), "替身：图鉴里有冰与火之歌");
+            if (data.Blocks.TryGetValue("ice_fire_song", out BlockDef? song))
+            {
+                CheckClose(song.MaxHp, 250.0, "冰与火之歌：生命 250");
+                CheckClose(song.Attack, 75.0, "冰与火之歌：攻击 75");
+                CheckClose(song.Defense, 5.0, "冰与火之歌：防御 5");
+                CheckClose(song.Size, 80.0, "冰与火之歌：大小 80");
+                CheckClose(song.Mass, 100.0, "冰与火之歌：质量 100");
+                CheckClose(song.Price, 150.0, "冰与火之歌：价格 150");
+                CheckTrue(song.EffectIds.Contains("substitute"), "冰与火之歌：带替身特殊效果");
+                CheckTrue(song.SkillIds.Count == 0, "冰与火之歌：没有技能");
+            }
+        }
+
+        // ② 退场 + 召唤替身
+        BattleWorld world = NewSubstituteWorld(out BallState owner);
+        owner.Hp = 0.0;
+        bool retired = SubstituteSystem.TryRetire(world, owner);
+        CheckTrue(retired, "替身：本体死亡时按替身退场处理");
+        CheckTrue(!world.Balls.Contains(owner), "替身：本体已从场上退场");
+        CheckTrue(world.Balls.Count == 2, "替身：召唤了 2 个替身");
+        CheckTrue(world.Substitutions.Count == 1, "替身：记下 1 次替身过程");
+        if (world.Balls.Count == 2)
+        {
+            CheckTrue(world.Balls[0].Id == "block_ice" && world.Balls[1].Id == "block_fire",
+                "替身：两个替身依次是冰方块 / 火焰方块");
+            CheckTrue(world.Balls[0].Name == "冰与火之歌·冰" && world.Balls[1].Name == "冰与火之歌·火",
+                "替身：替身名字 = 本体名 + ·冰 / ·火");
+            CheckTrue(world.Balls[0].Team is not null && world.Balls[0].Team == world.Balls[1].Team,
+                "替身：两个替身属于同一个（隐藏）阵营");
+            CheckTrue(world.Balls[0].SubstituteParentName == "冰与火之歌", "替身：替身记着本体名字");
+            CheckTrue(world.Balls[0].Team is not null
+                      && world.FactionDisplayNames.TryGetValue(world.Balls[0].Team!, out string? factionName)
+                      && factionName == "冰与火之歌",
+                "替身：隐藏阵营显示名 = 本体名");
+        }
+
+        // ③ 到点替身全部存活 → 本体在替身中点复活
+        double midX = (world.Balls[0].CenterX + world.Balls[1].CenterX) / 2.0;
+        double midY = (world.Balls[0].CenterY + world.Balls[1].CenterY) / 2.0;
+        string hiddenFaction = world.Balls[0].Team ?? "";
+        SubstituteSystem.Update(world, 29.9);
+        CheckTrue(world.Substitutions.Count == 1 && !world.Balls.Contains(owner), "替身：29.9 秒时还没到复活时间");
+        SubstituteSystem.Update(world, 0.2);
+        CheckTrue(world.Substitutions.Count == 0, "替身：复活后替身过程结束");
+        CheckTrue(world.Balls.Count == 1 && world.Balls[0] == owner, "替身：本体回到场上、替身全部退场");
+        CheckClose(owner.Hp, 250.0, "替身：复活满血");
+        CheckClose(owner.CenterX, midX, "替身：在替身中间位置复活（x）", 1e-6);
+        CheckClose(owner.CenterY, midY, "替身：在替身中间位置复活（y）", 1e-6);
+        CheckTrue(!world.FactionDisplayNames.ContainsKey(hiddenFaction), "替身：复活后清掉隐藏阵营显示名");
+
+        // ④ 替身全部死亡 → 本体真正死亡
+        BattleWorld allDeadWorld = NewSubstituteWorld(out BallState allDeadOwner);
+        allDeadOwner.Hp = 0.0;
+        SubstituteSystem.TryRetire(allDeadWorld, allDeadOwner);
+        foreach (BallState stand in allDeadWorld.Substitutions[0].Stands)
+        {
+            stand.Hp = 0.0;
+        }
+
+        SubstituteSystem.Update(allDeadWorld, BattleWorld.FixedDt);
+        CheckTrue(allDeadWorld.Substitutions.Count == 0, "替身：替身全死之后不再等复活");
+        CheckTrue(!allDeadWorld.Balls.Contains(allDeadOwner) && !allDeadOwner.IsAlive,
+            "替身：替身全死 = 本体真正死亡");
+
+        // ⑤ 只死一部分：到点不复活，本体不算死亡；剩下替身死光才判本体死亡
+        BattleWorld partialWorld = NewSubstituteWorld(out BallState partialOwner);
+        partialOwner.Hp = 0.0;
+        SubstituteSystem.TryRetire(partialWorld, partialOwner);
+        partialWorld.Substitutions[0].Stands[0].Hp = 0.0;
+        SubstituteSystem.Update(partialWorld, 30.0);
+        CheckTrue(partialWorld.Substitutions.Count == 1, "替身：只死一个替身时过程还在（本体不算死亡）");
+        CheckTrue(!partialWorld.Balls.Contains(partialOwner), "替身：没复活时本体保持退场");
+        partialWorld.Substitutions[0].Stands[1].Hp = 0.0;
+        SubstituteSystem.Update(partialWorld, BattleWorld.FixedDt);
+        CheckTrue(partialWorld.Substitutions.Count == 0, "替身：最后一个替身死后过程结束");
+        CheckTrue(!partialWorld.Balls.Contains(partialOwner), "替身：所有替身死亡才算本体死亡");
+
+        // ⑥ revive_condition = at_least_one_alive：死一个也能复活
+        BattleRules oneAliveRules = BattleRules.CreateDefault();
+        oneAliveRules.Substitutes["substitute"] = new SubstituteRule
+        {
+            EffectId = "substitute",
+            StandBlockIds = new[] { "block_ice", "block_fire" },
+            StandNameSuffixes = new[] { "·冰", "·火" },
+            SummonRadius = 110.0,
+            ReviveSeconds = 30.0,
+            ReviveCondition = SubstituteReviveCondition.AtLeastOneAlive,
+            ReviveHpRatio = 1.0,
+        };
+        var oneAliveWorld = new BattleWorld
+        {
+            Rules = oneAliveRules,
+            Random = new FixedRandomSource(0.5),
+            BlockFactory = (id, x, y) => Square(id, x, y),
+        };
+        var oneAliveOwner = Square("block_1", 400.0, 300.0);
+        oneAliveOwner.Name = "冰与火之歌";
+        oneAliveOwner.EffectIds.Add("substitute");
+        oneAliveWorld.Balls.Add(oneAliveOwner);
+        oneAliveOwner.Hp = 0.0;
+        SubstituteSystem.TryRetire(oneAliveWorld, oneAliveOwner);
+        oneAliveWorld.Substitutions[0].Stands[0].Hp = 0.0;
+        SubstituteSystem.Update(oneAliveWorld, 30.0);
+        CheckTrue(oneAliveWorld.Balls.Contains(oneAliveOwner),
+            "替身：复活条件「至少一个存活」时，死了一个也能复活");
+
+        // ⑦ 替身单独在场时，胜负文字显示本体名
+        BattleWorld victoryWorld = NewSubstituteWorld(out BallState victoryOwner);
+        victoryOwner.Hp = 0.0;
+        SubstituteSystem.TryRetire(victoryWorld, victoryOwner);
+        victoryWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(victoryWorld.Victory is not null, "替身：只剩替身时判出胜负");
+        CheckTrue(victoryWorld.Victory is not null && victoryWorld.Victory.DisplayName == "冰与火之歌",
+            "替身：替身单独在场取得胜利算本体胜利（显示本体名）");
+    }
+
+    /// <summary>造一个“冰与火之歌 + 替身规则”的最小世界，供替身测试复用。</summary>
+    private static BattleWorld NewSubstituteWorld(out BallState owner)
+    {
+        var world = new BattleWorld
+        {
+            Rules = BattleRules.CreateDefault(),
+            Random = new FixedRandomSource(0.5),
+            BlockFactory = (id, x, y) => Square(id, x, y),
+        };
+        owner = Square("block_1", 400.0, 300.0);
+        owner.Name = "冰与火之歌";
+        owner.MaxHp = 250.0;
+        owner.Hp = 250.0;
+        owner.EffectIds.Add("substitute");
+        world.Balls.Add(owner);
+        return world;
     }
 
     private static BallState Square(string id, double x, double y, double size = 50, double mass = 100, double speed = 200)

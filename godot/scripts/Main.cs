@@ -418,15 +418,94 @@ public partial class Main : Node2D
             bool recordOk = RunRecordSelfTest(world.Seed);
             bool stallOk = RunStallSelfTest(seed, out string stallDetail);
             bool arenaOk = _session.SelfTestArenaLayouts(out string arenaDetail);
-            GameLog.Write($"[自测] 种子 {world.Seed}，模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，防僵持 {stallOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
+            bool substituteOk = RunSubstituteSelfTest(seed);
+            GameLog.Write($"[自测] 种子 {world.Seed}，模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，防僵持 {stallOk}，赌斗场阵容 {arenaOk}，替身 {substituteOk}");
             GD.Print(
-                $"[SELFTEST] Godot 版自测通过：随机种子 {world.Seed}，方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，防僵持 = {stallOk}（{stallDetail}），赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
-            GetTree().Quit(recordOk && stallOk && arenaOk ? 0 : 1);
+                $"[SELFTEST] Godot 版自测通过：随机种子 {world.Seed}，方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，防僵持 = {stallOk}（{stallDetail}），赌斗场阵容 = {arenaOk}（{arenaDetail}），替身 = {substituteOk}，金币 {_session.Coins}");
+            GetTree().Quit(recordOk && stallOk && arenaOk && substituteOk ? 0 : 1);
         }
         catch (Exception error)
         {
             GD.PushError("[SELFTEST] 失败：" + error.Message);
             GetTree().Quit(1);
+        }
+    }
+
+    /// <summary>
+    /// 替身机制自测（无头，走真实的 world.Step 战斗循环，不直接调内部方法）：
+    /// 场景 1：摆一个「冰与火之歌」，把它打倒 → 确认本体退场、场上换成 2 个替身；
+    /// 然后空跑 30 秒（替身互相同队不互伤）→ 确认本体在替身中点满血复活、替身退场。
+    /// 场景 2：再开一局，替身召唤出来后直接把 2 个替身打死 → 确认本体真正死亡。
+    /// </summary>
+    private bool RunSubstituteSelfTest(int? seed)
+    {
+        try
+        {
+            // 场景 1：替身全部存活到 30 秒 → 本体复活。
+            BattleWorld reviveWorld = _session.CreateWorld(seed);
+            _session.SpawnBlock(reviveWorld, "ice_fire_song", 300, 300, "冰与火之歌", "A");
+            reviveWorld.StartBattle();
+            BallState song = reviveWorld.Balls[0];
+            DamageSystem.ApplyDamageToBall(reviveWorld, song, 9999.0, new DamageContext());
+            reviveWorld.Step(BattleWorld.FixedDt);
+            bool retired = !reviveWorld.Balls.Contains(song) && reviveWorld.Substitutions.Count == 1;
+            List<BallState> stands = retired
+                ? new List<BallState>(reviveWorld.Substitutions[0].Stands)
+                : new List<BallState>();
+            bool summonOk = retired
+                            && stands.Count == 2
+                            && stands[0].Name == "冰与火之歌·冰"
+                            && stands[0].Id == "block_ice"
+                            && stands[1].Name == "冰与火之歌·火"
+                            && stands[1].Id == "block_fire";
+            // 空跑 30.1 秒；替身是同队，撞在一起只弹开/互叠烧伤，不会互相打死。
+            for (int i = 0; i < 1810 && reviveWorld.Substitutions.Count > 0; i++)
+            {
+                reviveWorld.Step(BattleWorld.FixedDt);
+            }
+
+            // 复活位置 = 判定那一刻所有替身中心的中点；替身退场后坐标不再变，可以直接拿来对拍。
+            double midX = summonOk ? (stands[0].CenterX + stands[1].CenterX) / 2.0 : 0.0;
+            double midY = summonOk ? (stands[0].CenterY + stands[1].CenterY) / 2.0 : 0.0;
+            bool reviveOk = summonOk
+                            && reviveWorld.Substitutions.Count == 0
+                            && reviveWorld.Balls.Contains(song)
+                            && Math.Abs(song.Hp - song.MaxHp) < 1e-6
+                            && Math.Abs(song.CenterX - midX) < 1e-6
+                            && Math.Abs(song.CenterY - midY) < 1e-6
+                            && !reviveWorld.Balls.Contains(stands[0])
+                            && !reviveWorld.Balls.Contains(stands[1]);
+
+            // 场景 2：替身全部死亡 → 本体真正死亡。
+            BattleWorld deathWorld = _session.CreateWorld(seed);
+            _session.SpawnBlock(deathWorld, "ice_fire_song", 300, 300, "冰与火之歌", "A");
+            deathWorld.StartBattle();
+            BallState doomed = deathWorld.Balls[0];
+            DamageSystem.ApplyDamageToBall(deathWorld, doomed, 9999.0, new DamageContext());
+            deathWorld.Step(BattleWorld.FixedDt);
+            bool summonedAgain = deathWorld.Substitutions.Count == 1;
+            if (summonedAgain)
+            {
+                foreach (BallState stand in deathWorld.Substitutions[0].Stands)
+                {
+                    stand.Hp = 0.0;
+                }
+            }
+
+            deathWorld.Step(BattleWorld.FixedDt);
+            bool deathOk = summonedAgain
+                           && deathWorld.Substitutions.Count == 0
+                           && !deathWorld.Balls.Contains(doomed)
+                           && !doomed.IsAlive;
+
+            bool ok = reviveOk && deathOk;
+            GD.Print($"[SUBSTITUTE] 替身自测：退场召唤 = {summonOk}，30 秒复活 = {reviveOk}，替身全死本体死亡 = {deathOk}");
+            return ok;
+        }
+        catch (Exception error)
+        {
+            GD.PushError("[SUBSTITUTE] 替身自测失败：" + error.Message);
+            return false;
         }
     }
 

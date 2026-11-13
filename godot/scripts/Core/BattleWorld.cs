@@ -120,9 +120,16 @@ public sealed class BattleWorld
     /// <summary>防僵持方案②（同一水平线反复碰撞轻推）触发过几次；只读，给无头自测和排错用。</summary>
     public int SameLineNudgeCount { get; private set; }
 
-    // 电极隐藏阵营 / 分裂克隆体名字的递增编号。
+    /// <summary>正在进行的替身过程（本体已退场、替身在场）；由 SubstituteSystem 维护。</summary>
+    public List<SubstitutionState> Substitutions { get; } = new();
+
+    // 电极隐藏阵营 / 分裂克隆体名字 / 替身隐藏阵营的递增编号。
     private int _electrodeFactionCounter;
     private int _poleIndexCounter;
+    private int _substituteFactionCounter;
+
+    /// <summary>给一次替身过程分配唯一的隐藏阵营编号（本体没有阵营时，替身用它计胜负）。</summary>
+    public string NextSubstituteFactionId() => $"替身{++_substituteFactionCounter}";
 
     /// <summary>给一对新电极分配唯一的隐藏阵营编号。</summary>
     public int NextElectrodeFactionId() => ++_electrodeFactionCounter;
@@ -373,6 +380,9 @@ public sealed class BattleWorld
             PoleSystem.TryMilestones(this);
         }
 
+        // 9.5 替身：本体退场后按替身状态计时——到点判定复活；替身全部死亡则判本体死亡。
+        SubstituteSystem.Update(this, dt);
+
         CheckVictory();
     }
 
@@ -460,6 +470,28 @@ public sealed class BattleWorld
             return false;
         }
 
+        // 0. 替身退场：带替身特殊效果的方块死亡时“自身退场但不算死亡”，
+        //    先摘掉本体、召唤替身；它们不进下面的“被消灭”名单（真死由 SubstituteSystem.Update 判定）。
+        bool substituted = false;
+        foreach (BallState dead in new List<BallState>(Balls))
+        {
+            if (dead.IsAlive)
+            {
+                continue;
+            }
+
+            if (SubstituteSystem.TryRetire(this, dead))
+            {
+                substituted = true;
+            }
+        }
+
+        // 只有替身在场的情况下，这里已经没有被消灭的方块了。
+        if (!Balls.Exists(ball => !ball.IsAlive))
+        {
+            return substituted;
+        }
+
         // 作战记录：先记下被消灭的方块（移除之后就找不到它们了）。
         foreach (BallState dead in Balls)
         {
@@ -520,6 +552,81 @@ public sealed class BattleWorld
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 把一个方块从场上移除，但**不当作死亡**（替身退场、替身全部退场时用）：
+    /// 只摘方块、断开它的绳子、清掉接触记录，不记“被消灭”、也不会进死亡统计。
+    /// </summary>
+    public void RemoveBallFromField(BallState ball)
+    {
+        Balls.Remove(ball);
+
+        bool ropeRemoved = false;
+        for (int i = Ropes.Count - 1; i >= 0; i--)
+        {
+            if (Ropes[i].BallA != ball && Ropes[i].BallB != ball)
+            {
+                continue;
+            }
+
+            BattleRecorder.Event($"绳子断开：{Ropes[i].BallA.Name} ↔ {Ropes[i].BallB.Name}（{Ropes[i].DisplayName}）");
+            Ropes.RemoveAt(i);
+            ropeRemoved = true;
+        }
+
+        if (ropeRemoved)
+        {
+            RopeSystem.UpdateConnectionDistances(this);
+        }
+
+        RemoveBallFromContactRecords(ball);
+    }
+
+    /// <summary>把已离场的方块从碰撞 / 贴墙 / 同线记录里删掉，避免它继续参与“刚撞上”判断。</summary>
+    private void RemoveBallFromContactRecords(BallState ball)
+    {
+        var stalePairs = new List<(BallState A, BallState B)>();
+        foreach ((BallState A, BallState B) pair in _colliding.Keys)
+        {
+            if (pair.A == ball || pair.B == ball)
+            {
+                stalePairs.Add(pair);
+            }
+        }
+
+        foreach ((BallState A, BallState B) pair in stalePairs)
+        {
+            _colliding.Remove(pair);
+        }
+
+        var staleWalls = new List<BallState>();
+        foreach (BallState other in _wallTouching.Keys)
+        {
+            if (other == ball)
+            {
+                staleWalls.Add(other);
+            }
+        }
+
+        foreach (BallState other in staleWalls)
+        {
+            _wallTouching.Remove(other);
+        }
+
+        var staleSameLine = new List<(BallState A, BallState B)>();
+        foreach ((BallState A, BallState B) pair in _sameLineContacts.Keys)
+        {
+            if (pair.A == ball || pair.B == ball)
+            {
+                staleSameLine.Add(pair);
+            }
+        }
+
+        foreach ((BallState A, BallState B) pair in staleSameLine)
+        {
+            _sameLineContacts.Remove(pair);
+        }
     }
 
     /// <summary>

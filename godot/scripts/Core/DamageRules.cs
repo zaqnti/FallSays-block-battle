@@ -217,6 +217,12 @@ public sealed class BattleRules
     public Dictionary<string, Dictionary<string, double>> EffectNumbers { get; } =
         new(StringComparer.Ordinal);
 
+    /// <summary>特殊效果 id → 中文显示名（作战记录 / 界面文字用）。</summary>
+    public Dictionary<string, string> EffectDisplayNames { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>特殊效果 id → 替身规则（只有 template = substitute 的效果才会登记）。</summary>
+    public Dictionary<string, SubstituteRule> Substitutes { get; } = new(StringComparer.Ordinal);
+
     /// <summary>方块 id → 合并后的 tag 列表（方块自身 + 全部技能 + 全部特殊效果，不含 ttag）。</summary>
     public Dictionary<string, List<string>> BlockTags { get; } = new(StringComparer.Ordinal);
 
@@ -236,6 +242,24 @@ public sealed class BattleRules
         }
 
         return fallback;
+    }
+
+    /// <summary>取特殊效果中文名；没登记时回退成 id，避免日志里出现空白。</summary>
+    public string EffectDisplayName(string effectId)
+        => EffectDisplayNames.TryGetValue(effectId, out string? name) ? name : effectId;
+
+    /// <summary>取方块身上的第一条替身规则（没有就返回 null）。</summary>
+    public SubstituteRule? SubstituteFor(BallState ball)
+    {
+        foreach (string effectId in ball.EffectIds)
+        {
+            if (Substitutes.TryGetValue(effectId, out SubstituteRule? rule))
+            {
+                return rule;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>取状态的正负面；没登记时按 bad（负面）处理。</summary>
@@ -348,6 +372,19 @@ public sealed class BattleRules
         {
             Id = "wire", DisplayName = "导线", DefaultLength = 200.0,
             Toughness = 0.4, PullExponent = 1.5, WillBreak = false, Price = 6.0,
+        };
+
+        // ---- 替身（template = substitute）的出厂默认值：与 config.json 的 ice_fire_song 一致 ----
+        rules.EffectDisplayNames["substitute"] = "替身";
+        rules.Substitutes["substitute"] = new SubstituteRule
+        {
+            EffectId = "substitute",
+            StandBlockIds = new[] { "block_ice", "block_fire" },
+            StandNameSuffixes = new[] { "·冰", "·火" },
+            SummonRadius = 110.0,
+            ReviveSeconds = 30.0,
+            ReviveCondition = SubstituteReviveCondition.AllAlive,
+            ReviveHpRatio = 1.0,
         };
         return rules;
     }

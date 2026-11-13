@@ -5,9 +5,9 @@
   "note": "本文件是 Godot 版唯一数据来源（方块/技能/效果/状态/战斗数值/赌斗场数据/日志与存档参数）；界面文字、颜色、字体、尺寸、按钮布局等 UI 设置不在本文件，写在 C# 代码里。",
   "counts": {
    "constants": 88,
-   "blocks": 8,
+   "blocks": 9,
    "skills": 15,
-   "effects": 3,
+   "effects": 4,
    "statuses": 4
   }
  },
@@ -20,7 +20,8 @@
    "block_fire": "火焰方块",
    "block_electrode": "电极方块",
    "block_positive": "正极方块",
-   "block_negative": "负极方块"
+   "block_negative": "负极方块",
+   "ice_fire_song": "冰与火之歌"
   },
   "ELECTRODE_RADIUS": 100.0,
   "ELECTRODE_FACTION_SUFFIX": "电极阵营",
@@ -178,7 +179,8 @@
    "block_electrode",
    "block_positive",
    "block_negative",
-   "bazi"
+   "bazi",
+   "ice_fire_song"
   ],
   "ARENA_PRICE_RANGES": [
    [
@@ -361,6 +363,21 @@
    "技能": "charge_boost,shoot_electric_ball,dodge_charge,charge_negative,faction_hp_bonus_negative",
    "特殊效果": "",
    "tag": "ranged"
+  },
+  "ice_fire_song": {
+   "speed": 200.0,
+   "size": 80,
+   "mass": 100,
+   "hitbox_type": "square",
+   "texture": "units/ice_fire_song.png",
+   "max_hp": 250,
+   "hp": 250,
+   "attack": 75,
+   "defense": 5,
+   "price": 150,
+   "技能": "",
+   "特殊效果": "substitute",
+   "tag": "summoner"
   }
  },
  "skills": {
@@ -823,6 +840,22 @@
    "tag": [
     "fire",
     "resist",
+    "defense"
+   ]
+  },
+  "substitute": {
+   "display_name": "替身",
+   "description": "你死亡时自身退场（不算死亡）并召唤替身上场；30 秒后若替身全部存活，你在替身的中间位置复活、替身退场；替身全部死亡才算你死亡。",
+   "template": "substitute",
+   "stand_block_ids": "block_ice,block_fire",
+   "stand_name_suffixes": "·冰,·火",
+   "summon_radius": 110.0,
+   "revive_seconds": 30.0,
+   "revive_condition": "all_alive",
+   "revive_hp_ratio": 1.0,
+   "tag": [
+    "summon",
+    "life",
     "defense"
    ]
   }
