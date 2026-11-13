@@ -36,3 +36,6 @@ logs/
 *检测*.md
 *.log
 *.ailog
+
+# 记忆语义检索的向量索引（由 tools/memory_search.py 生成，能从文档重新建，不入库）。
+.dsh/embedding/
