@@ -104,7 +104,7 @@ public static class FireZoneSystem
             EnterBurnStacks = enterStacks,
         };
         world.FireZones.Add(zone);
-        BattleRecorder.Event($"{creator.Name} 点燃火焰区（半径 {BattleRecorder.Number(radius)}，持续 {BattleRecorder.Number(duration)} 秒）");
+        BattleEventBus.Emit(BattleEvent.FireZoneSpawned(creator, zone));
         return zone;
     }
 
@@ -118,7 +118,7 @@ public static class FireZoneSystem
             if (zone.TimeLeft <= 0.0)
             {
                 world.FireZones.RemoveAt(i);
-                BattleRecorder.Event($"火焰区熄灭（{BattleRecorder.Number(zone.CenterX)}, {BattleRecorder.Number(zone.CenterY)}）");
+                BattleEventBus.Emit(BattleEvent.FireZoneExpired(zone));
                 continue;
             }
 

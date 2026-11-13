@@ -23,6 +23,42 @@ public enum BattleEventKind
 
     /// <summary>电球撞到墙并消失。</summary>
     ElectricBallWallHit,
+
+    /// <summary>火焰区被点燃（生成）。</summary>
+    FireZoneSpawned,
+
+    /// <summary>火焰区到时间熄灭。</summary>
+    FireZoneExpired,
+
+    /// <summary>电球发射成功。</summary>
+    ElectricBallFired,
+
+    /// <summary>电球因过热发射失败。</summary>
+    ElectricBallOverheat,
+
+    /// <summary>充能球从正极出发。</summary>
+    ChargeBallLaunched,
+
+    /// <summary>充能球到达终点（只用于给表现层订阅，不直接产生文字）。</summary>
+    ChargeBallArrived,
+
+    /// <summary>负极获得充能加成。</summary>
+    ChargeBoostGained,
+
+    /// <summary>充能层数变化（还没满）。</summary>
+    ChargeCountChanged,
+
+    /// <summary>正极充能充满。</summary>
+    ChargeFullPositive,
+
+    /// <summary>负极充能充满。</summary>
+    ChargeFullNegative,
+
+    /// <summary>负极充满后回复生命。</summary>
+    ChargeFullHeal,
+
+    /// <summary>正极充满后给整条电集团的正极回血（逐个方块发）。</summary>
+    PositiveFullHeal,
 }
 
 /// <summary>
@@ -60,6 +96,15 @@ public readonly struct BattleEvent
 
     /// <summary>发生接触的电球（电球命中/撞墙事件用）。</summary>
     public ElectricBallState? ElectricBall { get; init; }
+
+    /// <summary>充能球（充能球事件用）。</summary>
+    public ChargeBallState? ChargeBall { get; init; }
+
+    /// <summary>
+    /// 发生事件的世界（充能类事件渲染要读规则里的数值/上限）。
+    /// 只是引用，不产生新对象；不参与仿真判定。
+    /// </summary>
+    public BattleWorld? World { get; init; }
 
     /// <summary>构造一条“刚撞上”事件。</summary>
     public static BattleEvent ContactStarted(BallState a, BallState b, bool sameTeam)
@@ -115,6 +160,132 @@ public readonly struct BattleEvent
         {
             Kind = BattleEventKind.ElectricBallWallHit,
             ElectricBall = bullet,
+        };
+    }
+
+    /// <summary>构造一条“火焰区生成”事件。</summary>
+    public static BattleEvent FireZoneSpawned(BallState creator, FireZoneState zone)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.FireZoneSpawned,
+            Ball = creator,
+            Zone = zone,
+        };
+    }
+
+    /// <summary>构造一条“火焰区熄灭”事件。</summary>
+    public static BattleEvent FireZoneExpired(FireZoneState zone)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.FireZoneExpired,
+            Zone = zone,
+        };
+    }
+
+    /// <summary>构造一条“电球发射成功”事件。</summary>
+    public static BattleEvent ElectricBallFired(BallState shooter, ElectricBallState bullet)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ElectricBallFired,
+            Ball = shooter,
+            ElectricBall = bullet,
+        };
+    }
+
+    /// <summary>构造一条“电球过热失败”事件。</summary>
+    public static BattleEvent ElectricBallOverheat(BallState shooter)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ElectricBallOverheat,
+            Ball = shooter,
+        };
+    }
+
+    /// <summary>构造一条“充能球出发”事件。</summary>
+    public static BattleEvent ChargeBallLaunched(ChargeBallState ball)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeBallLaunched,
+            ChargeBall = ball,
+        };
+    }
+
+    /// <summary>构造一条“充能球到达终点”事件。</summary>
+    public static BattleEvent ChargeBallArrived(ChargeBallState ball)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeBallArrived,
+            ChargeBall = ball,
+        };
+    }
+
+    /// <summary>构造一条“负极获得充能加成”事件。</summary>
+    public static BattleEvent ChargeBoostGained(BallState ball, BattleWorld world)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeBoostGained,
+            Ball = ball,
+            World = world,
+        };
+    }
+
+    /// <summary>构造一条“充能层数变化”事件。</summary>
+    public static BattleEvent ChargeCountChanged(BallState ball, BattleWorld world)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeCountChanged,
+            Ball = ball,
+            World = world,
+        };
+    }
+
+    /// <summary>构造一条“正极充能充满”事件。</summary>
+    public static BattleEvent ChargeFullPositive(BallState ball)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeFullPositive,
+            Ball = ball,
+        };
+    }
+
+    /// <summary>构造一条“负极充能充满”事件。</summary>
+    public static BattleEvent ChargeFullNegative(BallState ball)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeFullNegative,
+            Ball = ball,
+        };
+    }
+
+    /// <summary>构造一条“负极充满回血”事件。</summary>
+    public static BattleEvent ChargeFullHeal(BallState ball, BattleWorld world)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.ChargeFullHeal,
+            Ball = ball,
+            World = world,
+        };
+    }
+
+    /// <summary>构造一条“正极充满回血（逐个成员）”事件。</summary>
+    public static BattleEvent PositiveFullHeal(BallState ball, BattleWorld world)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.PositiveFullHeal,
+            Ball = ball,
+            World = world,
         };
     }
 }

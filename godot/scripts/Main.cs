@@ -398,6 +398,19 @@ public partial class Main : Node2D
             bool eventTextOk =
                 BattleLogRenderer.Render(BattleEvent.ContactStarted(recordA, recordB, false)) == "记录测试A 撞上 记录测试B"
                 && BattleLogRenderer.Render(BattleEvent.ContactStarted(recordA, recordB, true)) == "记录测试A 撞上 记录测试B（同队，只弹开）";
+            // P4d：火焰区/电球/充能球文字也由渲染器统一生成，抽查几条与旧文字是否逐字一致。
+            FireZoneState expiredZone = new() { CenterX = 123.0, CenterY = 56.5 };
+            ElectricBallState fakeBullet = new();
+            bool otherTextsOk =
+                BattleLogRenderer.Render(BattleEvent.FireZoneExpired(expiredZone)) == "火焰区熄灭（123, 56.5）"
+                && BattleLogRenderer.Render(BattleEvent.ElectricBallWallHit(fakeBullet)) == "电球撞到墙，消失"
+                && BattleLogRenderer.Render(BattleEvent.ElectricBallHit(recordA, fakeBullet)) == "电球命中 记录测试A"
+                && BattleLogRenderer.Render(BattleEvent.ChargeBallArrived(new ChargeBallState
+                {
+                    From = recordA,
+                    To = recordB,
+                    Path = new List<BallState>(),
+                })) == "";
             world.StartBattle();
             BattleRecorder.Begin(_session.BuildRecordRoster(world), world.Seed);
             BattleDriver.RunHeadless(world, 600, () => BattleRecorder.Tick(BattleDriver.FixedDt));
@@ -421,9 +434,10 @@ public partial class Main : Node2D
                              && text.Contains("撞上")
                              && contactLineOk
                              && eventTextOk
+                             && otherTextsOk
                              && text.Contains("次标记");
             bool ended = created && text.Contains("作战记录到此结束：测试结束");
-            GD.Print($"[RECORD] 作战记录自测：创建 = {created}，内容 = {contentOk}（撞上逐字 = {contactLineOk}，事件文本 = {eventTextOk}），收尾 = {ended}，文件 = {message}");
+            GD.Print($"[RECORD] 作战记录自测：创建 = {created}，内容 = {contentOk}（撞上逐字 = {contactLineOk}，事件文本 = {eventTextOk}，其它文字 = {otherTextsOk}），收尾 = {ended}，文件 = {message}");
             return created && contentOk && ended;
         }
         catch (Exception error)

@@ -51,7 +51,7 @@ public static class ElectricBallSystem
         double failChance = Math.Min(1.0, negative.ElectricHeat.Count * rules.ElectricBallHeatFailChance);
         if (world.Random.NextDouble() < failChance)
         {
-            BattleRecorder.Event($"{negative.Name} 电球过热，这次发射失败");
+            BattleEventBus.Emit(BattleEvent.ElectricBallOverheat(negative));
             return null;
         }
 
@@ -84,9 +84,7 @@ public static class ElectricBallSystem
             Radius = rules.ElectricBallRadius,
         };
         world.ElectricBalls.Add(ball);
-        BattleRecorder.Event(target is null
-            ? $"{negative.Name} 发射电球（没有目标，直线飞出）"
-            : $"{negative.Name} 发射电球，锁定 {target.Name}");
+        BattleEventBus.Emit(BattleEvent.ElectricBallFired(negative, ball));
         return ball;
     }
 

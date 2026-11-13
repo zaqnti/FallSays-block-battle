@@ -129,7 +129,6 @@ public static class ElectricContactRuleRegistry
         public bool Execute(BattleWorld world, in ElectricContact contact)
         {
             world.ElectricBalls.Remove(contact.Bullet);
-            BattleRecorder.Event("电球撞到墙，消失");
             return true;
         }
     }
@@ -150,7 +149,6 @@ public static class ElectricContactRuleRegistry
             }
 
             world.ElectricBalls.Remove(contact.Bullet);
-            BattleRecorder.Event($"电球命中 {hit.Name}");
             DamageSystem.ApplyDamageToBall(
                 world,
                 hit,
