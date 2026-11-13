@@ -9,24 +9,44 @@ using Godot;
 /// <summary>
 /// 游戏根场景：负责加载数据、在「主界面 / 自定义模式 / 战斗 / 赌斗场」之间切换。
 ///
-/// 支持四种命令行用法（给自动验收用）：
+/// 支持以下命令行用法（给自动验收用）：
 ///   · --selftest              无头自测：按默认阵容模拟最多 21600 步（6 分钟物理时间），打印结果后退出 0/1；
 ///   · --arena-demo            赌斗场自动演示：自动押注、自动开打、跑完 3 场结算后退出 0/1；
 ///   · --editor-demo           无头自测编辑器名单（增删改、默认绳子一致性）后退出 0/1；
-///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）。
+///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）；
+///   · --seed 整数             给本次运行指定随机种子（可与上面任一模式组合，用于复现/固定截图）。
 /// </summary>
 public partial class Main : Node2D
 {
     private GameSession _session = null!;
-    private Control? _screen;
-    private Control? _pausedScreen;
+    private ScreenStack _screens = null!;
     private int _shotFrames = -1;
     private string _shotPath = "";
 
     public override void _Ready()
     {
         GD.Print("[P0] 主场景已启动");
+        _screens = new ScreenStack(this);
+        // 把引擎自己的错误流接进运行日志（玩家双击启动时也能在日志里看到引擎报错）。
+        EngineLogger.Install();
         string[] args = OS.GetCmdlineUserArgs();
+        // --seed：指定随机种子，给自测/截图/复现用；不传则各处自己随机生成。
+        int? seed = null;
+        string? seedText = ArgValue(args, "--seed");
+        if (seedText is not null)
+        {
+            if (int.TryParse(seedText, out int parsedSeed))
+            {
+                seed = parsedSeed;
+            }
+            else
+            {
+                GD.PushError($"[SEED] --seed 需要一个整数，收到：{seedText}");
+                GameLog.Write($"[启动] 命令行 --seed 参数无效：{seedText}");
+                GetTree().Quit(2);
+                return;
+            }
+        }
         // 程序异常退出时把作战记录收个尾，并把异常写进运行日志，方便排查。
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
@@ -49,21 +69,20 @@ public partial class Main : Node2D
             }
 
             var errorScreen = new ConfigErrorScreen(error.Message);
-            AddChild(errorScreen);
-            _screen = errorScreen;
+            _screens.Show(errorScreen);
             return;
         }
 
-        GameLog.Write($"启动游戏：金币 {_session.Coins}，命令行参数 [{string.Join(" ", args)}]");
+        GameLog.Write($"启动游戏：金币 {_session.Coins}，随机种子 {(seed.HasValue ? seed.Value.ToString() : "（随机）")}，命令行参数 [{string.Join(" ", args)}]");
         if (HasArg(args, "--selftest"))
         {
-            RunSelfTest();
+            RunSelfTest(seed);
             return;
         }
 
         if (HasArg(args, "--arena-demo"))
         {
-            ShowArena(autoPlay: true);
+            ShowArena(autoPlay: true, seed);
             return;
         }
 
@@ -76,6 +95,9 @@ public partial class Main : Node2D
         string? shotPath = ArgValue(args, "--shot");
         if (!string.IsNullOrEmpty(shotPath))
         {
+            // 截图时把帧率固定到 60：截图等 60 帧，真实帧率不稳会让布局/动画停在不同位置。
+            Engine.MaxFps = 60;
+            GameLog.Write("[SHOT] 截图模式：帧率固定 60");
             _shotPath = shotPath;
             _shotFrames = 0;
             if (HasArg(args, "--battle"))
@@ -83,7 +105,7 @@ public partial class Main : Node2D
                 if (HasArg(args, "--scroll"))
                 {
                     // 截图验收：多放几块方块，验证侧边栏滚动条
-                    BattleWorld demoWorld = BuildSidebarDemoWorld();
+                    BattleWorld demoWorld = BuildSidebarDemoWorld(seed);
                     var battle = new BattleScreen();
                     battle.Setup(_session, autoStart: true, demoWorld);
                     battle.DebugSetSidebarScroll(240f);
@@ -97,7 +119,7 @@ public partial class Main : Node2D
                     if (HasArg(args, "--status"))
                     {
                         // 截图验收：用一个干净的小战场，检查冰冻 / 冰减速 / 烈焰升级的变色与变体贴图。
-                        shotWorld = _session.CreateWorld();
+                        shotWorld = _session.CreateWorld(seed);
                         _session.SpawnBlock(shotWorld, "block_1", 80, 140, "冰测普通", "A");
                         _session.SpawnBlock(shotWorld, "block_guard", 260, 140, "冰测护盾", "A");
                         _session.SpawnBlock(shotWorld, "block_ice", 440, 140, "冰测冰块", "B");
@@ -132,7 +154,7 @@ public partial class Main : Node2D
                     }
                     else
                     {
-                        shotWorld = _session.CreateBattleFromRoster(startImmediately: true);
+                        shotWorld = _session.CreateBattleFromRoster(startImmediately: true, seed);
                     }
                     BattleScreen battle = ShowBattle(shotWorld, autoStart: true);
                     if (HasArg(args, "--select"))
@@ -144,7 +166,7 @@ public partial class Main : Node2D
             }
             else if (HasArg(args, "--arena"))
             {
-                ArenaScreen arena = ShowArena();
+                ArenaScreen arena = ShowArena(seed: seed);
                 if (HasArg(args, "--bet"))
                 {
                     arena.DebugStartPreBattle(); // 截图验收：直接进入第一场押注阶段
@@ -167,28 +189,17 @@ public partial class Main : Node2D
 
     private void ShowScreen(Control screen)
     {
-        if (_screen is not null)
-        {
-            RemoveChild(_screen);
-            _screen.QueueFree();
-        }
-
-        _screen = screen;
-        AddChild(screen);
+        _screens.Show(screen);
     }
 
     private void ShowMainMenu()
     {
         // 战斗/编辑器画面回主界面时不要销毁：先冻结藏在一边，再点“自定义模式”能回到原来的界面继续
         // （与 Python 原版一致：主界面只是盖在上面，整局进度冻结保留）。
-        if (_screen is BattleScreen or EditorScreen)
+        if (_screens.Current is BattleScreen or EditorScreen)
         {
-            DiscardPausedScreen();
-            _pausedScreen = _screen;
-            _pausedScreen.Visible = false;
-            _pausedScreen.ProcessMode = ProcessModeEnum.Disabled;
-            RemoveChild(_screen);
-            _screen = null;
+            _screens.DiscardPaused();
+            _screens.FreezeCurrent();
         }
 
         var menu = new MainMenu();
@@ -202,42 +213,17 @@ public partial class Main : Node2D
     /// <summary>点“自定义模式”：有冻结着的战斗/编辑器就原样恢复，否则新开编辑器。</summary>
     private void ShowCustomMode()
     {
-        if (_pausedScreen is not null && IsInstanceValid(_pausedScreen))
+        if (_screens.ResumePaused())
         {
-            Control resume = _pausedScreen;
-            _pausedScreen = null;
-            if (_screen is not null)
-            {
-                RemoveChild(_screen);
-                _screen.QueueFree();
-            }
-
-            resume.Visible = true;
-            resume.ProcessMode = ProcessModeEnum.Inherit;
-            AddChild(resume);
-            _screen = resume;
             return;
         }
 
         ShowEditor();
     }
 
-    /// <summary>进入新的玩法（赌斗场等）时，丢掉之前冻结的旧画面，避免恢复出过期对局。</summary>
-    private void DiscardPausedScreen()
-    {
-        if (_pausedScreen is null)
-        {
-            return;
-        }
-
-        RemoveChild(_pausedScreen);
-        _pausedScreen.QueueFree();
-        _pausedScreen = null;
-    }
-
     private void ShowEditor()
     {
-        DiscardPausedScreen();
+        _screens.DiscardPaused();
         var editor = new EditorScreen();
         editor.Setup(_session);
         editor.StartBattleRequested += world => ShowBattle(world, autoStart: true);
@@ -258,9 +244,9 @@ public partial class Main : Node2D
     }
 
     /// <summary>截图验收专用：造一个方块很多的战场，用来检查侧边栏滚动条。</summary>
-    private BattleWorld BuildSidebarDemoWorld()
+    private BattleWorld BuildSidebarDemoWorld(int? seed = null)
     {
-        BattleWorld world = _session.CreateWorld();
+        BattleWorld world = _session.CreateWorld(seed);
         string[] ids =
         {
             "block_1", "block_guard", "block_ice", "block_fire", "block_electrode",
@@ -280,10 +266,10 @@ public partial class Main : Node2D
         return world;
     }
 
-    private ArenaScreen ShowArena(bool autoPlay = false)
+    private ArenaScreen ShowArena(bool autoPlay = false, int? seed = null)
     {
-        DiscardPausedScreen();
-        var arena = new ArenaScreen { AutoPlay = autoPlay };
+        _screens.DiscardPaused();
+        var arena = new ArenaScreen { AutoPlay = autoPlay, Seed = seed };
         arena.Setup(_session);
         arena.BackRequested += ShowMainMenu;
         // 赌斗场对战中按 ESC：和 Python 原版一样直接退出游戏（不结算）。
@@ -308,7 +294,7 @@ public partial class Main : Node2D
     public override void _UnhandledKeyInput(InputEvent @event)
     {
         if (@event is InputEventKey key && key.Pressed && key.Keycode == Key.Escape
-            && _screen is BattleScreen or EditorScreen)
+            && _screens.Current is BattleScreen or EditorScreen)
         {
             QuitGame();
         }
@@ -353,17 +339,12 @@ public partial class Main : Node2D
     /// 无头自测入口（对应 Python 版 --selftest）：数据加载 + 默认阵容完整模拟一遍，
     /// 打印方块数、模拟步数与结局，作为“Godot 版能否正常跑完一场战斗”的验收证据。
     /// </summary>
-    private void RunSelfTest()
+    private void RunSelfTest(int? seed)
     {
         try
         {
-            BattleWorld world = _session.CreateBattleFromRoster(startImmediately: true);
-            int steps = 0;
-            while (steps < 21600 && world.Victory is null)
-            {
-                world.Step(BattleWorld.FixedDt);
-                steps++;
-            }
+            BattleWorld world = _session.CreateBattleFromRoster(startImmediately: true, seed);
+            int steps = BattleDriver.RunHeadless(world, 21600);
 
             string result = world.Victory is null
                 ? "未分胜负"
@@ -373,12 +354,12 @@ public partial class Main : Node2D
                 GameLog.WriteBattleEnd(world.Victory);
             }
 
-            bool recordOk = RunRecordSelfTest();
-            bool stallOk = RunStallSelfTest(out string stallDetail);
+            bool recordOk = RunRecordSelfTest(world.Seed);
+            bool stallOk = RunStallSelfTest(seed, out string stallDetail);
             bool arenaOk = _session.SelfTestArenaLayouts(out string arenaDetail);
-            GameLog.Write($"[自测] 模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，防僵持 {stallOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
+            GameLog.Write($"[自测] 种子 {world.Seed}，模拟 {steps} 步，结局 {result}，作战记录 {recordOk}，防僵持 {stallOk}，赌斗场阵容 {arenaOk}：{arenaDetail}");
             GD.Print(
-                $"[SELFTEST] Godot 版自测通过：方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，防僵持 = {stallOk}（{stallDetail}），赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
+                $"[SELFTEST] Godot 版自测通过：随机种子 {world.Seed}，方块 {world.Balls.Count} 个，模拟 {steps} 步，结局 {result}，作战记录 = {recordOk}，防僵持 = {stallOk}（{stallDetail}），赌斗场阵容 = {arenaOk}（{arenaDetail}），金币 {_session.Coins}");
             GetTree().Quit(recordOk && stallOk && arenaOk ? 0 : 1);
         }
         catch (Exception error)
@@ -393,7 +374,7 @@ public partial class Main : Node2D
     /// 检查文件里有头部/参战方块/作战过程/比赛开始/碰撞/标记 → 收尾后再检查结束行。
     /// 这样不用开窗口也能证明“按钮一按就真的生成作战记录”这条链路是通的。
     /// </summary>
-    private bool RunRecordSelfTest()
+    private bool RunRecordSelfTest(int? seed)
     {
         string dir = Path.Combine(Path.GetTempPath(), "blockbattle_record_selftest");
         try
@@ -405,16 +386,12 @@ public partial class Main : Node2D
 
             // 专门摆两个互相重叠的不同阵营方块：第一步就一定会碰撞，
             // 这样“撞上 / 掉血”这些事件不依赖随机速度，自测不会偶发失败。
-            BattleWorld world = _session.CreateWorld();
+            BattleWorld world = _session.CreateWorld(seed);
             _session.SpawnBlock(world, "block_1", 300, 300, "记录测试A", "A");
             _session.SpawnBlock(world, "block_1", 320, 300, "记录测试B", "B");
             world.StartBattle();
-            BattleRecorder.Begin(_session.BuildRecordRoster(world));
-            for (int i = 0; i < 600 && world.Victory is null; i++)
-            {
-                world.Step(BattleWorld.FixedDt);
-                BattleRecorder.Tick(BattleWorld.FixedDt);
-            }
+            BattleRecorder.Begin(_session.BuildRecordRoster(world), world.Seed);
+            BattleDriver.RunHeadless(world, 600, () => BattleRecorder.Tick(BattleDriver.FixedDt));
 
             BattleRecorder.Mark();
             (bool success, string message) = BattleRecorder.StartRecording(dir);
@@ -462,7 +439,7 @@ public partial class Main : Node2D
     ///      应该在“无进展”触发后出现轻推。
     /// 用 BattleWorld 的触发计数（StallNudgeCount / SameLineNudgeCount）判断，避免被撞墙小偏转干扰。
     /// </summary>
-    private bool RunStallSelfTest(out string detail)
+    private bool RunStallSelfTest(int? seed, out string detail)
     {
         bool sameLineOk;
         bool noProgressOk;
@@ -471,7 +448,7 @@ public partial class Main : Node2D
             // 场景①：同一水平线反复碰撞触发轻推。
             // 不靠真实弹道（撞墙小偏转会很快让两者岔开），而是按“接触一次 → 分开 → 再接触”的节奏
             // 手动摆位，确定性制造 3 次同线水平接触，验证“检测 + 轻推”整条链路。
-            BattleWorld lineWorld = _session.CreateWorld();
+            BattleWorld lineWorld = _session.CreateWorld(seed);
             BallState lineA = _session.SpawnBlock(lineWorld, "block_1", 300, 300, "同线测试A", "A");
             BallState lineB = _session.SpawnBlock(lineWorld, "block_1", 500, 300, "同线测试B", "B");
             lineWorld.StartBattle();
@@ -504,7 +481,7 @@ public partial class Main : Node2D
                          && (Math.Abs(lineA.Vy) > 0.01 || Math.Abs(lineB.Vy) > 0.01);
 
             // 场景②：两条平行弹道，速度、方向完全一样，上下隔得很远（20 秒内靠撞墙小偏转也撞不上）。
-            BattleWorld parallelWorld = _session.CreateWorld();
+            BattleWorld parallelWorld = _session.CreateWorld(seed);
             BallState parallelA = _session.SpawnBlock(parallelWorld, "block_1", 200, 60, "平行测试A", "A");
             BallState parallelB = _session.SpawnBlock(parallelWorld, "block_1", 200, 540, "平行测试B", "B");
             parallelWorld.StartBattle();
@@ -512,10 +489,7 @@ public partial class Main : Node2D
             parallelA.Vy = 0.0;
             parallelB.Vx = 200.0;
             parallelB.Vy = 0.0;
-            for (int i = 0; i < 1500 && parallelWorld.Victory is null; i++)
-            {
-                parallelWorld.Step(BattleWorld.FixedDt);
-            }
+            BattleDriver.RunHeadless(parallelWorld, 1500);
 
             noProgressOk = parallelWorld.StallNudgeCount > 0;
         }

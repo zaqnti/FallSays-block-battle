@@ -35,7 +35,7 @@ public partial class RosterEditor : Panel
 
     private void BuildUi()
     {
-        AddThemeStyleboxOverride("panel", UiTheme.GetStyleBox(UiTheme.PanelBackground, Color.Color8(110, 115, 120), 2, 0));
+        Theme = UiTheme.RosterTheme;
         MouseFilter = MouseFilterEnum.Stop;
 
         var box = new VBoxContainer { Position = new Vector2(14, 10), Size = new Vector2(772, 280) };
@@ -117,18 +117,12 @@ public partial class RosterEditor : Panel
                 CustomMinimumSize = new Vector2(120, 30),
                 TooltipText = "改完按回车或点别处生效",
             };
-            nameEdit.AddThemeFontOverride("font", UiTheme.Font);
-            nameEdit.AddThemeFontSizeOverride("font_size", 14);
             nameEdit.AddThemeColorOverride("font_color", Color.Color8(30, 30, 40));
-            nameEdit.AddThemeStyleboxOverride("normal", UiTheme.GetStyleBox(Colors.White, Color.Color8(150, 155, 162), 1, 3));
-            nameEdit.AddThemeStyleboxOverride("focus", UiTheme.GetStyleBox(Colors.White, Color.Color8(70, 120, 200), 2, 3));
             nameEdit.FocusExited += () => CommitName(entry, nameEdit);
             nameEdit.TextSubmitted += _ => CommitName(entry, nameEdit);
             _grid.AddChild(nameEdit);
 
             var blockOption = new OptionButton { CustomMinimumSize = new Vector2(120, 30) };
-            blockOption.AddThemeFontOverride("font", UiTheme.Font);
-            blockOption.AddThemeFontSizeOverride("font_size", 14);
             int selectedIndex = 0;
             for (int i = 0; i < _blockIds.Count; i++)
             {
@@ -148,8 +142,6 @@ public partial class RosterEditor : Panel
             _grid.AddChild(blockOption);
 
             var teamOption = new OptionButton { CustomMinimumSize = new Vector2(70, 30) };
-            teamOption.AddThemeFontOverride("font", UiTheme.Font);
-            teamOption.AddThemeFontSizeOverride("font_size", 14);
             int teamIndex = 0;
             for (int i = 0; i < teams.Length; i++)
             {
@@ -324,7 +316,6 @@ public partial class RosterEditor : Panel
     private static Label MakeLabel(string text, int fontSize, Color color)
     {
         var label = new Label { Text = text };
-        label.AddThemeFontOverride("font", UiTheme.Font);
         label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", color);
         return label;
@@ -340,13 +331,7 @@ public partial class RosterEditor : Panel
     private static Button MakeButton(string text, int fontSize)
     {
         var button = new Button { Text = text };
-        button.AddThemeFontOverride("font", UiTheme.Font);
         button.AddThemeFontSizeOverride("font_size", fontSize);
-        button.AddThemeColorOverride("font_color", Color.Color8(35, 40, 50));
-        button.AddThemeColorOverride("font_hover_color", Color.Color8(20, 25, 35));
-        button.AddThemeStyleboxOverride("normal", UiTheme.GetStyleBox(Color.Color8(230, 233, 238), Color.Color8(150, 155, 162), 1, 4));
-        button.AddThemeStyleboxOverride("hover", UiTheme.GetStyleBox(Color.Color8(240, 243, 248), Color.Color8(120, 130, 150), 1, 4));
-        button.AddThemeStyleboxOverride("pressed", UiTheme.GetStyleBox(Color.Color8(210, 216, 224), Color.Color8(110, 120, 140), 1, 4));
         return button;
     }
 
@@ -362,13 +347,6 @@ public partial class RosterEditor : Panel
             AllowGreater = false,
             AllowLesser = false,
         };
-        spin.AddThemeFontOverride("font", UiTheme.Font);
-        spin.AddThemeFontSizeOverride("font_size", 14);
-        LineEdit lineEdit = spin.GetLineEdit();
-        lineEdit.AddThemeFontOverride("font", UiTheme.Font);
-        lineEdit.AddThemeFontSizeOverride("font_size", 14);
-        lineEdit.AddThemeColorOverride("font_color", Color.Color8(30, 30, 40));
-        lineEdit.AddThemeStyleboxOverride("normal", UiTheme.GetStyleBox(Colors.White, Color.Color8(150, 155, 162), 1, 3));
         spin.ValueChanged += newValue => onChanged(newValue);
         return spin;
     }

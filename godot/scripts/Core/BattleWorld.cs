@@ -57,6 +57,12 @@ public sealed class BattleWorld
     /// <summary>随机源：撞墙偏转、充能闪避、护盾目标选择时用。</summary>
     public IRandomSource Random { get; init; } = new SystemRandomSource();
 
+    /// <summary>
+    /// 本局随机种子：创建世界时确定，之后不再变。
+    /// 同一个种子 + 同一套初始阵容可以复现同一场战斗；作战记录头会写出种子，方便复盘。
+    /// </summary>
+    public int? Seed { get; init; }
+
     /// <summary>战斗规则参数（伤害倍率、闪避、减伤等）；默认值与 config.py 出厂值一致。</summary>
     public BattleRules Rules { get; init; } = BattleRules.CreateDefault();
 

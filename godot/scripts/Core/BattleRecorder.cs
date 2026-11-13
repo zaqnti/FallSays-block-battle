@@ -64,15 +64,17 @@ public static class BattleRecorder
     public static string LastError { get; private set; } = "";
 
     private static DateTime _battleStart;
+    private static int? _seed;
     private static readonly List<string> Lines = new();
     private static readonly List<RosterInfo> Roster = new();
     private static StreamWriter? _writer;
 
     /// <summary>
     /// 比赛开始：清掉上一场的记录、抓一份参战方块快照、计时归零。
+    /// seed 是本局随机种子（可空：老调用方/没接种子的场景仍能正常记录），有值时写进记录头。
     /// 如果上一场还在写文件，先按“新的一场比赛开始了”正常收尾（防止旧文件一直不关）。
     /// </summary>
-    public static void Begin(IReadOnlyList<RosterInfo> roster)
+    public static void Begin(IReadOnlyList<RosterInfo> roster, int? seed = null)
     {
         if (IsWriting)
         {
@@ -81,6 +83,7 @@ public static class BattleRecorder
 
         HasBattle = true;
         _battleStart = DateTime.Now;
+        _seed = seed;
         Clock = 0.0;
         MarkCount = 0;
         Lines.Clear();
@@ -239,6 +242,7 @@ public static class BattleRecorder
         HasBattle = false;
         Clock = 0.0;
         MarkCount = 0;
+        _seed = null;
         Lines.Clear();
         Roster.Clear();
         FilePath = "";
@@ -287,6 +291,10 @@ public static class BattleRecorder
         sb.AppendLine($"- 记录建立时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}（玩家按下“记录本次作战”的时刻）");
         sb.AppendLine($"- 战斗开始时间：{_battleStart:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"- 参战方块：{Roster.Count} 个");
+        if (_seed.HasValue)
+        {
+            sb.AppendLine($"- 随机种子：{_seed.Value}（同一份阵容 + 同一种子可复现本场）");
+        }
         sb.AppendLine("- 说明：下面“作战过程”里，按下按钮之前的部分是按比赛开始以来的记录补写的，之后是实时追加的；每行开头是比赛计时（分:秒.百分秒）。");
         sb.AppendLine();
         sb.AppendLine("## 参战方块与初始属性");

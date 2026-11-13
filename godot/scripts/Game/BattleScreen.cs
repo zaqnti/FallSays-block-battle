@@ -14,7 +14,7 @@ namespace BallGame.Game;
 /// </summary>
 public partial class BattleScreen : Control
 {
-    private const double FixedDt = 1.0 / 60.0;
+    private const double FixedDt = BattleDriver.FixedDt;
     private const double VictoryDelay = 3.0;
 
     // 作战记录按钮/提示的界面文案（原先在 config.json 的 BATTLE_RECORD_* 常量里，按“界面设置不进 config”约定改放代码）。
@@ -39,17 +39,14 @@ public partial class BattleScreen : Control
     private bool _paused;
     private bool _recording;
     private string _recordHintText = "";
-    private double _recordHintTimer;
+    private int _recordHintVersion;
     private double _timer;
-    private double _accum;
+    private readonly BattleDriver _driver = new();
     private double _victoryElapsed;
     private bool _victoryLogged;
     private BallState? _selected;
     private readonly List<FloatingNumber> _floats = new();
-    private float _sidebarScroll;
-    private float _sidebarContentHeight;
-    private bool _sidebarDragging;
-    private float _sidebarDragOffset;
+    private readonly SidebarScroll _sidebar = new();
 
     private Rect2 _pauseRect;
     private Rect2 _homeRect;
@@ -120,7 +117,7 @@ public partial class BattleScreen : Control
     /// <summary>截图验收专用：设置侧边栏的滚动位置，用来检查滚动条与标题栏固定效果。</summary>
     public void DebugSetSidebarScroll(float scroll)
     {
-        _sidebarScroll = Math.Max(0f, scroll);
+        _sidebar.Value = Math.Max(0f, scroll);
     }
 
     /// <summary>截图验收用：按名字选中一个方块，让侧边栏显示它的详情（包括标签行）。</summary>
@@ -150,9 +147,9 @@ public partial class BattleScreen : Control
         _paused = false;
         _recording = false;
         _recordHintText = "";
-        _recordHintTimer = 0;
+        _recordHintVersion++;
         _timer = 0;
-        _accum = 0;
+        _driver.Reset();
         _victoryElapsed = 0;
         _victoryLogged = false;
         _selected = null;
@@ -196,27 +193,19 @@ public partial class BattleScreen : Control
 
     public override void _Process(double delta)
     {
-        if (_recordHintTimer > 0)
-        {
-            _recordHintTimer -= delta;
-        }
-
         if (_world is not null)
         {
             // 分出胜负后不立刻定格：继续模拟 VictoryDelay 秒，赛场保持运动，倒计时结束才冻结出字。
             bool frozen = _world.Victory is not null && _victoryElapsed >= VictoryDelay;
             if (_started && !_paused && !frozen)
             {
-                _accum += delta;
-                int steps = 0;
-                while (_accum >= FixedDt && steps < 8 && !frozen)
+                _driver.Advance(delta, 1.0, 8, () =>
                 {
                     SnapshotAndStep();
-                    _accum -= FixedDt;
                     _timer += FixedDt;
-                    steps++;
                     frozen = _world.Victory is not null && _victoryElapsed >= VictoryDelay;
-                }
+                    return !frozen;
+                });
             }
 
             if (_world.Victory is not null && !_paused)
@@ -363,52 +352,10 @@ public partial class BattleScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
-        // 侧边栏滚轮滚动（Python 原版侧边栏支持滚轮）
-        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        // 侧边栏滚轮滚动 + 按住滚动条拖动（三屏共用的逻辑在 SidebarScroll 里）
+        if (_sidebar.HandleInput(@event))
         {
-            if (wheel.ButtonIndex == MouseButton.WheelUp)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
-                return;
-            }
-
-            if (wheel.ButtonIndex == MouseButton.WheelDown)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
-                return;
-            }
-        }
-
-        // 侧边栏滚动条：按住滑块拖动（help.md 承诺“拖右侧细滚动条”）
-        if (@event is InputEventMouseMotion dragMotion && _sidebarDragging)
-        {
-            _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, dragMotion.Position.Y - _sidebarDragOffset);
             return;
-        }
-
-        if (@event is InputEventMouseButton sidebarButton && sidebarButton.ButtonIndex == MouseButton.Left)
-        {
-            if (!sidebarButton.Pressed)
-            {
-                _sidebarDragging = false;
-                return;
-            }
-
-            float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
-            if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
-            {
-                float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
-                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
-                bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
-                _sidebarDragging = true;
-                _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
-                if (!onThumb)
-                {
-                    _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
-                }
-
-                return;
-            }
         }
 
         if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
@@ -449,7 +396,7 @@ public partial class BattleScreen : Control
             if (picked is not null && !ReferenceEquals(picked, _selected))
             {
                 _selected = picked;
-                _sidebarScroll = 0f;
+                _sidebar.Reset();
             }
         }
     }
@@ -480,16 +427,14 @@ public partial class BattleScreen : Control
         {
             _recording = true;
             // 按用户决定：创建成功后不在底部提示文件名，路径只写进运行日志。
-            _recordHintText = string.Empty;
+            ClearRecordHint();
             GameLog.Write("[记录] 已创建作战记录：" + message);
         }
         else
         {
-            _recordHintText = RecordFailText + "：" + message;
+            ShowRecordHint(RecordFailText + "：" + message);
             GameLog.Write("[记录] 创建失败：" + message);
         }
-
-        _recordHintTimer = RecordHintSeconds;
     }
 
     /// <summary>已开始记录后再按：插入一次“第 N 次标记”。</summary>
@@ -501,9 +446,37 @@ public partial class BattleScreen : Control
             return;
         }
 
-        _recordHintText = RecordMarkHintText + "（第 " + count + " 次）";
-        _recordHintTimer = RecordHintSeconds;
+        ShowRecordHint(RecordMarkHintText + "（第 " + count + " 次）");
         GameLog.Write("[记录] 第 " + count + " 次标记，当前时间 " + UiTheme.FormatTimer(_timer));
+    }
+
+    /// <summary>
+    /// 显示底部记录提示，过 RecordHintSeconds 秒自动消失。
+    /// 计时交给引擎的 SceneTreeTimer，不再在 _Process 里手写倒计时；
+    /// 版本号防止旧计时器把新提示清掉。
+    /// </summary>
+    private void ShowRecordHint(string text)
+    {
+        _recordHintText = text;
+        int version = ++_recordHintVersion;
+        SceneTreeTimer timer = GetTree().CreateTimer(RecordHintSeconds, processAlways: true);
+        timer.Timeout += () =>
+        {
+            if (!IsInstanceValid(this) || version != _recordHintVersion)
+            {
+                return;
+            }
+
+            _recordHintText = "";
+            QueueRedraw();
+        };
+    }
+
+    /// <summary>立刻清掉记录提示，并让还没触发的旧计时器失效。</summary>
+    private void ClearRecordHint()
+    {
+        _recordHintText = "";
+        _recordHintVersion++;
     }
 
     private BallState? PickBall(Vector2 point)
@@ -538,7 +511,7 @@ public partial class BattleScreen : Control
         _victoryElapsed = 0;
         _victoryLogged = false;
         _timer = 0;
-        _accum = 0;
+        _driver.Reset();
         StartRecorder();
     }
 
@@ -550,7 +523,7 @@ public partial class BattleScreen : Control
             return;
         }
 
-        BattleRecorder.Begin(_session.BuildRecordRoster(_world));
+        BattleRecorder.Begin(_session.BuildRecordRoster(_world), _world.Seed);
     }
 
     private void ResetBattle()
@@ -563,8 +536,8 @@ public partial class BattleScreen : Control
     public override void _Draw()
     {
         DrawPanel();
-        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebarScroll);
-        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
+        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar.Value);
+        _sidebar.Clamp();
     }
 
     private void DrawPanel()
@@ -605,7 +578,7 @@ public partial class BattleScreen : Control
     private void DrawOverlayContent(DrawOverlay overlay)
     {
         // 记录按钮的提示文字（“已经完成标记（第 N 次）”“作战记录已创建：…”等），显示几秒后自动消失。
-        if (_recordHintTimer > 0 && !string.IsNullOrEmpty(_recordHintText))
+        if (_recordHintText.Length > 0)
         {
             UiTheme.DrawText(overlay, _recordHintText, 18, Color.Color8(60, 60, 90), 400, 676, centered: true);
         }

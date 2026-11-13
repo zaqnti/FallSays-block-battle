@@ -117,7 +117,49 @@ public static class UiTheme
 
     // ---------- 贴图缓存 ----------
     private static readonly Dictionary<string, Texture2D?> Textures = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, ImageTexture> Gradients = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, GradientTexture2D> Gradients = new(StringComparer.Ordinal);
+
+    // ---------- 原生控件主题（名单编辑器用） ----------
+    private static Theme? _rosterTheme;
+
+    /// <summary>
+    /// 名单编辑器（RosterEditor）专用的 Godot Theme：字体、按钮/输入框样式、字体颜色集中在这里。
+    /// 原先每个控件都要手写一遍 AddThemeFontOverride/AddThemeStyleboxOverride，
+    /// 现在把 Theme 挂到面板根节点上，子控件自动继承。
+    /// </summary>
+    public static Theme RosterTheme => _rosterTheme ??= BuildRosterTheme();
+
+    private static Theme BuildRosterTheme()
+    {
+        var theme = new Theme
+        {
+            DefaultFont = Font,
+            DefaultFontSize = 14,
+        };
+
+        // 面板底色（名单编辑器整块灰色面板）
+        theme.SetStylebox("panel", "Panel", GetStyleBox(PanelBackground, Color.Color8(110, 115, 120), 2, 0));
+
+        // 普通按钮（OptionButton 继承 Button 的样式项）
+        theme.SetStylebox("normal", "Button", GetStyleBox(Color.Color8(230, 233, 238), Color.Color8(150, 155, 162), 1, 4));
+        theme.SetStylebox("hover", "Button", GetStyleBox(Color.Color8(240, 243, 248), Color.Color8(120, 130, 150), 1, 4));
+        theme.SetStylebox("pressed", "Button", GetStyleBox(Color.Color8(210, 216, 224), Color.Color8(110, 120, 140), 1, 4));
+        theme.SetColor("font_color", "Button", Color.Color8(35, 40, 50));
+        theme.SetColor("font_hover_color", "Button", Color.Color8(20, 25, 35));
+        theme.SetFontSize("font_size", "Button", 15);
+
+        // 文本输入框（SpinBox 内部的输入框也走这一套）
+        theme.SetStylebox("normal", "LineEdit", GetStyleBox(Colors.White, Color.Color8(150, 155, 162), 1, 3));
+        theme.SetStylebox("focus", "LineEdit", GetStyleBox(Colors.White, Color.Color8(70, 120, 200), 2, 3));
+        theme.SetColor("font_color", "LineEdit", Color.Color8(30, 30, 40));
+        theme.SetFontSize("font_size", "LineEdit", 14);
+
+        // 普通文字
+        theme.SetColor("font_color", "Label", Color.Color8(50, 55, 65));
+        theme.SetFontSize("font_size", "Label", 15);
+
+        return theme;
+    }
 
     public static Texture2D? LoadTexture(string relativePath)
     {
@@ -141,26 +183,27 @@ public static class UiTheme
     }
 
     /// <summary>生成上→下渐变背景（主界面 / 赌斗场入场共用）。</summary>
-    public static ImageTexture GradientTexture(Color top, Color bottom, int width = 1060, int height = 900)
+    public static GradientTexture2D GradientTexture(Color top, Color bottom, int width = 1060, int height = 900)
     {
         string key = $"{top.ToHtml()}-{bottom.ToHtml()}-{width}x{height}";
-        if (Gradients.TryGetValue(key, out ImageTexture? cached))
+        if (Gradients.TryGetValue(key, out GradientTexture2D? cached))
         {
             return cached;
         }
 
-        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
-        for (int y = 0; y < height; y++)
+        // 用引擎自带的渐变纹理生成，不再逐像素写 Image（1060×900 要写 95 万次）。
+        var gradient = new Gradient();
+        gradient.SetColor(0, top);
+        gradient.SetColor(1, bottom);
+        var texture = new GradientTexture2D
         {
-            float t = height <= 1 ? 0f : y / (float)(height - 1);
-            Color color = top.Lerp(bottom, t);
-            for (int x = 0; x < width; x++)
-            {
-                image.SetPixel(x, y, color);
-            }
-        }
+            Gradient = gradient,
+            Width = width,
+            Height = height,
+            FillFrom = new Vector2(0f, 0f),
+            FillTo = new Vector2(0f, 1f),
+        };
 
-        var texture = ImageTexture.CreateFromImage(image);
         Gradients[key] = texture;
         return texture;
     }

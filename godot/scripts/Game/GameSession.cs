@@ -343,12 +343,18 @@ public sealed class GameSession
         return ball;
     }
 
-    /// <summary>造一个空的战斗世界（带规则与方块工厂），界面层再往里放方块。</summary>
-    public BattleWorld CreateWorld()
+    /// <summary>
+    /// 造一个空的战斗世界（带规则与方块工厂），界面层再往里放方块。
+    /// 传 seed 可复现同一场战斗；不传则当场生成一个种子并记在 world.Seed 上（作战记录会写出来）。
+    /// </summary>
+    public BattleWorld CreateWorld(int? seed = null)
     {
+        int actualSeed = seed ?? Random.Shared.Next();
         var world = new BattleWorld
         {
             Rules = Rules,
+            Seed = actualSeed,
+            Random = new SystemRandomSource(actualSeed),
             BlockFactory = (id, x, y) => CreateBall(id, x, y),
         };
         world.FactionDisplayNames["A"] = "A队";
@@ -358,10 +364,10 @@ public sealed class GameSession
         return world;
     }
 
-    /// <summary>按当前参战名单造一场默认对局（含默认绳子与初始速度）。</summary>
-    public BattleWorld CreateBattleFromRoster(bool startImmediately = true)
+    /// <summary>按当前参战名单造一场默认对局（含默认绳子与初始速度）；seed 规则同 CreateWorld。</summary>
+    public BattleWorld CreateBattleFromRoster(bool startImmediately = true, int? seed = null)
     {
-        BattleWorld world = CreateWorld();
+        BattleWorld world = CreateWorld(seed);
         var byName = new Dictionary<string, BallState>(StringComparer.Ordinal);
         foreach (RosterEntry entry in Roster)
         {

@@ -47,16 +47,13 @@ public partial class EditorScreen : Control
     private string? _ropeTypeId;
     private BallState? _ropeFirstBall;
     private string _ropeMessage = "";
-    private double _ropeMessageTimer;
+    private int _ropeMessageVersion;
 
     private bool _draggingBlock;
     private bool _draggingBall;
     private string _dragBlockId = "";
     private BallState? _dragBall;
-    private float _sidebarScroll;
-    private float _sidebarContentHeight;
-    private bool _sidebarDragging;
-    private float _sidebarDragOffset;
+    private readonly SidebarScroll _sidebar = new();
     private Vector2 _dragOffset;
 
     public void Setup(GameSession session)
@@ -284,11 +281,6 @@ public partial class EditorScreen : Control
             _view.Refresh();
         }
 
-        if (_ropeMessageTimer > 0)
-        {
-            _ropeMessageTimer = Math.Max(0, _ropeMessageTimer - delta);
-        }
-
         _overlay.Refresh();
         QueueRedraw();
     }
@@ -301,8 +293,8 @@ public partial class EditorScreen : Control
             DrawPalette();
         }
 
-        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, null, _sidebarScroll);
-        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
+        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, null, _sidebar.Value);
+        _sidebar.Clamp();
     }
 
     private void DrawPanel()
@@ -369,7 +361,7 @@ public partial class EditorScreen : Control
         }
 
         UiTheme.DrawTextBold(this, hint, 18, Color.Color8(60, 60, 100), 400, 800, centered: true);
-        if (_ropeMessageTimer > 0 && _ropeMessage.Length > 0)
+        if (_ropeMessage.Length > 0)
         {
             UiTheme.DrawTextBold(this, _ropeMessage, 18, Color.Color8(200, 40, 40), 400, 850, centered: true);
         }
@@ -598,60 +590,12 @@ public partial class EditorScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
-        // 侧边栏滚轮滚动
-        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        // 侧边栏滚轮滚动 + 按住滚动条拖动（三屏共用的逻辑在 SidebarScroll 里）。
+        // 编辑器传 false：没在拖滚动条时的左键松开要继续传给 HandleRelease，
+        // 否则图鉴/战场方块拖到一半松开鼠标会永远放不下去。
+        if (_sidebar.HandleInput(@event, consumeReleaseAlways: false))
         {
-            if (wheel.ButtonIndex == MouseButton.WheelUp)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
-                return;
-            }
-
-            if (wheel.ButtonIndex == MouseButton.WheelDown)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
-                return;
-            }
-        }
-
-        // 侧边栏滚动条：按住滑块拖动（列表过长时 help.md 承诺可拖动右侧细滚动条）
-        if (@event is InputEventMouseMotion dragMotion && _sidebarDragging)
-        {
-            _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, dragMotion.Position.Y - _sidebarDragOffset);
             return;
-        }
-
-        if (@event is InputEventMouseButton sidebarButton && sidebarButton.ButtonIndex == MouseButton.Left)
-        {
-            if (!sidebarButton.Pressed)
-            {
-                // 只有“正在拖滚动条”时，这里的松开事件才算被它用掉；
-                // 否则必须继续往下走，让 HandleRelease 收到松开事件，
-                // 否则图鉴/战场方块拖到一半松开鼠标永远放不下去。
-                if (_sidebarDragging)
-                {
-                    _sidebarDragging = false;
-                    return;
-                }
-            }
-            else
-            {
-                float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
-                if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
-                {
-                    float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
-                    float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
-                    bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
-                    _sidebarDragging = true;
-                    _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
-                    if (!onThumb)
-                    {
-                        _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
-                    }
-
-                    return;
-                }
-            }
         }
 
         if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
@@ -805,7 +749,7 @@ public partial class EditorScreen : Control
         _ropeTypeId = null;
         _ropeFirstBall = null;
         _ropeMessage = "";
-        _ropeMessageTimer = 0;
+        _ropeMessageVersion++;
         if (_rosterEditor is not null)
         {
             _rosterEditor.Visible = false;
@@ -820,14 +764,30 @@ public partial class EditorScreen : Control
         _ropeTypeId = null;
         _ropeFirstBall = null;
         _ropeMessage = "";
-        _ropeMessageTimer = 0;
+        _ropeMessageVersion++;
         QueueRedraw();
     }
 
+    /// <summary>
+    /// 显示绳子模式的红字提示，2 秒后自动消失。
+    /// 计时交给引擎的 SceneTreeTimer，不再在 _Process 里手写倒计时；
+    /// 版本号防止旧计时器把新提示清掉。
+    /// </summary>
     private void ShowRopeMessage(string message)
     {
         _ropeMessage = message;
-        _ropeMessageTimer = 2.0;
+        int version = ++_ropeMessageVersion;
+        SceneTreeTimer timer = GetTree().CreateTimer(2.0, processAlways: true);
+        timer.Timeout += () =>
+        {
+            if (!IsInstanceValid(this) || version != _ropeMessageVersion)
+            {
+                return;
+            }
+
+            _ropeMessage = "";
+            QueueRedraw();
+        };
     }
 
     /// <summary>绳子模式下的点击：返回、选绳子、依次点两个方块（同阵营才能连，无阵营方块不限）。</summary>

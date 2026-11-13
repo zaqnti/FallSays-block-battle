@@ -15,7 +15,7 @@ namespace BallGame.Game;
 /// </summary>
 public partial class ArenaScreen : Control
 {
-    private const double FixedDt = 1.0 / 60.0;
+    private const double FixedDt = BattleDriver.FixedDt;
     private const double DefaultBetSeconds = 10.0;
     private const double RoundMaxSeconds = 180.0;
     private const int RoundCount = 3;
@@ -35,6 +35,14 @@ public partial class ArenaScreen : Control
 
     /// <summary>自动演示（验收用）：自动押注、加速战斗、自动推进三场。</summary>
     public bool AutoPlay { get; set; }
+
+    /// <summary>
+    /// 全局随机种子（可空）：自动演示/截图时传入可复现；正常游玩不传，每局开始随机生成。
+    /// 三场各自用「总种子 + 场次」派生的子种子，保证每场阵容不同、同一总种子又能整体复现。
+    /// </summary>
+    public int? Seed { get; set; }
+
+    private int _runSeed;
 
     private GameSession _session = null!;
     private BattleView _view = null!;
@@ -61,16 +69,13 @@ public partial class ArenaScreen : Control
     private double _betTimeLeft = DefaultBetSeconds;
     private double _betLimit = DefaultBetSeconds;
     private double _roundTimer;
-    private double _accum;
+    private readonly BattleDriver _driver = new();
     private double _phaseElapsed;
     private bool _paused;
     private bool _protectionApplied;
     private string _settlementText = "";
     private BallState? _selected;
-    private float _sidebarScroll;
-    private float _sidebarContentHeight;
-    private bool _sidebarDragging;
-    private float _sidebarDragOffset;
+    private readonly SidebarScroll _sidebar = new();
 
     private Rect2 _entryRect;
     private Rect2 _entryBackRect;
@@ -167,6 +172,8 @@ public partial class ArenaScreen : Control
         _roundWinners.Clear();
         _protectionApplied = false;
         _settlementText = "";
+        _runSeed = Seed ?? Random.Shared.Next();
+        GameLog.Write($"[赌斗场] 开始：随机种子 {_runSeed}");
         StartRound();
     }
 
@@ -182,7 +189,7 @@ public partial class ArenaScreen : Control
         _betLimit = _session.ArenaBetSeconds(_round - 1);
         _betTimeLeft = _betLimit;
         _roundTimer = 0;
-        _accum = 0;
+        _driver.Reset();
         _phaseElapsed = 0;
         _paused = false;
         _phase = Phase.PreBattle;
@@ -191,8 +198,10 @@ public partial class ArenaScreen : Control
 
     private BattleWorld BuildArenaWorld()
     {
-        BattleWorld world = _session.CreateWorld();
-        var random = new System.Random();
+        // 每场用「总种子 + 场次」派生子种子：同一总种子能复现三场阵容，场与场之间又各不相同。
+        int roundSeed = unchecked(_runSeed + (_round - 1) * 1009);
+        BattleWorld world = _session.CreateWorld(roundSeed);
+        var random = new System.Random(roundSeed);
         // 每场随机预算不同，按价格把预算花完（第 3 场可能买到靶子），两侧各自在 30% 区域内摆开。
         ArenaSideLayout left = _session.RollArenaSide(random, _round - 1, leftSide: true);
         ArenaSideLayout right = _session.RollArenaSide(random, _round - 1, leftSide: false);
@@ -242,7 +251,7 @@ public partial class ArenaScreen : Control
         _phase = Phase.Battle;
         _phaseElapsed = 0;
         _roundTimer = 0;
-        _accum = 0;
+        _driver.Reset();
         QueueRedraw();
     }
 
@@ -461,19 +470,12 @@ public partial class ArenaScreen : Control
                 {
                     double speed = AutoPlay ? 8.0 : 1.0;
                     int maxSteps = AutoPlay ? 64 : 16;
-                    _accum += delta * speed;
-                    int steps = 0;
-                    while (_accum >= FixedDt && steps < maxSteps)
+                    _driver.Advance(delta, speed, maxSteps, () =>
                     {
                         _world.Step(FixedDt);
-                        _accum -= FixedDt;
                         _roundTimer += FixedDt;
-                        steps++;
-                        if (_world.Victory is not null || _roundTimer >= RoundMaxSeconds)
-                        {
-                            break;
-                        }
-                    }
+                        return _world.Victory is null && _roundTimer < RoundMaxSeconds;
+                    });
 
                     _phaseElapsed += delta;
                     if (_world.Victory is not null || _roundTimer >= RoundMaxSeconds)
@@ -566,52 +568,10 @@ public partial class ArenaScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
-        // 侧边栏滚轮滚动
-        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        // 侧边栏滚轮滚动 + 按住滚动条拖动（三屏共用的逻辑在 SidebarScroll 里）
+        if (_sidebar.HandleInput(@event))
         {
-            if (wheel.ButtonIndex == MouseButton.WheelUp)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, -1);
-                return;
-            }
-
-            if (wheel.ButtonIndex == MouseButton.WheelDown)
-            {
-                _sidebarScroll = SidebarDrawer.ScrollBy(_sidebarContentHeight, _sidebarScroll, 1);
-                return;
-            }
-        }
-
-        // 侧边栏滚动条：按住滑块拖动
-        if (@event is InputEventMouseMotion dragMotion && _sidebarDragging)
-        {
-            _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, dragMotion.Position.Y - _sidebarDragOffset);
             return;
-        }
-
-        if (@event is InputEventMouseButton sidebarButton && sidebarButton.ButtonIndex == MouseButton.Left)
-        {
-            if (!sidebarButton.Pressed)
-            {
-                _sidebarDragging = false;
-                return;
-            }
-
-            float maxScroll = _sidebarContentHeight - SidebarDrawer.ContentViewHeight;
-            if (maxScroll > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(sidebarButton.Position))
-            {
-                float thumbTop = SidebarDrawer.ScrollbarThumbTop(_sidebarContentHeight, _sidebarScroll);
-                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(_sidebarContentHeight);
-                bool onThumb = sidebarButton.Position.Y >= thumbTop && sidebarButton.Position.Y <= thumbTop + thumbHeight;
-                _sidebarDragging = true;
-                _sidebarDragOffset = onThumb ? sidebarButton.Position.Y - thumbTop : thumbHeight * 0.5f;
-                if (!onThumb)
-                {
-                    _sidebarScroll = SidebarDrawer.ScrollFromThumbTop(_sidebarContentHeight, sidebarButton.Position.Y - _sidebarDragOffset);
-                }
-
-                return;
-            }
         }
 
         if (@event is not InputEventMouseButton mouseButton || mouseButton.ButtonIndex != MouseButton.Left || !mouseButton.Pressed)
@@ -682,7 +642,7 @@ public partial class ArenaScreen : Control
                 if (picked is not null && !ReferenceEquals(picked, _selected))
                 {
                     _selected = picked;
-                    _sidebarScroll = 0f;
+                    _sidebar.Reset();
                 }
             }
         }
@@ -700,7 +660,7 @@ public partial class ArenaScreen : Control
                 if (picked is not null && !ReferenceEquals(picked, _selected))
                 {
                     _selected = picked;
-                    _sidebarScroll = 0f;
+                    _sidebar.Reset();
                 }
             }
         }
@@ -752,8 +712,8 @@ public partial class ArenaScreen : Control
         }
 
         DrawPanel();
-        _sidebarContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebarScroll);
-        _sidebarScroll = Math.Clamp(_sidebarScroll, 0f, Math.Max(0f, _sidebarContentHeight - SidebarDrawer.ContentViewHeight));
+        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar.Value);
+        _sidebar.Clamp();
     }
 
     private void DrawEntry()
