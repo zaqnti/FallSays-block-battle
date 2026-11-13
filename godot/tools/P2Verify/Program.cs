@@ -52,6 +52,7 @@ internal static class Program
         RunPoleConfigTests();
         RunGoldenTraceTests();
         RunContactRuleOrderTests();
+        RunBattleEventTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -2051,6 +2052,46 @@ internal static class Program
         }
 
         CheckTrue(ascending, "接触规则优先级单调不减");
+    }
+
+    /// <summary>
+    /// 战斗事件总线：核心发事件、外层订阅；订阅/退订与事件内容必须稳定。
+    /// 记录文字不在这里测（那属于界面层的渲染，见 --selftest 的作战记录自测）。
+    /// </summary>
+    private static void RunBattleEventTests()
+    {
+        var a = new BallState("event_a", 100, 100, 40, 1, 100) { Name = "事件甲" };
+        var b = new BallState("event_b", 200, 100, 40, 1, 100) { Name = "事件乙" };
+        var sink = new RecordingEventSink();
+
+        BattleEventBus.Subscribe(sink);
+        int subscribedCount = BattleEventBus.SinkCount;
+        BattleEventBus.Emit(BattleEvent.ContactStarted(a, b, sameTeam: true));
+        BattleEventBus.Unsubscribe(sink);
+        int unsubscribedCount = BattleEventBus.SinkCount;
+
+        CheckTrue(subscribedCount == 1 && unsubscribedCount == 0, "战斗事件总线可订阅/退订");
+        CheckTrue(sink.Count == 1, "一条战斗事件只投递一次");
+        CheckTrue(
+            sink.Last.Kind == BattleEventKind.ContactStarted &&
+            sink.Last.SameTeam &&
+            ReferenceEquals(sink.Last.A, a) &&
+            ReferenceEquals(sink.Last.B, b),
+            "接触事件携带双方方块与同队标记");
+    }
+
+    /// <summary>测试用事件接收器：记录收到几条、最后一条是什么。</summary>
+    private sealed class RecordingEventSink : IBattleEventSink
+    {
+        public int Count { get; private set; }
+
+        public BattleEvent Last { get; private set; }
+
+        public void OnBattleEvent(in BattleEvent battleEvent)
+        {
+            Count++;
+            Last = battleEvent;
+        }
     }
 
     /// <summary>

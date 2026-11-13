@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using BallGame.Core;
 using BallGame.Game;
 using Godot;
@@ -29,6 +30,8 @@ public partial class Main : Node2D
         _screens = new ScreenStack(this);
         // 把引擎自己的错误流接进运行日志（玩家双击启动时也能在日志里看到引擎报错）。
         EngineLogger.Install();
+        // 接触事件由核心发出，这里订阅一次：把事件渲染成作战记录文字。
+        BattleLogRenderer.Install();
         string[] args = OS.GetCmdlineUserArgs();
         // --seed：指定随机种子，给自测/截图/复现用；不传则各处自己随机生成。
         int? seed = null;
@@ -389,6 +392,12 @@ public partial class Main : Node2D
             BattleWorld world = _session.CreateWorld(seed);
             _session.SpawnBlock(world, "block_1", 300, 300, "记录测试A", "A");
             _session.SpawnBlock(world, "block_1", 320, 300, "记录测试B", "B");
+            BallState recordA = world.Balls[0];
+            BallState recordB = world.Balls[1];
+            // 事件 → 文本：核心发种类化事件，渲染器负责组字；同队要带“只弹开”后缀。
+            bool eventTextOk =
+                BattleLogRenderer.Render(BattleEvent.ContactStarted(recordA, recordB, false)) == "记录测试A 撞上 记录测试B"
+                && BattleLogRenderer.Render(BattleEvent.ContactStarted(recordA, recordB, true)) == "记录测试A 撞上 记录测试B（同队，只弹开）";
             world.StartBattle();
             BattleRecorder.Begin(_session.BuildRecordRoster(world), world.Seed);
             BattleDriver.RunHeadless(world, 600, () => BattleRecorder.Tick(BattleDriver.FixedDt));
@@ -399,15 +408,22 @@ public partial class Main : Node2D
             BattleRecorder.End("测试结束");
             bool created = success && File.Exists(message);
             string text = created ? File.ReadAllText(message) : "";
+            // 逐字对拍：一条“撞上”必须正好是「- `mm:ss.ff` 记录测试A 撞上 记录测试B」，不带多余后缀。
+            bool contactLineOk = Regex.IsMatch(
+                text,
+                @"^- `\d{2}:\d{2}\.\d{2}` 记录测试A 撞上 记录测试B\r?$",
+                RegexOptions.Multiline);
             bool contentOk = created
                              && text.Contains("# 作战记录")
                              && text.Contains("## 参战方块与初始属性")
                              && text.Contains("## 作战过程")
                              && text.Contains("**比赛开始**")
                              && text.Contains("撞上")
+                             && contactLineOk
+                             && eventTextOk
                              && text.Contains("次标记");
             bool ended = created && text.Contains("作战记录到此结束：测试结束");
-            GD.Print($"[RECORD] 作战记录自测：创建 = {created}，内容 = {contentOk}，收尾 = {ended}，文件 = {message}");
+            GD.Print($"[RECORD] 作战记录自测：创建 = {created}，内容 = {contentOk}（撞上逐字 = {contactLineOk}，事件文本 = {eventTextOk}），收尾 = {ended}，文件 = {message}");
             return created && contentOk && ended;
         }
         catch (Exception error)

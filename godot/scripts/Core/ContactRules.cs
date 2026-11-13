@@ -142,7 +142,10 @@ public static class ContactRuleRegistry
         }
     }
 
-    /// <summary>P20 特殊规则：作战记录“撞上”（同队加注，文字必须与旧版逐字一致）。</summary>
+    /// <summary>
+    /// P20 特殊规则：发出“刚撞上”事件。核心不拼记录文字，
+    /// 由订阅了事件总线的渲染层（Game/BattleLogRenderer）负责写成作战记录。
+    /// </summary>
     private sealed class RecordContactRule : IContactSpecialRule
     {
         public int Priority => 20;
@@ -152,7 +155,7 @@ public static class ContactRuleRegistry
         public bool Execute(BattleWorld world, BallState a, BallState b, ContactContext context)
         {
             bool sameTeam = a.Team is not null && a.Team == b.Team;
-            BattleRecorder.Event($"{a.Name} 撞上 {b.Name}" + (sameTeam ? "（同队，只弹开）" : ""));
+            BattleEventBus.Emit(BattleEvent.ContactStarted(a, b, sameTeam));
             return true;
         }
     }
