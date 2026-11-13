@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using BallGame.Core;
 using BallGame.Domain;
@@ -49,6 +50,7 @@ internal static class Program
         RunFireZoneTests();
         RunVictoryTests();
         RunPoleConfigTests();
+        RunGoldenTraceTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -1996,6 +1998,176 @@ internal static class Program
         CheckClose(rules.Pole.ElectrodeRadius, defaults.Pole.ElectrodeRadius, "默认规则与配置一致：电极半径");
         CheckClose(rules.Pole.ChargeBallInterval, defaults.Pole.ChargeBallInterval, "默认规则与配置一致：充能球间隔");
         CheckClose(rules.Pole.ElectricBallDamage, defaults.Pole.ElectricBallDamage, "默认规则与配置一致：电球伤害");
+    }
+
+    // ------------------------------------------------------------------
+    // 27. 黄金轨迹：固定阵容 + 固定随机，900 步后的状态摘要必须不变
+    //     （抽接触层/运动判断前后都跑这条；任何结算顺序或数值变化都会让它失败）
+    // ------------------------------------------------------------------
+
+    private static void RunGoldenTraceTests()
+    {
+        string? configPath = FindConfigPath();
+        if (configPath is null)
+        {
+            _failures.Add("找不到 godot/assets/data/config.json，无法验证黄金轨迹");
+            return;
+        }
+
+        string dataDir = Path.GetDirectoryName(configPath)!;
+        GameDataResult gameData = GameDataLoader.LoadFromFiles(
+            configPath,
+            Path.Combine(dataDir, "技能配置.txt"),
+            Path.Combine(dataDir, "技能说明配置.txt"));
+        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
+
+        BattleWorld world = BuildGoldenWorld(rules);
+        string digest = GoldenDigest(world, 900);
+        CheckTrue(
+            digest == "4B0BF268AB7CD0D1",
+            $"黄金轨迹摘要不变（实际 {digest}；接触/运动层重构后必须与原值一致）");
+    }
+
+    /// <summary>
+    /// 固定阵容：覆盖方-方、圆-圆、方-圆接触，冰冻/烧伤/碰撞技能/闪避/减伤/绳子/死亡。
+    /// 不使用 StartBattle 的随机方向，而是覆盖成固定速度，保证轨迹可复现。
+    /// </summary>
+    private static BattleWorld BuildGoldenWorld(BattleRules rules)
+    {
+        var world = new BattleWorld
+        {
+            Rules = rules,
+            Random = new FixedRandomSource(0.5, 0.25, 0.75, 0.4, 0.6, 0.1, 0.9, 0.3),
+        };
+
+        BallState a1 = GoldenBall(world, "block_1", "金A1", 100, 270, "A", circle: false, skills: "apply_freeze");
+        BallState b1 = GoldenBall(world, "block_1", "金B1", 430, 270, "B", circle: false, skills: "dodge_charge");
+        BallState a2 = GoldenBall(world, "block_1", "金A2", 250, 120, "A", circle: true, skills: "apply_burn");
+        BallState b2 = GoldenBall(world, "block_1", "金B2", 250, 430, "B", circle: true, skills: "plant_fire");
+        BallState c1 = GoldenBall(world, "block_1", "金C1", 650, 270, "C", circle: false);
+
+        b1.EffectIds.Add("flame_resist"); // 覆盖减伤乘区
+        a2.Hp = 300;
+        a2.MaxHp = 300;
+        b2.Hp = 300;
+        b2.MaxHp = 300;
+
+        RopeSystem.CreateRope(world, "default_rope_0", a1, a2); // 同队绳子：覆盖拉伸/断裂
+
+        world.StartBattle(); // 置 Started 并消耗固定序列的初始方向随机数
+        a1.Vx = 200;
+        a1.Vy = 0;
+        b1.Vx = -180;
+        b1.Vy = 10;
+        a2.Vx = 30;
+        a2.Vy = 160;
+        b2.Vx = -20;
+        b2.Vy = -150;
+        c1.Vx = -160;
+        c1.Vy = 20;
+        return world;
+    }
+
+    private static BallState GoldenBall(
+        BattleWorld world,
+        string blockId,
+        string name,
+        double x,
+        double y,
+        string team,
+        bool circle,
+        params string[] skills)
+    {
+        var ball = new BallState(blockId, x, y, circle ? 25 : 50, 100, 200, circle)
+        {
+            Name = name,
+            Team = team,
+            Hp = 600,
+            MaxHp = 600,
+            Attack = 30,
+            Defense = 2,
+        };
+        ball.SkillIds.AddRange(skills);
+        world.Balls.Add(ball);
+        return ball;
+    }
+
+    private static string GoldenDigest(BattleWorld world, int steps)
+    {
+        ulong hash = 14695981039346656037UL;
+        for (int step = 0; step < steps; step++)
+        {
+            world.Step(BattleWorld.FixedDt);
+            MixWorld(world, ref hash);
+        }
+
+        return hash.ToString("X16");
+    }
+
+    private static void MixWorld(BattleWorld world, ref ulong hash)
+    {
+        MixInt(ref hash, world.Balls.Count);
+        foreach (BallState ball in world.Balls)
+        {
+            MixDouble(ref hash, ball.X);
+            MixDouble(ref hash, ball.Y);
+            MixDouble(ref hash, ball.Vx);
+            MixDouble(ref hash, ball.Vy);
+            MixDouble(ref hash, ball.Hp);
+            MixDouble(ref hash, ball.Shield);
+            MixDouble(ref hash, ball.Attack);
+            MixDouble(ref hash, ball.Defense);
+            MixDouble(ref hash, ball.SpeedBonusLeft);
+            MixInt(ref hash, ball.IsCircle ? 1 : 0);
+            MixInt(ref hash, ball.IsAlive ? 1 : 0);
+            MixInt(ref hash, ball.ChargeCount);
+            MixInt(ref hash, ball.ChargeDodgeTimes);
+            MixInt(ref hash, ball.FlameUpgradeLevel);
+            MixInt(ref hash, ball.Statuses.Count);
+            foreach (KeyValuePair<string, StatusInstance> status in ball.Statuses.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                MixString(ref hash, status.Key);
+                MixDouble(ref hash, status.Value.TimeLeft);
+            }
+        }
+
+        MixInt(ref hash, world.Ropes.Count);
+        MixInt(ref hash, world.ChargeBalls.Count);
+        MixInt(ref hash, world.ElectricBalls.Count);
+        MixInt(ref hash, world.FireZones.Count);
+        MixInt(ref hash, world.StallNudgeCount);
+        MixInt(ref hash, world.SameLineNudgeCount);
+        MixInt(ref hash, world.Victory is null ? 0 : 1);
+    }
+
+    private static void MixInt(ref ulong hash, int value)
+    {
+        unchecked
+        {
+            hash ^= (uint)value;
+            hash *= 1099511628211UL;
+        }
+    }
+
+    private static void MixDouble(ref ulong hash, double value)
+    {
+        unchecked
+        {
+            hash ^= (ulong)BitConverter.DoubleToInt64Bits(value);
+            hash *= 1099511628211UL;
+        }
+    }
+
+    private static void MixString(ref ulong hash, string value)
+    {
+        unchecked
+        {
+            foreach (char ch in value)
+            {
+                hash ^= ch;
+                hash *= 1099511628211UL;
+            }
+        }
     }
 
     // ------------------------------------------------------------------

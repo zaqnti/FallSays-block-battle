@@ -63,6 +63,12 @@ public sealed class BattleWorld
     /// </summary>
     public int? Seed { get; init; }
 
+    /// <summary>
+    /// “判断运动”策略：接触层发现接触后，由它决定要不要推开/换速。
+    /// 默认实现与旧版碰撞公式逐位一致；以后“只接触、不运动”的机制可换别的策略。
+    /// </summary>
+    public IMotionPolicy MotionPolicy { get; init; } = new StandardCollisionPolicy();
+
     /// <summary>战斗规则参数（伤害倍率、闪避、减伤等）；默认值与 config.py 出厂值一致。</summary>
     public BattleRules Rules { get; init; } = BattleRules.CreateDefault();
 
@@ -725,9 +731,8 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 检查并处理两个方块的碰撞。
-    /// 正方形对正方形：按 x/y 重叠量较小的一轴推开，再按质量弹性交换该轴速度。
-    /// 任一方是圆形：按圆心距离推开，再按法线方向弹性交换速度。
+    /// 检查并处理两个方块的碰撞。接触层只负责发现接触并拍下碰撞前信息；
+    /// “判断运动”（默认标准推开/换速）由 <see cref="MotionPolicy"/> 决定并执行；
     /// 本轮“刚撞上”（上一步没叠着）时，再结算碰撞伤害与冰冻被撞反弹。
     /// </summary>
     private void ResolvePairCollision(BallState a, BallState b)
@@ -741,21 +746,23 @@ public sealed class BattleWorld
             return;
         }
 
-        // 碰撞前的速度：伤害公式要按“撞上之前”的朝向判断正面 / 背面，
-        // 所以必须在推开、弹性换速之前记下来。
-        double aVx0 = a.Vx;
-        double aVy0 = a.Vy;
-        double bVx0 = b.Vx;
-        double bVy0 = b.Vy;
+        // 接触检测：只读位置/尺寸，同时把“撞上之前”的速度拍进事件（伤害公式要用）。
+        ContactEvent contact = ContactSystem.Detect(a, b);
+        bool collidingNow = contact.HasContact;
 
-        bool collidingNow = (!a.IsCircle && !b.IsCircle)
-            ? ResolveSquareSquare(a, b)
-            : ResolveCircleCircle(a, b);
+        if (collidingNow)
+        {
+            MotionKind motion = MotionPolicy.Decide(in contact);
+            if (motion != MotionKind.None)
+            {
+                MotionPolicy.Apply(a, b, in contact, motion);
+            }
+        }
 
         bool wasColliding = _colliding.TryGetValue(pairKey, out bool previous) && previous;
         if (collidingNow && !wasColliding)
         {
-            HandleNewContact(a, b, aVx0, aVy0, bVx0, bVy0);
+            HandleNewContact(a, b, contact.PreVxA, contact.PreVyA, contact.PreVxB, contact.PreVyB);
         }
 
         _colliding[pairKey] = collidingNow;
@@ -968,115 +975,6 @@ public sealed class BattleWorld
         };
 
         return DamageSystem.ApplyDamageToBall(this, target, collideDamage, context);
-    }
-
-    /// <summary>正方形对正方形的碰撞：返回这一步是否叠在一起。</summary>
-    private static bool ResolveSquareSquare(BallState a, BallState b)
-    {
-        double aLeft = a.X;
-        double aRight = a.X + a.HitboxWidth;
-        double aTop = a.Y;
-        double aBottom = a.Y + a.HitboxHeight;
-        double bLeft = b.X;
-        double bRight = b.X + b.HitboxWidth;
-        double bTop = b.Y;
-        double bBottom = b.Y + b.HitboxHeight;
-
-        // 两个正方形在 x / y 方向的重叠长度；任一方向不重叠就不算碰撞。
-        double overlapX = Math.Min(aRight, bRight) - Math.Max(aLeft, bLeft);
-        double overlapY = Math.Min(aBottom, bBottom) - Math.Max(aTop, bTop);
-        if (overlapX <= 0 || overlapY <= 0)
-        {
-            return false;
-        }
-
-        double massA = a.Mass;
-        double massB = b.Mass;
-
-        if (overlapX < overlapY)
-        {
-            // 横向重叠更小：沿 x 轴各推开一半，再按质量弹性交换 vx。
-            if (a.X < b.X)
-            {
-                a.X -= overlapX / 2.0;
-                b.X += overlapX / 2.0;
-            }
-            else
-            {
-                a.X += overlapX / 2.0;
-                b.X -= overlapX / 2.0;
-            }
-
-            double va = a.Vx;
-            double vb = b.Vx;
-            a.Vx = ((massA - massB) * va + 2.0 * massB * vb) / (massA + massB);
-            b.Vx = ((massB - massA) * vb + 2.0 * massA * va) / (massA + massB);
-        }
-        else
-        {
-            // 纵向重叠更小（或相等）：沿 y 轴各推开一半，再按质量弹性交换 vy。
-            if (a.Y < b.Y)
-            {
-                a.Y -= overlapY / 2.0;
-                b.Y += overlapY / 2.0;
-            }
-            else
-            {
-                a.Y += overlapY / 2.0;
-                b.Y -= overlapY / 2.0;
-            }
-
-            double va = a.Vy;
-            double vb = b.Vy;
-            a.Vy = ((massA - massB) * va + 2.0 * massB * vb) / (massA + massB);
-            b.Vy = ((massB - massA) * vb + 2.0 * massA * va) / (massA + massB);
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// 圆形参与时的碰撞（圆形对圆形、圆形对正方形都按圆处理：用圆心距判断）。
-    /// 返回这一步是否叠在一起。
-    /// </summary>
-    private static bool ResolveCircleCircle(BallState a, BallState b)
-    {
-        double radiusA = a.HitboxWidth / 2.0;
-        double radiusB = b.HitboxWidth / 2.0;
-        double dx = b.CenterX - a.CenterX;
-        double dy = b.CenterY - a.CenterY;
-        double distance = Math.Sqrt(dx * dx + dy * dy);
-        double minDistance = radiusA + radiusB;
-
-        // 距离够远（没碰上）或两个圆心完全重合（没法算方向）都跳过。
-        if (distance >= minDistance || distance <= 0.000001)
-        {
-            return false;
-        }
-
-        // 沿圆心连线方向各推开一半，直到刚好不重叠。
-        double push = (minDistance - distance) / 2.0;
-        double nx = dx / distance;
-        double ny = dy / distance;
-        a.X -= nx * push;
-        a.Y -= ny * push;
-        b.X += nx * push;
-        b.Y += ny * push;
-
-        // 速度在法线方向上的分量按质量弹性交换，切线分量不变。
-        double massA = a.Mass;
-        double massB = b.Mass;
-        double aNormal = a.Vx * nx + a.Vy * ny;
-        double bNormal = b.Vx * nx + b.Vy * ny;
-        double aNormalNew = ((massA - massB) * aNormal + 2.0 * massB * bNormal) / (massA + massB);
-        double bNormalNew = ((massB - massA) * bNormal + 2.0 * massA * aNormal) / (massA + massB);
-
-        a.Vx += (aNormalNew - aNormal) * nx;
-        a.Vy += (aNormalNew - aNormal) * ny;
-        b.Vx += (bNormalNew - bNormal) * nx;
-        b.Vy += (bNormalNew - bNormal) * ny;
-
-        return true;
     }
 
     /// <summary>
