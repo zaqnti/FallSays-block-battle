@@ -540,7 +540,8 @@ public partial class EditorScreen : Control
         }
         else
         {
-            ball.Team = team;
+            // 导线链一起换阵营（对应 Python set_ball_team：改一个方块，全链同步）。
+            RopeSystem.SetTeam(_world, ball, team);
         }
 
         // 编队结果写回参战名单，否则下一次重建预览世界时会被旧数据覆盖。
@@ -549,7 +550,16 @@ public partial class EditorScreen : Control
             return false;
         }
 
-        entry.Team = team;
+        // 导线链同步可能改了链上其它方块：把世界里所有方块的阵营都写回对应名单行，
+        // 否则重建预览时会回到旧阵营，又出现跨阵营导线。
+        foreach ((BallState worldBall, RosterEntry worldEntry) in _ballEntries)
+        {
+            if (!string.Equals(worldBall.Team, worldEntry.Team, StringComparison.Ordinal))
+            {
+                worldEntry.Team = worldBall.Team;
+            }
+        }
+
         RebuildWorld();
         QueueRedraw();
         GameLog.Write(team is null ? $"编队：{ballName} 离开队伍" : $"编队：{ballName} 加入 {team} 队");

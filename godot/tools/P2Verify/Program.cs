@@ -1671,6 +1671,28 @@ internal static class Program
         CheckClose(sp.WireDistances[sn2], 3, "sp 到 sn2 导线距离 3");
         CheckTrue(PoleSystem.CanAutoConnectPoles(shortcutWorld, sp, sn2), "同集团距离 3 允许抄近路");
 
+        // 自动连线必须同阵营：相邻但阵营不同的电极不能连，同阵营仍能连。
+        var teamWireWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
+        BallState teamPosA = Square("block_positive", 100, 300);
+        teamPosA.Charge = 2;
+        teamPosA.Team = "A";
+        BallState teamNegA = Square("block_negative", 300, 300);
+        teamNegA.Charge = -1;
+        teamNegA.Team = "A";
+        BallState teamPosB = Square("block_positive", 300, 450);
+        teamPosB.Charge = 2;
+        teamPosB.Team = "B";
+        BallState teamNegB = Square("block_negative", 100, 450);
+        teamNegB.Charge = -1;
+        teamNegB.Team = "B";
+        teamWireWorld.Balls.AddRange(new[] { teamPosA, teamNegA, teamPosB, teamNegB });
+        PoleSystem.AutoConnectElectrodeWires(teamWireWorld);
+        CheckTrue(PoleSystem.HasWire(teamWireWorld, teamPosA, teamNegA), "自动连线：同阵营正负极会连");
+        CheckTrue(!PoleSystem.HasWire(teamWireWorld, teamPosA, teamNegB), "自动连线：不同阵营的电极不会连");
+        CheckTrue(!PoleSystem.CanAutoConnectPoles(teamWireWorld, teamPosA, teamNegB), "自动连线规则：不同阵营直接拒绝");
+        PoleSystem.ApplyTeamToElectrodePair(teamWireWorld, teamPosA, "C");
+        CheckTrue(teamPosA.Team == "C" && teamNegA.Team == "C", "改电极阵营时整条导线链一起换阵营");
+
         // 阵营数量增幅：正极 6 个 → 生命上限 +75；负极 3 个 → +60；只触发一次。
         var milestoneWorld = new BattleWorld { Rules = rules, Random = new FixedRandomSource(0.0) };
         for (int i = 0; i < 6; i++)

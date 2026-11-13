@@ -588,11 +588,26 @@ public partial class Main : Node2D
                                 && editor.DebugAssignFirstBallTeam(null)
                                 && _session.Roster[0].Team is null;
 
+            // 名单改电极阵营：沿导线把整条链的名单行一起改（否则重建预览后会出现跨阵营导线）。
+            List<RosterEntry> savedRoster2 = new(_session.Roster);
+            List<(string ropeId, string nameA, string nameB)> savedRopes = new(_session.DefaultRopes);
+            _session.Roster.Clear();
+            _session.DefaultRopes.Clear();
+            _session.Roster.Add(new RosterEntry { DisplayName = "电极同步1", X = 100, Y = 400, BlockId = "block_electrode", Team = "A" });
+            _session.Roster.Add(new RosterEntry { DisplayName = "电极同步2", X = 300, Y = 400, BlockId = "block_electrode", Team = "A" });
+            _session.DefaultRopes.Add(("wire", "电极同步1正极", "电极同步2负极"));
+            _session.SyncRosterWireTeam("电极同步1", "B");
+            bool wireTeamOk = _session.Roster.All(entry => entry.Team == "B");
+            _session.Roster.Clear();
+            _session.Roster.AddRange(savedRoster2);
+            _session.DefaultRopes.Clear();
+            _session.DefaultRopes.AddRange(savedRopes);
+
             GD.Print(
                 $"[EDITOR] 名单行编辑：加一行/改队伍C/改方块ice = {added}，删除后恢复 = {removed}，" +
                 $"默认绳子仍有效 = {ropesOk}，绳子规则 = {ropeRulesOk}，绳子模式 = {ropeModeOk}，空名单拦截 = {rosterGuardOk}，" +
-                $"快捷键编队 = {teamAssignOk}");
-            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk && rosterGuardOk && teamAssignOk ? 0 : 1);
+                $"快捷键编队 = {teamAssignOk}，导线链阵营同步 = {wireTeamOk}");
+            GetTree().Quit(added && removed && ropesOk && ropeRulesOk && ropeModeOk && rosterGuardOk && teamAssignOk && wireTeamOk ? 0 : 1);
         }
         catch (Exception error)
         {

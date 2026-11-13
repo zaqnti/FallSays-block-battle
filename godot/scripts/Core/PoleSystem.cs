@@ -74,7 +74,10 @@ public static class PoleSystem
         return (positive, negative);
     }
 
-    /// <summary>编队用一个电极对时，两个极一起进 / 出阵营（对应 apply_team_to_electrode_pair）。</summary>
+    /// <summary>
+    /// 编队用一个电极对时，两个极一起进 / 出阵营（对应 apply_team_to_electrode_pair）。
+    /// 与 Python 的 set_ball_team 一致：整条导线链一起换阵营，避免链上留下跨阵营导线。
+    /// </summary>
     public static void ApplyTeamToElectrodePair(BattleWorld world, BallState ball, string? team)
     {
         string? target = team ?? ball.ElectrodeFaction;
@@ -82,9 +85,12 @@ public static class PoleSystem
         ball.Team = target;
         if (ball.ElectrodePartner is not null && world.Balls.Contains(ball.ElectrodePartner))
         {
+            changed |= ball.ElectrodePartner.Team != target;
             ball.ElectrodePartner.Team = target;
         }
 
+        // 导线链全链同步（等价 Python set_ball_team → sync_team_along_wires）。
+        RopeSystem.SyncTeamAlongWires(world, ball);
         RopeSystem.UpdateConnectionDistances(world);
         if (changed)
         {
@@ -114,6 +120,12 @@ public static class PoleSystem
                 continue;
             }
 
+            // 一对电极必须同阵营；数据异常时宁可不连，也不能补出一条跨阵营导线。
+            if (!string.Equals(ball.Team, ball.ElectrodePartner.Team, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             if (!HasWire(world, ball, ball.ElectrodePartner))
             {
                 world.CreateRope("wire", ball, ball.ElectrodePartner);
@@ -137,6 +149,12 @@ public static class PoleSystem
             {
                 BallState a = poles[i];
                 BallState b = poles[j];
+                // 自动连线只发生在同阵营电极之间（与 Python 原版一致；两端的 Team 在第①步已过滤为非空）。
+                if (!string.Equals(a.Team, b.Team, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 if (HasWire(world, a, b))
                 {
                     continue;
@@ -170,6 +188,14 @@ public static class PoleSystem
     {
         PoleRules rules = world.Rules.Pole;
         if (!a.IsPoleBlock || !b.IsPoleBlock)
+        {
+            return false;
+        }
+
+        // 自动连线的首要前提是两个电极同阵营（Python 原版在调用处过滤；这里再兜一层，
+        // 避免以后新增调用点又忘了过滤，接出跨阵营导线）。
+        if (a.Team is not null && b.Team is not null &&
+            !string.Equals(a.Team, b.Team, StringComparison.Ordinal))
         {
             return false;
         }

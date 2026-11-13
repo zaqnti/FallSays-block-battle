@@ -182,6 +182,104 @@ public sealed class GameSession
         DefaultRopes.Add(("default_rope_1", "普通方块B1", "普通方块B2"));
     }
 
+    /// <summary>
+    /// 名单里改某个方块的阵营时，沿“导线”把同一导线链上的名单行一起改掉
+    /// （对应 Python 的 sync_team_along_wires：只有 wire 会传递阵营，普通绳子不传递）。
+    /// 电极方块在名单里只有父级一行，导线端点名字是“父级名 + 正极/负极”，
+    /// 所以这里找不到同名行时会去掉“正极/负极”后缀再匹配一次。
+    /// </summary>
+    public void SyncRosterWireTeam(string ballName, string? team)
+    {
+        if (string.IsNullOrEmpty(ballName))
+        {
+            return;
+        }
+
+        var visited = new HashSet<string>(StringComparer.Ordinal) { ballName };
+        var queue = new Queue<string>();
+        queue.Enqueue(ballName);
+
+        // 电极方块在名单里是父级名，导线两端是“父级名 + 正极/负极”：
+        // 把两个极的名字也作为起点，才能沿着导线走到链上的其它名单行。
+        foreach (string suffix in new[] { "正极", "负极" })
+        {
+            string poleName = ballName + suffix;
+            if (visited.Add(poleName))
+            {
+                queue.Enqueue(poleName);
+            }
+        }
+
+        var affected = new List<RosterEntry>();
+
+        while (queue.Count > 0)
+        {
+            string current = queue.Dequeue();
+            RosterEntry? entry = FindRosterEntryByWireName(current);
+            if (entry is not null && !affected.Contains(entry))
+            {
+                affected.Add(entry);
+            }
+
+            foreach ((string ropeId, string nameA, string nameB) in DefaultRopes)
+            {
+                if (!string.Equals(ropeId, "wire", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string? other = null;
+                if (string.Equals(nameA, current, StringComparison.Ordinal))
+                {
+                    other = nameB;
+                }
+                else if (string.Equals(nameB, current, StringComparison.Ordinal))
+                {
+                    other = nameA;
+                }
+
+                if (other is not null && visited.Add(other))
+                {
+                    queue.Enqueue(other);
+                }
+            }
+        }
+
+        foreach (RosterEntry entry in affected)
+        {
+            entry.Team = team;
+        }
+    }
+
+    /// <summary>按“导线端点名字”找名单行：先找同名行，再按电极正/负极去掉后缀找父级行。</summary>
+    private RosterEntry? FindRosterEntryByWireName(string ballName)
+    {
+        foreach (RosterEntry entry in Roster)
+        {
+            if (string.Equals(entry.DisplayName, ballName, StringComparison.Ordinal))
+            {
+                return entry;
+            }
+        }
+
+        foreach (string suffix in new[] { "正极", "负极" })
+        {
+            if (ballName.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                string parentName = ballName[..^suffix.Length];
+                foreach (RosterEntry entry in Roster)
+                {
+                    if (string.Equals(entry.DisplayName, parentName, StringComparison.Ordinal))
+                    {
+                        return entry;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // 金币
     // ------------------------------------------------------------------

@@ -156,6 +156,8 @@ public partial class RosterEditor : Panel
             teamOption.ItemSelected += selected =>
             {
                 entry.Team = teams[(int)selected] == "无" ? null : teams[(int)selected];
+                // 导线链全链同步：只改一行会把同一条导线上的电极/方块留在旧阵营，接出跨阵营导线。
+                _session.SyncRosterWireTeam(entry.DisplayName, entry.Team);
                 _changed?.Invoke();
             };
             _grid.AddChild(teamOption);
@@ -287,7 +289,9 @@ public partial class RosterEditor : Panel
     {
         if (index >= 0 && index < _session.Roster.Count)
         {
-            _session.Roster[index].Team = team;
+            RosterEntry entry = _session.Roster[index];
+            entry.Team = team;
+            _session.SyncRosterWireTeam(entry.DisplayName, team);
             _changed?.Invoke();
         }
     }
