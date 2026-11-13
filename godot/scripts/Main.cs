@@ -15,6 +15,7 @@ using Godot;
 ///   · --arena-demo            赌斗场自动演示：自动押注、自动开打、跑完 3 场结算后退出 0/1；
 ///   · --editor-demo           无头自测编辑器名单（增删改、默认绳子一致性）后退出 0/1；
 ///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）；
+///     --battle 加 --preview 截“未开始的对战预览”，加 --scroll / --status / --select 截对应场景；
 ///   · --seed 整数             给本次运行指定随机种子（可与上面任一模式组合，用于复现/固定截图）。
 /// </summary>
 public partial class Main : Node2D
@@ -105,7 +106,12 @@ public partial class Main : Node2D
             _shotFrames = 0;
             if (HasArg(args, "--battle"))
             {
-                if (HasArg(args, "--scroll"))
+                if (HasArg(args, "--preview"))
+                {
+                    // 截图验收：“自定义模式 → 编辑器返回”的未开始对战预览（此时暂停按钮应为灰色不可点）。
+                    ShowBattle(_session.CreateBattleFromRoster(startImmediately: false), autoStart: false);
+                }
+                else if (HasArg(args, "--scroll"))
                 {
                     // 截图验收：多放几块方块，验证侧边栏滚动条
                     BattleWorld demoWorld = BuildSidebarDemoWorld(seed);

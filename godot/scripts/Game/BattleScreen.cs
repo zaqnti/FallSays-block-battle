@@ -318,6 +318,15 @@ public partial class BattleScreen : Control
         }
     }
 
+    /// <summary>结局文字是否已经出现（赛场完全定格）。</summary>
+    private bool EndingShown => _world is not null && _world.Victory is not null && _victoryElapsed >= VictoryDelay;
+
+    /// <summary>
+    /// 暂停按钮现在能不能点（Python 原版规则）：已点「开始游戏」、且结局文字还没出现时才可点；
+    /// 开局前、彻底打完后按钮都是灰色不可点，点了没反应。
+    /// </summary>
+    private bool PauseButtonEnabled => _started && !EndingShown;
+
     private void UpdateHover()
     {
         Vector2 mouse = GetLocalMousePosition();
@@ -326,7 +335,7 @@ public partial class BattleScreen : Control
         {
             hover = HoverTarget.Start;
         }
-        else if (_pauseRect.HasPoint(mouse))
+        else if (PauseButtonEnabled && _pauseRect.HasPoint(mouse))
         {
             hover = HoverTarget.Pause;
         }
@@ -368,7 +377,7 @@ public partial class BattleScreen : Control
         {
             StartBattle();
         }
-        else if (_pauseRect.HasPoint(point))
+        else if (PauseButtonEnabled && _pauseRect.HasPoint(point))
         {
             _paused = !_paused;
         }
@@ -545,8 +554,8 @@ public partial class BattleScreen : Control
         // 面板灰色底
         DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
 
-        // 暂停 / 主界面
-        UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, active: _paused);
+        // 暂停 / 主界面（开局前和打完后暂停按钮灰色不可点，与 Python 原版一致）
+        UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, enabled: PauseButtonEnabled, active: _paused);
         UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _hover == HoverTarget.Home);
 
         // 记录本次作战（战斗开始后出现；已记录时变成“标记当前时刻”）
