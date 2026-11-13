@@ -131,42 +131,20 @@ theme_override_styles/normal = SubResource("StyleBoxFlat_entry_normal")
 theme_override_styles/hover = SubResource("StyleBoxFlat_entry_hover")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_entry_normal")
 
-[node name="EntryChar1" type="Label" parent="EntryPage"]
-layout_mode = 0
-offset_left = 450.0
-offset_top = 345.0
-offset_right = 610.0
-offset_bottom = 405.0
+[node name="EntryText" type="Label" parent="EntryPage/EntryButton"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -2.0
+offset_bottom = -2.0
+grow_horizontal = 2
+grow_vertical = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_constants/line_spacing = 30
 theme_override_font_sizes/font_size = 46
-text = "初"
-horizontal_alignment = 1
-vertical_alignment = 1
-
-[node name="EntryChar2" type="Label" parent="EntryPage"]
-layout_mode = 0
-offset_left = 450.0
-offset_top = 437.0
-offset_right = 610.0
-offset_bottom = 497.0
-mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
-theme_override_font_sizes/font_size = 46
-text = "级"
-horizontal_alignment = 1
-vertical_alignment = 1
-
-[node name="EntryChar3" type="Label" parent="EntryPage"]
-layout_mode = 0
-offset_left = 450.0
-offset_top = 529.0
-offset_right = 610.0
-offset_bottom = 589.0
-mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
-theme_override_font_sizes/font_size = 46
-text = "场"
+text = "初\n级\n场"
 horizontal_alignment = 1
 vertical_alignment = 1
 
