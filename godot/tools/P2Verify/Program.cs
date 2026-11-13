@@ -51,6 +51,7 @@ internal static class Program
         RunVictoryTests();
         RunPoleConfigTests();
         RunGoldenTraceTests();
+        RunContactRuleOrderTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -2026,6 +2027,30 @@ internal static class Program
         CheckTrue(
             digest == "4B0BF268AB7CD0D1",
             $"黄金轨迹摘要不变（实际 {digest}；接触/运动层重构后必须与原值一致）");
+    }
+
+    /// <summary>
+    /// 接触规则登记表：启动时按优先级排好，顺序不能依赖代码书写位置。
+    /// 这条断言把“实际执行顺序”钉死；以后调优先级会在这里看到变化，提醒同步改预期。
+    /// </summary>
+    private static void RunContactRuleOrderTests()
+    {
+        string actual = string.Join(",", ContactRuleRegistry.Rules.Select(rule => $"{rule.Priority}:{rule.Id}"));
+        const string expected =
+            "10:stall_same_line,20:record_contact,30:self_burn,40:frozen_knockback," +
+            "50:same_team_mutual_burn,70:collision_damage,80:extend_freeze," +
+            "90:builtin_collision_skill,100:generic_collision_trigger";
+        CheckTrue(actual == expected, $"接触规则按优先级自动排序（实际 {actual}）");
+
+        int previous = int.MinValue;
+        bool ascending = true;
+        foreach (IContactRule rule in ContactRuleRegistry.Rules)
+        {
+            ascending &= rule.Priority >= previous;
+            previous = rule.Priority;
+        }
+
+        CheckTrue(ascending, "接触规则优先级单调不减");
     }
 
     /// <summary>
