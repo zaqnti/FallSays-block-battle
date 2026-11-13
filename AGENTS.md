@@ -13,6 +13,7 @@
 - 主界面的“赌斗场”按钮进入“赌斗场入场”，再点“初级场”进入准备页，点“开始赌斗”才生成第 1 场阵容、进入赌斗场对战：每场按“价格”随机生成左右两边阵容，共 3 场；生成后先押注（x 金币、左右“就你了”、顶部红线倒计时），选边后红线仍继续走，点“开始对赌”可提前开打、不点则到点自动开打；战斗阶段保留暂停。押对 +x、押错 -x，面板底部显示“本场累计金币”，三场结束统一结算。方块和绳子都有 `price`，规则见 `机制约定/赌斗场.md`。
 - 金币数量存在**游戏外文件夹**的 `coins.txt`（启动时读取）；主界面右上角显示金币数字 + 金币图标。赌斗场三场结束后统一结算加减金币，初级场结算有“初级保护”（金币 ≤0 不扣、会扣成负数时只扣到 0），结算只走 `ArenaScreen.FinishArena()` → `GameSession.AddCoins()` / `SaveCoins()`。
 - 当前开发版本 v1.3（Godot 版）。对战单位是**方块**；Godot 代码标识符一律用英文（`BallState`、`BattleWorld` 等），数据字段名（`"技能"`、`"特殊效果"`）与玩家文字用中文。
+- **替身**：方块可以“退场但不算死亡”并召唤替身继续打，替身状态决定本体复活还是判死亡；数据写 `config.json` 的 `effects`（`template: "substitute"`），判定细节见 `机制约定/战斗与状态.md` 的「替身（substitute）」，唯一入口 `SubstituteSystem`。
 - 可调数值集中在 `godot/assets/data/config.json`（方块图鉴 / 常量 / 技能数据），技能配置在 `godot/assets/data/技能配置.txt`，技能说明在 `godot/assets/data/技能说明配置.txt`；**参数说明以对应文件与 `机制约定/` 为准**，文档不重复罗列数值。
 - 功能底线：能加新方块/新技能、能编辑参战名单与初始位置、能编 A/B/C/D 队（同队不互伤）、双击即可玩、启动脚本自带环境检查并在缺 Godot 时给中文提示。
 
@@ -71,6 +72,7 @@
 | 要做的事 | 先读 |
 | --- | --- |
 | 状态、冰冻/polarity、烧伤、火焰区、烈焰升级、绳子、碰撞、图鉴字段、参战名单 | `机制约定/战斗与状态.md` |
+| 替身（退场不算死亡、召唤替身、替身状态判复活/判死、替身阵营） | `机制约定/战斗与状态.md` 的“替身（substitute）” |
 | 写技能描述、判定掉血时，区分「攻击 / 失去生命 / 生命减少」和「被攻击 / 失去生命(时) / 生命减少(时)」 | `机制约定/战斗与状态.md` 的“伤害分类”“伤害类型”两节 |
 | 防御数值、护盾/防御/减伤的先后顺序 | `机制约定/战斗与状态.md` 的“防御（defense）约定” |
 | 给效果/技能/特殊效果/方块打 tag、按 tag 检索 | `机制约定/tag与标签.md` |
@@ -83,7 +85,7 @@
 | 战斗规则与数值计算在代码哪 | `godot/scripts/Core/`（`BattleWorld` / `DamageRules` / `StatusSystem` / `SkillEngine` / `RopeSystem` / `PoleSystem` / `ChargeSystem` / `ElectricBallSystem` / `FireZoneSystem`） |
 | 图鉴与文本配置怎么加载 | `godot/scripts/Domain/`（`ConfigData` / `GameDataLoader` / `BattleRulesFactory` / `SkillBuilder`） |
 | 界面、渲染、按钮与布局 | `godot/scripts/Game/`（`UiTheme` / `MainMenu` / `BattleScreen` / `BattleView` / `SidebarDrawer` / `EditorScreen` / `ArenaScreen` / `GameSession`） |
-| 规则断言与一键验收 | `godot/tools/P2Verify/`（335 条断言）；`tools/验收.py`（4 步） |
+| 规则断言与一键验收 | `godot/tools/P2Verify/`（419 条断言）；`tools/验收.py`（4 步） |
 | 玩家怎么玩、效果与规则（含数值） | `help.md` |
 | 改数值、开发版启动（制作者用，不随玩家包分发） | `游戏设置说明.md` |
 | 以前的改动、踩过的坑 | `往期更新日志/`（只作参考，不作规则） |
