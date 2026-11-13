@@ -53,6 +53,7 @@ internal static class Program
         RunGoldenTraceTests();
         RunContactRuleOrderTests();
         RunWallContactTests();
+        RunFireZoneContactTests();
         RunBattleEventTests();
 
         Console.WriteLine();
@@ -2092,6 +2093,50 @@ internal static class Program
         CheckTrue(
             bounceBall.X == area.Left && bounceBall.Vx == 100,
             $"墙运动策略：钉回左墙内侧并反弹 vx（实际 x={bounceBall.X}, vx={bounceBall.Vx}）");
+    }
+
+    /// <summary>
+    /// 火焰区接触：进入判定事件化之后，规则排序固定、刚进入的方块各发一次事件。
+    /// 烧伤是否叠加仍由原 RunFireZoneTests 覆盖。
+    /// </summary>
+    private static void RunFireZoneContactTests()
+    {
+        string actual = string.Join(",", FireZoneContactRuleRegistry.Rules.Select(rule => $"{rule.Priority}:{rule.Id}"));
+        CheckTrue(
+            actual == "10:apply_enter_burn",
+            $"火焰区接触规则按优先级自动排序（实际 {actual}）");
+
+        var world = new BattleWorld { Rules = BattleRules.CreateDefault(), Random = new FixedRandomSource(0.5) };
+        BallState caster = Square("block_1", 600, 300);
+        caster.Team = "A";
+        caster.SkillIds.Add("plant_fire");
+        world.Balls.Add(caster);
+
+        FireZoneState? zone = FireZoneSystem.Spawn(world, caster, 300, 300, fromWall: false);
+        if (zone is null)
+        {
+            _failures.Add("火焰区接触测试：种火生成火焰区失败");
+            return;
+        }
+
+        BallState enemy = Square("block_1", 295, 275);
+        enemy.Team = "B";
+        BallState ally = Square("block_1", 255, 275);
+        ally.Team = "A";
+        world.Balls.Add(enemy);
+        world.Balls.Add(ally);
+
+        var sink = new RecordingEventSink();
+        BattleEventBus.Subscribe(sink);
+        FireZoneSystem.Update(world, BattleWorld.FixedDt);
+        BattleEventBus.Unsubscribe(sink);
+
+        CheckTrue(
+            sink.Count == 2 &&
+            sink.Last.Kind == BattleEventKind.FireZoneEntered &&
+            ReferenceEquals(sink.Last.Zone, zone) &&
+            ReferenceEquals(sink.Last.Ball, ally),
+            $"火焰区进入事件：刚进入的方块各发一次（实际 {sink.Count} 条）");
     }
 
     /// <summary>

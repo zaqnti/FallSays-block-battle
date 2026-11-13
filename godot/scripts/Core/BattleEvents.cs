@@ -14,6 +14,9 @@ public enum BattleEventKind
 
     /// <summary>方块本步第一次贴上墙（角上可能同时贴两面）。</summary>
     WallContactStarted,
+
+    /// <summary>方块刚走进一片火焰区（站在里面不重复发）。</summary>
+    FireZoneEntered,
 }
 
 /// <summary>
@@ -46,6 +49,9 @@ public readonly struct BattleEvent
     /// <summary>接触点 y（墙接触事件用）。</summary>
     public double ContactY { get; init; }
 
+    /// <summary>刚走进去的火焰区（火焰区进入事件用）。</summary>
+    public FireZoneState? Zone { get; init; }
+
     /// <summary>构造一条“刚撞上”事件。</summary>
     public static BattleEvent ContactStarted(BallState a, BallState b, bool sameTeam)
     {
@@ -68,6 +74,17 @@ public readonly struct BattleEvent
             Wall = wall,
             ContactX = contactX,
             ContactY = contactY,
+        };
+    }
+
+    /// <summary>构造一条“方块刚走进火焰区”事件。</summary>
+    public static BattleEvent FireZoneEntered(BallState ball, FireZoneState zone)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.FireZoneEntered,
+            Ball = ball,
+            Zone = zone,
         };
     }
 }

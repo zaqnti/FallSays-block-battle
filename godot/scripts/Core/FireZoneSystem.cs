@@ -122,36 +122,25 @@ public static class FireZoneSystem
                 continue;
             }
 
-            var currentInside = new HashSet<BallState>();
-            foreach (BallState ball in world.Balls)
+            // 只检测：这一步有哪些活着的方块站在区内（按 Balls 正序，不改状态）。
+            List<BallState> currentInside = FireContactSystem.DetectInside(world, zone);
+
+            // 只有“刚走进来”的方块才发进入事件；站在里面不重复发。
+            // 叠不叠烧伤、同队是否豁免，由 FireZoneContactRuleRegistry 的规则决定。
+            foreach (BallState ball in currentInside)
             {
-                if (!ball.IsAlive)
-                {
-                    continue;
-                }
-
-                double dx = ball.CenterX - zone.CenterX;
-                double dy = ball.CenterY - zone.CenterY;
-                if (Math.Sqrt(dx * dx + dy * dy) > zone.Radius + ball.Radius)
-                {
-                    continue;
-                }
-
-                currentInside.Add(ball);
-
-                // 同阵营且没有【烧伤免疫】的方块不会被自己家的火焰点燃。
-                if (ball.Team is not null && ball.Team == zone.Team && !ball.HasEffect("immune_burn"))
-                {
-                    continue;
-                }
-
-                // 已经站在里面不重复叠；刚走进来才叠一次。
                 if (zone.Inside.Contains(ball))
                 {
                     continue;
                 }
 
-                StatusSystem.ApplyBurn(world, ball, zone.EnterBurnLevel, zone.EnterBurnStacks);
+                FireZoneContactEvent contact = new()
+                {
+                    Ball = ball,
+                    Zone = zone,
+                };
+                BattleEventBus.Emit(BattleEvent.FireZoneEntered(ball, zone));
+                FireZoneContactRuleRegistry.Handle(world, in contact);
             }
 
             zone.Inside.Clear();
