@@ -69,6 +69,12 @@ public sealed class BattleWorld
     /// </summary>
     public IMotionPolicy MotionPolicy { get; init; } = new StandardCollisionPolicy();
 
+    /// <summary>
+    /// 墙的“判断运动”策略：墙接触检测发现贴墙后，由它决定怎么钉位置/反弹。
+    /// 默认实现与旧版逐位一致；以后“只接触、不反弹”的墙可换别的策略。
+    /// </summary>
+    public IWallMotionPolicy WallMotionPolicy { get; init; } = new StandardWallBouncePolicy();
+
     /// <summary>战斗规则参数（伤害倍率、闪避、减伤等）；默认值与 config.py 出厂值一致。</summary>
     public BattleRules Rules { get; init; } = BattleRules.CreateDefault();
 
@@ -517,119 +523,41 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 移动一个方块并处理撞墙反弹。
-    /// 撞墙规则：撞到哪面墙就把那一侧坐标钉在墙内侧，速度取反；
-    /// 只要碰到任意一面墙就算“贴墙”。第一次贴上墙时调用偏转（防止正横/正竖来回）。
+    /// 移动一个方块并处理撞墙。
+    /// 顺序固定为：移动 → 接触检测 → 判断运动（默认钉位置/取反）→ 首次贴墙时发事件并跑墙规则。
+    /// “撞墙后要做什么”（偏转、种火、触发技能）不再写在这里，由 <see cref="WallContactRuleRegistry"/> 按优先级执行。
     /// </summary>
     private void UpdateMovementAndWalls(BallState ball, double dt)
     {
         ball.X += ball.Vx * dt;
         ball.Y += ball.Vy * dt;
 
-        // 碰撞箱边界（正方形和圆形都按“外接正方形”算，圆形中心在正方形中心）。
-        double left = ball.X;
-        double right = ball.X + ball.HitboxWidth;
-        double top = ball.Y;
-        double bottom = ball.Y + ball.HitboxHeight;
+        // 1) 只检测：碰没碰墙、碰点在哪（不改状态、不消耗随机数）。
+        WallContactEvent contact = WallContactSystem.Detect(ball, Area);
 
-        bool touching = false;
-        bool hitLeft = false;
-        bool hitRight = false;
-        bool hitTop = false;
-        bool hitBottom = false;
-
-        // 左墙：撞上就钉在 x = 活动范围.left，vx 取反。
-        if (left <= Area.Left)
+        // 2) 判断运动：默认策略把位置钉回墙内侧，并把对应方向的速度取反。
+        if (contact.HasContact)
         {
-            ball.X = Area.Left;
-            ball.Vx = -ball.Vx;
-            touching = true;
-            hitLeft = true;
-        }
-        // 右墙：撞上就钉在 x = 活动范围.right - 宽度，vx 取反。
-        else if (right >= Area.Right)
-        {
-            ball.X = Area.Right - ball.HitboxWidth;
-            ball.Vx = -ball.Vx;
-            touching = true;
-            hitRight = true;
+            WallMotionPolicy.Apply(ball, in contact);
         }
 
-        // 上墙：撞上就钉在 y = 活动范围.top，vy 取反。
-        if (top <= Area.Top)
-        {
-            ball.Y = Area.Top;
-            ball.Vy = -ball.Vy;
-            touching = true;
-            hitTop = true;
-        }
-        // 下墙：撞上就钉在 y = 活动范围.bottom - 高度，vy 取反。
-        else if (bottom >= Area.Bottom)
-        {
-            ball.Y = Area.Bottom - ball.HitboxHeight;
-            ball.Vy = -ball.Vy;
-            touching = true;
-            hitBottom = true;
-        }
-
-        // 只有“刚刚贴上墙”那一步才偏转 / 种火 / 触发“撞墙”技能，避免贴墙期间反复触发。
+        // 3) 只有“刚刚贴上墙”那一步才发事件 / 跑规则，避免贴墙期间反复触发。
         bool wasTouching = _wallTouching.TryGetValue(ball, out bool previous) && previous;
-        if (touching && !wasTouching)
+        if (contact.HasContact && !wasTouching)
         {
-            NudgeAxisAlignedDirection(ball);
-
-            // 接触点：撞到哪面墙就把圆心钉到墙边（对应 Python 版种火的圆心算法）。
-            double contactX = ball.CenterX;
-            double contactY = ball.CenterY;
-            if (hitLeft)
-            {
-                contactX = Area.Left;
-            }
-            else if (hitRight)
-            {
-                contactX = Area.Right;
-            }
-
-            if (hitTop)
-            {
-                contactY = Area.Top;
-            }
-            else if (hitBottom)
-            {
-                contactY = Area.Bottom;
-            }
-
-            // 种火技能：撞墙时在接触点种下一团更大的火焰区（P2-4c 火焰区系统）。
-            if (ball.HasSkill("plant_fire") &&
-                !StatusSystem.FrozenBlocksSkill(Rules, ball, "plant_fire"))
-            {
-                if (FireZoneSpawner is not null)
-                {
-                    FireZoneSpawner(ball, contactX, contactY, true);
-                }
-                else
-                {
-                    FireZoneSystem.Spawn(this, ball, contactX, contactY, fromWall: true);
-                }
-            }
-
-            // 通用技能的“撞墙”触发条件。
-            SkillEngine.RunGenericTrigger(
-                this,
-                ball,
-                "撞墙",
-                null,
-                new EffectContext { X = contactX, Y = contactY });
+            BattleEventBus.Emit(BattleEvent.WallContactStarted(
+                ball, contact.Sides, contact.ContactX, contact.ContactY));
+            WallContactRuleRegistry.Handle(this, in contact);
         }
 
-        _wallTouching[ball] = touching;
+        _wallTouching[ball] = contact.HasContact;
     }
 
     /// <summary>
     /// 正横/正竖方向防卡死：速度方向正好水平或垂直时，随机偏 0.5~2 度。
     /// 速度大小不变，只改方向。
     /// </summary>
-    private void NudgeAxisAlignedDirection(BallState ball)
+    internal void NudgeAxisAlignedDirection(BallState ball)
     {
         double speed = ball.Speed;
         if (speed <= 0.001)

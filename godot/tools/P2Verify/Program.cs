@@ -52,6 +52,7 @@ internal static class Program
         RunPoleConfigTests();
         RunGoldenTraceTests();
         RunContactRuleOrderTests();
+        RunWallContactTests();
         RunBattleEventTests();
 
         Console.WriteLine();
@@ -2052,6 +2053,45 @@ internal static class Program
         }
 
         CheckTrue(ascending, "接触规则优先级单调不减");
+    }
+
+    /// <summary>
+    /// 墙接触：检测只读、运动策略钉位置反弹、墙规则按优先级自动排序。
+    /// 这一组和黄金轨迹一起保证“抽墙接触层”没有改行为。
+    /// </summary>
+    private static void RunWallContactTests()
+    {
+        RectF area = BattleWorld.PlayArea;
+
+        var leftBall = new BallState("wall_left", area.Left - 2, 300, 40, 1, 100) { Name = "墙测甲" };
+        WallContactEvent left = WallContactSystem.Detect(leftBall, area);
+        CheckTrue(
+            left.HasContact &&
+            (left.Sides & WallSide.Left) != 0 &&
+            left.ContactX == area.Left &&
+            leftBall.X == area.Left - 2,
+            $"墙接触检测：撞左墙只报接触、不改位置（实际 sides={left.Sides}, x={leftBall.X}）");
+
+        var cornerBall = new BallState("wall_corner", area.Left - 2, area.Top - 2, 40, 1, 100) { Name = "墙测乙" };
+        WallContactEvent corner = WallContactSystem.Detect(cornerBall, area);
+        CheckTrue(
+            (corner.Sides & WallSide.Left) != 0 &&
+            (corner.Sides & WallSide.Top) != 0 &&
+            corner.ContactX == area.Left &&
+            corner.ContactY == area.Top,
+            $"墙接触检测：角上同时报两面墙与墙边接触点（实际 sides={corner.Sides}）");
+
+        string actual = string.Join(",", WallContactRuleRegistry.Rules.Select(rule => $"{rule.Priority}:{rule.Id}"));
+        CheckTrue(
+            actual == "10:nudge_axis,20:plant_fire,30:wall_trigger",
+            $"墙规则按优先级自动排序（实际 {actual}）");
+
+        var bounceBall = new BallState("wall_bounce", area.Left - 2, 300, 40, 1, 100) { Name = "墙测丙" };
+        bounceBall.Vx = -100;
+        new StandardWallBouncePolicy().Apply(bounceBall, in left);
+        CheckTrue(
+            bounceBall.X == area.Left && bounceBall.Vx == 100,
+            $"墙运动策略：钉回左墙内侧并反弹 vx（实际 x={bounceBall.X}, vx={bounceBall.Vx}）");
     }
 
     /// <summary>

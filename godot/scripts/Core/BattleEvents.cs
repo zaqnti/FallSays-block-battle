@@ -11,6 +11,9 @@ public enum BattleEventKind
 {
     /// <summary>两个方块本步第一次撞上（同一对方块连续贴着不会重复发）。</summary>
     ContactStarted,
+
+    /// <summary>方块本步第一次贴上墙（角上可能同时贴两面）。</summary>
+    WallContactStarted,
 }
 
 /// <summary>
@@ -31,6 +34,18 @@ public readonly struct BattleEvent
     /// <summary>本次接触是否发生在同一阵营之间。</summary>
     public bool SameTeam { get; init; }
 
+    /// <summary>事件里的方块（墙接触等单个方块的事件用）。</summary>
+    public BallState? Ball { get; init; }
+
+    /// <summary>贴到了哪几面墙（墙接触事件用；其它事件为 None）。</summary>
+    public WallSide Wall { get; init; }
+
+    /// <summary>接触点 x（墙接触事件用）。</summary>
+    public double ContactX { get; init; }
+
+    /// <summary>接触点 y（墙接触事件用）。</summary>
+    public double ContactY { get; init; }
+
     /// <summary>构造一条“刚撞上”事件。</summary>
     public static BattleEvent ContactStarted(BallState a, BallState b, bool sameTeam)
     {
@@ -40,6 +55,19 @@ public readonly struct BattleEvent
             A = a,
             B = b,
             SameTeam = sameTeam,
+        };
+    }
+
+    /// <summary>构造一条“方块刚贴上墙”事件。</summary>
+    public static BattleEvent WallContactStarted(BallState ball, WallSide wall, double contactX, double contactY)
+    {
+        return new BattleEvent
+        {
+            Kind = BattleEventKind.WallContactStarted,
+            Ball = ball,
+            Wall = wall,
+            ContactX = contactX,
+            ContactY = contactY,
         };
     }
 }
