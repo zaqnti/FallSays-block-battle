@@ -26,19 +26,31 @@ public partial class EditorScreen : Control
     private GameSession _session = null!;
     private BattleWorld _world = null!;
     private BattleView _view = null!;
+    // 图标/图鉴贴图与右侧名单栏的数据来自 config.json，场景编辑器里没法预先摆好，
+    // 所以分两层运行期绘制：_dynamic 画图鉴与侧边栏，_overlay 画拖拽幽灵和绳子选中框。
+    private DrawOverlay _dynamic = null!;
     private DrawOverlay _overlay = null!;
+
+    // 面板上的按钮和文字都是 CustomMode.tscn 里的真实节点（编辑器里能直接看到、改）。
+    private Button _backButton = null!;
+    private Button _homeButton = null!;
+    private Button _rosterButton = null!;
+    private Button _ropeButton = null!;
+    private Label _hintLabel = null!;
+    private Label _startLabel = null!;
+    private Label _emptyWarning = null!;
 
     private readonly List<string> _paletteBlockIds = new();
     private readonly List<Rect2> _paletteRects = new();
     private readonly Dictionary<BallState, RosterEntry> _ballEntries = new();
     private readonly Dictionary<string, BallState> _byName = new(StringComparer.Ordinal);
 
-    private Rect2 _backRect;
-    private Rect2 _homeRect;
     private Rect2 _startRect;
-    private Rect2 _rosterRect;
-    private Rect2 _ropeOpenRect;
     private RosterEditor? _rosterEditor;
+
+    // 缓存上一帧的界面状态，避免每帧重复设置节点属性（只在状态变化时刷新）。
+    private int _uiState = -1;
+    private bool _lastCanStart = true;
 
     // 绳子编辑器状态：绳子模式下，面板换成“选绳子→依次点两个方块”的界面。
     private readonly List<string> _ropeIds = new();
@@ -66,18 +78,34 @@ public partial class EditorScreen : Control
         Size = new Vector2((float)GameSession.WindowWidth, (float)GameSession.WindowHeight);
         MouseFilter = MouseFilterEnum.Stop;
 
-        _view = new BattleView();
-        AddChild(_view);
+        // 战场与面板按钮都来自场景文件 CustomMode.tscn；这里只接上数据与点击事件。
+        _view = GetNode<BattleView>("BattleView");
         _view.TextureProvider = ResolveTexture;
 
-        _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };
-        AddChild(_overlay);
-        _overlay.Position = Vector2.Zero;
+        _backButton = GetNode<Button>("BackButton");
+        _homeButton = GetNode<Button>("HomeButton");
+        _rosterButton = GetNode<Button>("RosterButton");
+        _ropeButton = GetNode<Button>("RopeButton");
+        _hintLabel = GetNode<Label>("HintLabel");
+        _startLabel = GetNode<Label>("StartLabel");
+        _emptyWarning = GetNode<Label>("EmptyWarning");
+        _backButton.Pressed += OnBackPressed;
+        _homeButton.Pressed += () => HomeRequested?.Invoke();
+        _rosterButton.Pressed += OpenRosterEditor;
+        _ropeButton.Pressed += OpenRopeMode;
 
         BuildPalette();
         BuildRopeTiles();
         BuildRects();
         RebuildWorld();
+
+        _dynamic = new DrawOverlay { DrawAction = DrawDynamicContent };
+        AddChild(_dynamic);
+        _dynamic.Position = Vector2.Zero;
+
+        _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };
+        AddChild(_overlay);
+        _overlay.Position = Vector2.Zero;
 
         // 参战名单行编辑器：盖在下方灰色面板上，默认隐藏；点「编辑名单」打开。
         _rosterEditor = new RosterEditor();
@@ -85,7 +113,7 @@ public partial class EditorScreen : Control
         _rosterEditor.Setup(_session, OnRosterChanged);
         _rosterEditor.Visible = false;
 
-        QueueRedraw();
+        RefreshSceneState();
     }
 
     /// <summary>名单被行编辑改过之后：按最新名单重建预览世界，并刷新画面。</summary>
@@ -93,7 +121,79 @@ public partial class EditorScreen : Control
     {
         RebuildWorld();
         _view.Refresh();
+        RefreshSceneState();
         QueueRedraw();
+    }
+
+    /// <summary>点面板「返回」：绳子模式下先退出/取消连接，普通模式回上一屏。</summary>
+    private void OnBackPressed()
+    {
+        if (_ropeMode)
+        {
+            if (_ropeTypeId is not null)
+            {
+                // 正在连接时按“返回”= 取消这次连接，回到选绳子界面。
+                _ropeTypeId = null;
+                _ropeFirstBall = null;
+                QueueRedraw();
+            }
+            else
+            {
+                CloseRopeMode();
+            }
+
+            return;
+        }
+
+        BackRequested?.Invoke();
+    }
+
+    /// <summary>点「编辑名单」：打开盖在面板上的名单行编辑器。</summary>
+    private void OpenRosterEditor()
+    {
+        _rosterEditor?.RefreshRows();
+        if (_rosterEditor is not null)
+        {
+            _rosterEditor.Visible = true;
+        }
+
+        RefreshSceneState();
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// 按当前状态（绳子模式 / 名单面板是否打开 / 名单是否为空）同步场景节点的显示：
+    /// 普通模式显示 4 个按钮和底部提示；绳子模式只留「返回」；名单面板打开时下方按钮被盖住、不能点。
+    /// </summary>
+    private void RefreshSceneState()
+    {
+        bool rosterVisible = _rosterEditor is not null && _rosterEditor.Visible;
+        int state = (_ropeMode ? 1 : 0) | (rosterVisible ? 2 : 0);
+        if (state != _uiState)
+        {
+            _uiState = state;
+            bool normal = state == 0;
+            _rosterButton.Visible = normal;
+            _ropeButton.Visible = normal;
+            _homeButton.Visible = !_ropeMode;   // 旧版绳子模式只画「返回」按钮
+            _hintLabel.Visible = !_ropeMode;    // 绳子模式面板换成绳子界面，底部提示不画
+            _backButton.Visible = true;
+
+            // 名单行编辑面板盖住下方按钮：保持“看得见但点不到”，与代码绘制时一致。
+            MouseFilterEnum filter = rosterVisible ? MouseFilterEnum.Ignore : MouseFilterEnum.Stop;
+            _backButton.MouseFilter = filter;
+            _homeButton.MouseFilter = filter;
+        }
+
+        bool canStart = _session.Roster.Count > 0;
+        if (canStart != _lastCanStart)
+        {
+            _lastCanStart = canStart;
+            _startLabel.AddThemeColorOverride(
+                "font_color",
+                canStart ? UiTheme.StartTextColor : Color.Color8(150, 150, 150));
+            _emptyWarning.Visible = !canStart;
+        }
     }
 
     private void BuildPalette()
@@ -167,10 +267,7 @@ public partial class EditorScreen : Control
 
     private void BuildRects()
     {
-        _backRect = new Rect2(16, 616, 96, 40);
-        _homeRect = new Rect2(124, 616, 96, 44);
-        _rosterRect = new Rect2(240, 616, 110, 44);
-        _ropeOpenRect = new Rect2(358, 616, 110, 44);
+        // 面板按钮已经是场景节点，只剩战场中央「开始游戏」的点击范围要按字宽算。
         Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
         _startRect = new Rect2(400 - startSize.X * 0.5f - 10, 300 - startSize.Y * 0.5f - 10, startSize.X + 20, startSize.Y + 20);
     }
@@ -281,48 +378,32 @@ public partial class EditorScreen : Control
             _view.Refresh();
         }
 
+        _dynamic.Refresh();
         _overlay.Refresh();
-        QueueRedraw();
+        RefreshSceneState();
     }
 
-    public override void _Draw()
+    /// <summary>运行期动态层：图鉴贴图、右侧名单栏、绳子面板（内容随数据变化，没法预先摆进场景）。</summary>
+    private void DrawDynamicContent(DrawOverlay target)
     {
-        DrawPanel();
-        if (!_ropeMode)
+        if (_ropeMode)
         {
-            DrawPalette();
+            DrawRopePanel(target);
+        }
+        else
+        {
+            DrawPalette(target);
         }
 
-        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, null, _sidebar.Value);
+        _sidebar.ContentHeight = SidebarDrawer.Draw(target, _session, _world, null, _sidebar.Value);
         _sidebar.Clamp();
     }
 
-    private void DrawPanel()
-    {
-        DrawRect(new Rect2(0, 600, 800, 300), UiTheme.PanelBackground);
-        if (_ropeMode)
-        {
-            DrawRopePanel();
-            return;
-        }
-
-        UiTheme.DrawButton(this, _backRect, "返回", UiTheme.EditorBackButton, _backRect.HasPoint(GetLocalMousePosition()));
-        UiTheme.DrawButton(this, _homeRect, "主界面", UiTheme.HomeButton, _homeRect.HasPoint(GetLocalMousePosition()));
-        if (_rosterEditor is not null && !_rosterEditor.Visible)
-        {
-            UiTheme.DrawButton(this, _rosterRect, "编辑名单", UiTheme.EditorListButton, _rosterRect.HasPoint(GetLocalMousePosition()));
-            UiTheme.DrawButton(this, _ropeOpenRect, "创建绳子", UiTheme.EditorRopeButton, _ropeOpenRect.HasPoint(GetLocalMousePosition()));
-        }
-
-        UiTheme.DrawTextBold(this, "拖图鉴进战场=加入；拖战场方块回面板=回收；点「编辑名单」逐行改名字/方块/队伍/坐标", 16, Color.Color8(60, 60, 90), 400, 880, centered: true);
-    }
-
-    /// <summary>绳子模式的面板：返回按钮、可选绳子格子、当前阶段提示、以及几秒后消失的红字提示。</summary>
-    private void DrawRopePanel()
+    /// <summary>绳子模式的面板内容：可选绳子格子、当前阶段提示、以及几秒后消失的红字提示（返回按钮是场景节点）。</summary>
+    private void DrawRopePanel(DrawOverlay target)
     {
         Vector2 mouse = GetLocalMousePosition();
-        UiTheme.DrawButton(this, _backRect, "返回", UiTheme.EditorBackButton, _backRect.HasPoint(mouse));
-        UiTheme.DrawTextBold(this, "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）", 16, Color.Color8(60, 60, 90), 400, 636, centered: true);
+        UiTheme.DrawTextBold(target, "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）", 16, Color.Color8(60, 60, 90), 400, 636, centered: true);
 
         for (int i = 0; i < _ropeIds.Count; i++)
         {
@@ -334,16 +415,16 @@ public partial class EditorScreen : Control
                 ? Color.Color8(255, 214, 120)
                 : (hovered ? Color.Color8(240, 236, 220) : Color.Color8(252, 250, 242));
             Color border = selected ? Color.Color8(210, 140, 20) : Color.Color8(150, 150, 150);
-            UiTheme.DrawRoundedRect(this, rect, fill, border, 2);
+            UiTheme.DrawRoundedRect(target, rect, fill, border, 2);
 
             // 绳子小预览：一条横线示意“绳子”。
-            DrawLine(
+            target.DrawLine(
                 new Vector2(rect.Position.X + 12, rect.Position.Y + rect.Size.Y * 0.38f),
                 new Vector2(rect.Position.X + rect.Size.X - 12, rect.Position.Y + rect.Size.Y * 0.38f),
                 Color.Color8(160, 110, 60),
                 3.0f);
 
-            UiTheme.DrawTextInRect(this, _session.Rules.RopeDefs[ropeId].DisplayName, 14, Color.Color8(60, 60, 60), new Rect2(rect.Position.X, rect.Position.Y + 52, rect.Size.X, 30));
+            UiTheme.DrawTextInRect(target, _session.Rules.RopeDefs[ropeId].DisplayName, 14, Color.Color8(60, 60, 60), new Rect2(rect.Position.X, rect.Position.Y + 52, rect.Size.X, 30));
         }
 
         string hint;
@@ -360,14 +441,15 @@ public partial class EditorScreen : Control
             hint = "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）";
         }
 
-        UiTheme.DrawTextBold(this, hint, 18, Color.Color8(60, 60, 100), 400, 800, centered: true);
+        UiTheme.DrawTextBold(target, hint, 18, Color.Color8(60, 60, 100), 400, 800, centered: true);
         if (_ropeMessage.Length > 0)
         {
-            UiTheme.DrawTextBold(this, _ropeMessage, 18, Color.Color8(200, 40, 40), 400, 850, centered: true);
+            UiTheme.DrawTextBold(target, _ropeMessage, 18, Color.Color8(200, 40, 40), 400, 850, centered: true);
         }
     }
 
-    private void DrawPalette()
+    /// <summary>下方图鉴格子：贴图按真实尺寸居中画在槽位里，下面写中文显示名。</summary>
+    private void DrawPalette(DrawOverlay target)
     {
         for (int i = 0; i < _paletteBlockIds.Count; i++)
         {
@@ -390,15 +472,15 @@ public partial class EditorScreen : Control
             Texture2D? texture = UiTheme.LoadTexture(ResolveTexture(blockId) ?? "");
             if (texture is not null)
             {
-                DrawTextureRect(texture, textureRect, false);
+                target.DrawTextureRect(texture, textureRect, false);
             }
             else
             {
-                DrawRect(textureRect, Color.Color8(60, 60, 66));
+                target.DrawRect(textureRect, Color.Color8(60, 60, 66));
             }
 
             // 图鉴小字改为中文显示名（英文 id 会互相重叠、玩家也看不懂）。
-            UiTheme.DrawTextBold(this, _session.BlockDisplayName(blockId), 16, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
+            UiTheme.DrawTextBold(target, _session.BlockDisplayName(blockId), 16, Color.Color8(70, 70, 70), rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y + 12, centered: true);
         }
     }
 
@@ -414,16 +496,12 @@ public partial class EditorScreen : Control
         return Math.Max(16.0f, size);
     }
 
+    /// <summary>
+    /// 覆盖层：只画随鼠标/数据变化的临时图形（拖拽幽灵、绳子选中框）。
+    /// 「开始游戏」文字和空名单红字已经是场景里的 Label，由 RefreshSceneState() 控制颜色与显隐。
+    /// </summary>
     private void DrawOverlayContent(DrawOverlay overlay)
     {
-        // 开始游戏文字：名单为空时变灰，并提示先拖方块（避免开出一场没有方块的比赛）。
-        bool canStart = _session.Roster.Count > 0;
-        UiTheme.DrawText(overlay, "开始游戏", 60, canStart ? UiTheme.StartTextColor : Color.Color8(150, 150, 150), 400, 300, centered: true);
-        if (!canStart)
-        {
-            UiTheme.DrawText(overlay, "参战名单是空的：先从下方图鉴拖一个方块进战场", 20, Color.Color8(200, 60, 60), 400, 362, centered: true);
-        }
-
         // 从图鉴拖拽时的半透明幽灵（按方块真实尺寸，和原版一致）
         if (_draggingBlock)
         {
@@ -649,36 +727,6 @@ public partial class EditorScreen : Control
             return;
         }
 
-        if (_ropeOpenRect.HasPoint(point))
-        {
-            OpenRopeMode();
-            return;
-        }
-
-        if (_rosterRect.HasPoint(point))
-        {
-            _rosterEditor?.RefreshRows();
-            if (_rosterEditor is not null)
-            {
-                _rosterEditor.Visible = true;
-            }
-
-            QueueRedraw();
-            return;
-        }
-
-        if (_backRect.HasPoint(point))
-        {
-            BackRequested?.Invoke();
-            return;
-        }
-
-        if (_homeRect.HasPoint(point))
-        {
-            HomeRequested?.Invoke();
-            return;
-        }
-
         if (_startRect.HasPoint(point))
         {
             TryStartBattle();
@@ -729,6 +777,7 @@ public partial class EditorScreen : Control
                 AddBlock(_dragBlockId, point);
             }
 
+            RefreshSceneState();
             return;
         }
 
@@ -749,6 +798,8 @@ public partial class EditorScreen : Control
                 // 拖完重建一次，让描边/绳子等状态同步
                 RebuildWorld();
             }
+
+            RefreshSceneState();
         }
     }
 
@@ -765,6 +816,7 @@ public partial class EditorScreen : Control
             _rosterEditor.Visible = false;
         }
 
+        RefreshSceneState();
         QueueRedraw();
     }
 
@@ -775,6 +827,7 @@ public partial class EditorScreen : Control
         _ropeFirstBall = null;
         _ropeMessage = "";
         _ropeMessageVersion++;
+        RefreshSceneState();
         QueueRedraw();
     }
 
@@ -800,26 +853,9 @@ public partial class EditorScreen : Control
         };
     }
 
-    /// <summary>绳子模式下的点击：返回、选绳子、依次点两个方块（同阵营才能连，无阵营方块不限）。</summary>
+    /// <summary>绳子模式下的点击：选绳子、依次点两个方块（同阵营才能连，无阵营方块不限）。返回由面板按钮处理。</summary>
     private void HandleRopePress(Vector2 point)
     {
-        if (_backRect.HasPoint(point))
-        {
-            if (_ropeTypeId is not null)
-            {
-                // 正在连接时按“返回”= 取消这次连接，回到选绳子界面。
-                _ropeTypeId = null;
-                _ropeFirstBall = null;
-                QueueRedraw();
-            }
-            else
-            {
-                CloseRopeMode();
-            }
-
-            return;
-        }
-
         if (_ropeTypeId is null)
         {
             for (int i = 0; i < _ropeTileRects.Count; i++)
@@ -994,13 +1030,7 @@ public partial class EditorScreen : Control
     /// <summary>无头自测（--editor-demo）：打开名单行编辑面板并返回它，供 Main 做增删改检查。</summary>
     public RosterEditor DebugOpenRoster()
     {
-        _rosterEditor?.RefreshRows();
-        if (_rosterEditor is not null)
-        {
-            _rosterEditor.Visible = true;
-        }
-
-        QueueRedraw();
+        OpenRosterEditor();
         return _rosterEditor!;
     }
 }

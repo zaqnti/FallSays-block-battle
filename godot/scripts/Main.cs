@@ -8,14 +8,22 @@ using BallGame.Game;
 using Godot;
 
 /// <summary>
-/// 游戏根场景：负责加载数据、在「主界面 / 自定义模式 / 战斗 / 赌斗场」之间切换。
+/// 游戏根场景：负责加载数据、在「主界面 / 自定义模式 / 战斗 / 赌斗场入场 / 赌斗场对战」之间切换。
+///
+/// 界面外观写在各自的 .tscn 场景文件里（编辑器打开 scenes/ 目录即可预览）：
+///   · scenes/MainMenu.tscn    主界面（主菜单）
+///   · scenes/CustomMode.tscn  自定义模式（编辑阵型）
+///   · scenes/ArenaEntry.tscn  赌斗场入场（选初级场）
+/// 战斗界面（BattleScreen）与赌斗场对战界面（ArenaScreen）仍是代码绘制，没有独立场景文件。
+/// 本类只做“场景实例化 + 连事件”，避免把界面长相当成代码写死。
 ///
 /// 支持以下命令行用法（给自动验收用）：
 ///   · --selftest              无头自测：按默认阵容模拟最多 21600 步（6 分钟物理时间），打印结果后退出 0/1；
-///   · --arena-demo            赌斗场自动演示：自动押注、自动开打、跑完 3 场结算后退出 0/1；
+///   · --arena-demo            赌斗场自动演示：自动进入初级场、自动押注、跑完 3 场结算后退出 0/1；
 ///   · --editor-demo           无头自测编辑器名单（增删改、默认绳子一致性）后退出 0/1；
 ///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）；
 ///     --battle 加 --preview 截“未开始的对战预览”，加 --scroll / --status / --select 截对应场景；
+///     --arena 截赌斗场入场页，加 --ready 截“点过初级场之后的平台页”，加 --bet 直接截第 1 场押注阶段；
 ///   · --seed 整数             给本次运行指定随机种子（可与上面任一模式组合，用于复现/固定截图）。
 /// </summary>
 public partial class Main : Node2D
@@ -86,7 +94,7 @@ public partial class Main : Node2D
 
         if (HasArg(args, "--arena-demo"))
         {
-            ShowArena(autoPlay: true, seed);
+            ShowArenaEntry(autoPlay: true, seed);
             return;
         }
 
@@ -175,10 +183,19 @@ public partial class Main : Node2D
             }
             else if (HasArg(args, "--arena"))
             {
-                ArenaScreen arena = ShowArena(seed: seed);
                 if (HasArg(args, "--bet"))
                 {
-                    arena.DebugStartPreBattle(); // 截图验收：直接进入第一场押注阶段
+                    // 截图验收：直接跳过入场页，截第 1 场的押注阶段。
+                    ShowArenaScreen(seed: seed);
+                }
+                else
+                {
+                    ArenaEntry entry = ShowArenaEntry(seed: seed);
+                    if (HasArg(args, "--ready"))
+                    {
+                        // 截图验收：直接显示点过「初级场」之后的平台页。
+                        entry.DebugShowReadyPage();
+                    }
                 }
             }
             else if (HasArg(args, "--editor"))
@@ -201,6 +218,24 @@ public partial class Main : Node2D
         _screens.Show(screen);
     }
 
+    /// <summary>
+    /// 各界面所在的 .tscn 场景文件（界面外观都写在场景里，编辑器打开即可预览）。
+    /// 战斗界面和赌斗场对战界面仍是代码绘制，暂不在此列。
+    /// </summary>
+    private const string MainMenuScene = "res://scenes/MainMenu.tscn";
+
+    private const string ArenaEntryScene = "res://scenes/ArenaEntry.tscn";
+
+    private const string CustomModeScene = "res://scenes/CustomMode.tscn";
+
+    /// <summary>从 .tscn 场景实例化一个界面（界面本体 = 场景，脚本只做数据填充与事件转发）。</summary>
+    private static T LoadScreen<T>(string scenePath)
+        where T : Node
+    {
+        PackedScene scene = GD.Load<PackedScene>(scenePath);
+        return scene.Instantiate<T>();
+    }
+
     private void ShowMainMenu()
     {
         // 战斗/编辑器画面回主界面时不要销毁：先冻结藏在一边，再点“自定义模式”能回到原来的界面继续
@@ -211,10 +246,10 @@ public partial class Main : Node2D
             _screens.FreezeCurrent();
         }
 
-        var menu = new MainMenu();
+        MainMenu menu = LoadScreen<MainMenu>(MainMenuScene);
         menu.Setup(_session);
         menu.CustomModePressed += ShowCustomMode;
-        menu.ArenaPressed += () => ShowArena();
+        menu.ArenaPressed += () => ShowArenaEntry();
         menu.QuitPressed += QuitGame;
         ShowScreen(menu);
     }
@@ -233,7 +268,7 @@ public partial class Main : Node2D
     private void ShowEditor()
     {
         _screens.DiscardPaused();
-        var editor = new EditorScreen();
+        EditorScreen editor = LoadScreen<EditorScreen>(CustomModeScene);
         editor.Setup(_session);
         editor.StartBattleRequested += world => ShowBattle(world, autoStart: true);
         // 编辑器“返回”= 回到普通界面（未开始的对战预览）；“主界面”= 回主菜单，和 Python 原版一致。
@@ -275,12 +310,29 @@ public partial class Main : Node2D
         return world;
     }
 
-    private ArenaScreen ShowArena(bool autoPlay = false, int? seed = null)
+    /// <summary>
+    /// 赌斗场入场界面（独立场景 scenes/ArenaEntry.tscn）：渐变页 + 竖排「初级场」+ 平台页「开始赌斗」。
+    /// 点「开始赌斗」后创建对战界面并直接开始第 1 场。
+    /// </summary>
+    private ArenaEntry ShowArenaEntry(bool autoPlay = false, int? seed = null)
+    {
+        _screens.DiscardPaused();
+        ArenaEntry entry = LoadScreen<ArenaEntry>(ArenaEntryScene);
+        entry.Setup(_session);
+        entry.AutoPlay = autoPlay;
+        entry.StartRequested += () => ShowArenaScreen(autoPlay, seed);
+        entry.BackRequested += ShowMainMenu;
+        ShowScreen(entry);
+        return entry;
+    }
+
+    private ArenaScreen ShowArenaScreen(bool autoPlay = false, int? seed = null)
     {
         _screens.DiscardPaused();
         var arena = new ArenaScreen { AutoPlay = autoPlay, Seed = seed };
         arena.Setup(_session);
-        arena.BackRequested += ShowMainMenu;
+        // 结算后点「返回」：回到赌斗场入场页（不是主界面）。
+        arena.EntryRequested += () => ShowArenaEntry(autoPlay, seed);
         // 赌斗场对战中按 ESC：和 Python 原版一样直接退出游戏（不结算）。
         arena.QuitRequested += QuitGame;
         if (autoPlay)
@@ -550,7 +602,7 @@ public partial class Main : Node2D
     {
         try
         {
-            var editor = new EditorScreen();
+            EditorScreen editor = LoadScreen<EditorScreen>(CustomModeScene);
             editor.Setup(_session);
             AddChild(editor);
             RosterEditor rows = editor.DebugOpenRoster();

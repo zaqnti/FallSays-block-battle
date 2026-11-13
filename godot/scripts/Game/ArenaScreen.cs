@@ -8,10 +8,12 @@ using Godot;
 namespace BallGame.Game;
 
 /// <summary>
-/// 赌斗场（对应 Python 原版“赌斗场入场 → 押注 → 对赌 → 三场结算”流程）：
+/// 赌斗场对战界面（对应 Python 原版“押注 → 对赌 → 三场结算”流程）：
 /// 每场按价格随机生成左右各 2 个方块，先押注（押左/押右），可选“开始对赌”提前开打，
 /// 三场结束后统一结算（含初级保护：金币不会被扣成负数）。
-/// 画面样式按 Python 原版还原：入场渐变页 + 白底战场 + 灰面板 + 浅色侧边栏。
+/// 画面样式按 Python 原版还原：白底战场 + 灰面板 + 浅色侧边栏。
+/// 注意：进入赌斗场前的「赌斗场入场 / 选初级场」画面是独立场景 <c>scenes/ArenaEntry.tscn</c>，
+/// 本界面由 Main 在点了「开始赌斗」之后才创建，创建即开始第 1 场。
 /// </summary>
 public partial class ArenaScreen : Control
 {
@@ -27,7 +29,8 @@ public partial class ArenaScreen : Control
     /// </summary>
     private const bool CoinBetLimitEnabled = false;
 
-    public event Action? BackRequested;
+    /// <summary>三场结算后点「返回」：回到赌斗场入场页（选初级场的那个场景）。</summary>
+    public event Action? EntryRequested;
     public event Action? DemoFinished;
 
     /// <summary>按 ESC 退出游戏（Python 原版在赌斗场对战/押注阶段按 ESC 会直接退出）。</summary>
@@ -50,17 +53,15 @@ public partial class ArenaScreen : Control
 
     private enum Phase
     {
-        Entry,
         PreBattle,
         Battle,
         RoundResult,
         Finished,
     }
 
-    private Phase _phase = Phase.Entry;
+    /// <summary>当前阶段。创建后立刻进入第 1 场的押注阶段（入场页已拆成独立场景）。</summary>
+    private Phase _phase = Phase.PreBattle;
 
-    /// <summary>入场页点过「初级场」之后为 true：此时平台中间显示「开始赌斗」大按钮，点它才生成第 1 场。</summary>
-    private bool _entryReady;
     private BattleWorld? _world;
     private int _round = 1;
     private string? _selectedSide;
@@ -77,9 +78,6 @@ public partial class ArenaScreen : Control
     private BallState? _selected;
     private readonly SidebarScroll _sidebar = new();
 
-    private Rect2 _entryRect;
-    private Rect2 _entryBackRect;
-    private Rect2 _startArenaRect;
     private Rect2 _backRect;
     private Rect2 _pauseRect;
     private Rect2 _restartRect;
@@ -90,9 +88,6 @@ public partial class ArenaScreen : Control
     private enum HoverTarget
     {
         None,
-        Entry,
-        EntryBack,
-        StartArena,
         Back,
         Pause,
         Restart,
@@ -126,15 +121,13 @@ public partial class ArenaScreen : Control
         _overlay.Position = Vector2.Zero;
         _overlay.Visible = false;
 
-        _phase = Phase.Entry;
+        _phase = Phase.PreBattle;
+        StartArena();
         QueueRedraw();
     }
 
     private void BuildRects()
     {
-        _entryRect = new Rect2(530 - 80, 470 - 190, 160, 380);
-        _entryBackRect = new Rect2(530 - 90, 790 - 24, 180, 48);
-        _startArenaRect = new Rect2(400 - 110, 300 - 44, 220, 88);
         _backRect = new Rect2(16, 616, 96, 44);
         _pauseRect = new Rect2(124, 616, 96, 44);
         _restartRect = new Rect2(315, 616, 170, 44);
@@ -158,15 +151,8 @@ public partial class ArenaScreen : Control
     // 流程
     // ------------------------------------------------------------------
 
-    /// <summary>截图验收专用：直接进入第一场的押注阶段（不影响正常流程）。</summary>
-    public void DebugStartPreBattle()
-    {
-        StartArena();
-    }
-
     private void StartArena()
     {
-        _entryReady = false;
         _round = 1;
         _accumulated = 0;
         _roundWinners.Clear();
@@ -392,22 +378,6 @@ public partial class ArenaScreen : Control
         }
     }
 
-    /// <summary>结算后“返回”：回到赌斗场入场页（不直接退回主界面）。</summary>
-    private void ReturnToEntry()
-    {
-        _phase = Phase.Entry;
-        _entryReady = false;
-        _world = null;
-        _view.Visible = false;
-        _overlay.Visible = false;
-        _selected = null;
-        _selectedSide = null;
-        _paused = false;
-        _phaseElapsed = 0;
-        _hover = HoverTarget.None;
-        QueueRedraw();
-    }
-
     // ------------------------------------------------------------------
     // 每帧逻辑
     // ------------------------------------------------------------------
@@ -416,25 +386,6 @@ public partial class ArenaScreen : Control
     {
         switch (_phase)
         {
-            case Phase.Entry:
-                if (AutoPlay)
-                {
-                    _phaseElapsed += delta;
-                    if (!_entryReady && _phaseElapsed > 0.4)
-                    {
-                        // 自动演示也走一遍「点初级场 → 点开始赌斗」的流程。
-                        _entryReady = true;
-                        _phaseElapsed = 0;
-                    }
-                    else if (_entryReady && _phaseElapsed > 0.4)
-                    {
-                        _phaseElapsed = 0;
-                        StartArena();
-                    }
-                }
-
-                break;
-
             case Phase.PreBattle:
                 _phaseElapsed += delta;
                 if (!AutoPlay)
@@ -512,25 +463,6 @@ public partial class ArenaScreen : Control
         HoverTarget hover = HoverTarget.None;
         switch (_phase)
         {
-            case Phase.Entry:
-                if (!_entryReady)
-                {
-                    if (_entryRect.HasPoint(mouse))
-                    {
-                        hover = HoverTarget.Entry;
-                    }
-                }
-                else if (_startArenaRect.HasPoint(mouse))
-                {
-                    hover = HoverTarget.StartArena;
-                }
-
-                if (_entryBackRect.HasPoint(mouse))
-                {
-                    hover = HoverTarget.EntryBack;
-                }
-
-                break;
             case Phase.Finished:
                 if (_backRect.HasPoint(mouse))
                 {
@@ -582,36 +514,11 @@ public partial class ArenaScreen : Control
         Vector2 point = mouseButton.Position;
         switch (_phase)
         {
-            case Phase.Entry:
-                if (!_entryReady)
-                {
-                    if (_entryRect.HasPoint(point))
-                    {
-                        // 先进入赌斗场平台，中间显示「开始赌斗」大按钮（与 Python 原版一致）。
-                        _entryReady = true;
-                        QueueRedraw();
-                    }
-                    else if (_entryBackRect.HasPoint(point))
-                    {
-                        BackRequested?.Invoke();
-                    }
-                }
-                else if (_startArenaRect.HasPoint(point))
-                {
-                    StartArena();
-                }
-                else if (_entryBackRect.HasPoint(point))
-                {
-                    BackRequested?.Invoke();
-                }
-
-                return;
-
             case Phase.Finished:
                 if (_backRect.HasPoint(point))
                 {
-                    // 结算后“返回”回赌斗场入场页，不直接退回主界面（与 Python 原版一致）。
-                    ReturnToEntry();
+                    // 结算后“返回”回赌斗场入场页（选初级场的场景），不直接退回主界面（与 Python 原版一致）。
+                    EntryRequested?.Invoke();
                 }
                 else if (_restartRect.HasPoint(point))
                 {
@@ -705,76 +612,9 @@ public partial class ArenaScreen : Control
 
     public override void _Draw()
     {
-        if (_phase == Phase.Entry)
-        {
-            DrawEntry();
-            return;
-        }
-
         DrawPanel();
         _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar.Value);
         _sidebar.Clamp();
-    }
-
-    private void DrawEntry()
-    {
-        DrawTextureRect(
-            UiTheme.GradientTexture(UiTheme.MenuGradientTop, UiTheme.MenuGradientBottom),
-            new Rect2(0, 0, 1060, 900),
-            false);
-
-        if (!_entryReady)
-        {
-            UiTheme.DrawText(this, "赌斗场入场", 64, Colors.White, 530, 160, centered: true, shadow: true);
-            UiTheme.DrawText(this, "初级场：三场随机阵容自动对战", 24, Color.Color8(210, 222, 240), 530, 232, centered: true);
-
-            // 竖排“初级场”大按钮
-            bool hovered = _hover == HoverTarget.Entry;
-            UiTheme.DrawRoundedRect(
-                this,
-                _entryRect,
-                hovered ? UiTheme.EntryPrimaryButton.Hover : UiTheme.EntryPrimaryButton.Normal,
-                UiTheme.EntryPrimaryButton.Border,
-                UiTheme.EntryPrimaryButton.BorderWidth,
-                UiTheme.EntryPrimaryButton.Radius);
-            float centerX = _entryRect.Position.X + _entryRect.Size.X * 0.5f;
-            float centerY = _entryRect.Position.Y + _entryRect.Size.Y * 0.5f;
-            string[] chars = { "初", "级", "场" };
-            for (int i = 0; i < chars.Length; i++)
-            {
-                UiTheme.DrawText(this, chars[i], 46, Color.Color8(255, 246, 236), centerX, centerY + (i - 1) * 92, centered: true);
-            }
-
-            UiTheme.DrawText(this, "点击初级场，开始三场赌斗", 20, Color.Color8(205, 218, 236), 530, 704, centered: true);
-        }
-        else
-        {
-            // Python 原版：点「初级场」后先进入赌斗场平台，点中间的「开始赌斗」才生成第 1 场阵容。
-            DrawRect(new Rect2(0, 0, 800, 600), UiTheme.BattleBackground);
-            UiTheme.DrawText(this, "初级场", 56, Color.Color8(60, 60, 72), 400, 120, centered: true);
-            UiTheme.DrawText(this, "三场随机阵容自动对战", 22, Color.Color8(120, 120, 132), 400, 180, centered: true);
-            UiTheme.DrawButton(this, _startArenaRect, "开始赌斗", UiTheme.EntryPrimaryButton, _hover == HoverTarget.StartArena);
-            UiTheme.DrawText(this, "点击「开始赌斗」生成第 1 场的随机阵容", 20, Color.Color8(140, 140, 152), 400, 420, centered: true);
-        }
-
-        UiTheme.DrawButton(this, _entryBackRect, "返回主界面", UiTheme.GrayButton, _hover == HoverTarget.EntryBack);
-
-        DrawCoins();
-    }
-
-    private void DrawCoins()
-    {
-        string coinsText = _session.Coins.ToString();
-        Vector2 coinsSize = UiTheme.Font.GetStringSize(coinsText, HorizontalAlignment.Left, -1, 30);
-        Texture2D? coin = UiTheme.LoadTexture("ui/coin.png");
-        float iconSize = 40f;
-        float iconX = 1060f - 20f - iconSize;
-        if (coin is not null)
-        {
-            DrawTextureRect(coin, new Rect2(iconX, 16, iconSize, iconSize), false);
-        }
-
-        UiTheme.DrawText(this, coinsText, 30, UiTheme.CoinTextColor, iconX - 12f - coinsSize.X, 36, centered: false);
     }
 
     private void DrawPanel()
@@ -962,13 +802,6 @@ public partial class ArenaScreen : Control
     {
         if (@event is not InputEventKey key || !key.Pressed || key.Keycode != Key.Escape)
         {
-            return;
-        }
-
-        if (_phase == Phase.Entry)
-        {
-            // 入场画面按 ESC：回到游戏主界面（不直接退出游戏）。
-            BackRequested?.Invoke();
             return;
         }
 

@@ -314,7 +314,11 @@ public static class UiTheme
 
     // ---------- 按钮样式 ----------
 
-    /// <summary>按钮外观参数（颜色/字号/边框/圆角都由 Python 原版 config.py 提供）。</summary>
+    /// <summary>
+    /// 代码绘制界面的按钮外观参数（颜色/字号/边框/圆角都由 Python 原版 config.py 提供）。
+    /// 已场景化的界面（主界面 / 赌斗场入场 / 自定义模式）不用这里的样式：按钮是 .tscn 里的 Button 节点，
+    /// 样式内联在场景文件中，改外观请直接改场景。
+    /// </summary>
     public readonly struct ButtonStyle
     {
         public ButtonStyle(
@@ -376,17 +380,6 @@ public static class UiTheme
     public static readonly ButtonStyle CreateBlockButton = new(
         Color.Color8(175, 200, 245), Color.Color8(140, 170, 225), Color.Color8(70, 70, 90), Color.Color8(30, 30, 45), 22, radius: 0);
 
-    public static readonly ButtonStyle EditorBackButton = new(
-        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 22, radius: 0);
-
-    // 编辑器面板上的小按钮（「编辑名单」「创建绳子」）：和战斗面板按钮一样是方角、小字号，
-    // 用大号「开始对赌」样式会把文字撑出按钮（用户反馈的“文字超出按钮”）。
-    public static readonly ButtonStyle EditorListButton = new(
-        Color.Color8(235, 200, 130), Color.Color8(220, 180, 110), Color.Color8(90, 70, 50), Color.Color8(40, 30, 20), 18, radius: 0);
-
-    public static readonly ButtonStyle EditorRopeButton = new(
-        Color.Color8(170, 230, 180), Color.Color8(130, 205, 145), Color.Color8(50, 80, 60), Color.Color8(20, 40, 25), 18, radius: 0);
-
     public static readonly ButtonStyle GrayButton = new(
         Color.Color8(70, 82, 100), Color.Color8(98, 114, 138), Color.Color8(150, 165, 185), Color.Color8(232, 240, 250), 22, borderWidth: 2, radius: 10);
 
@@ -401,18 +394,6 @@ public static class UiTheme
     public static readonly ButtonStyle StartFightButton = new(
         Color.Color8(245, 200, 95), Color.Color8(255, 220, 130), Color.Color8(110, 75, 20), Color.Color8(45, 30, 5), 34,
         borderWidth: 3, radius: 16);
-
-    public static readonly ButtonStyle EntryPrimaryButton = new(
-        Color.Color8(214, 120, 92), Color.Color8(238, 148, 116), Color.Color8(92, 42, 28), Color.Color8(255, 246, 236), 46,
-        borderWidth: 4, radius: 26);
-
-    public static readonly ButtonStyle CustomModeButton = new(
-        Color.Color8(245, 190, 95), Color.Color8(255, 212, 125), Color.Color8(110, 75, 20), Color.Color8(45, 30, 5), 38,
-        borderWidth: 3, radius: 14);
-
-    public static readonly ButtonStyle ArenaModeButton = new(
-        Color.Color8(190, 120, 235), Color.Color8(210, 150, 250), Color.Color8(75, 40, 105), Color.Color8(32, 16, 48), 34,
-        borderWidth: 3, radius: 14);
 
     public static readonly ButtonStyle ArenaBackButton = new(
         Color.Color8(200, 150, 235), Color.Color8(218, 175, 248), Color.Color8(80, 80, 80), Color.Color8(40, 40, 40), 24, radius: 0,

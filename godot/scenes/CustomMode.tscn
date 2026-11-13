@@ -1,0 +1,235 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/Game/EditorScreen.cs" id="1_editor"]
+[ext_resource type="Script" path="res://scripts/Game/BattleView.cs" id="2_battleview"]
+
+[sub_resource type="SystemFont" id="SystemFont_normal"]
+font_names = PackedStringArray("Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun")
+
+[sub_resource type="SystemFont" id="SystemFont_bold"]
+font_names = PackedStringArray("Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun")
+font_weight = 700
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_back_normal"]
+bg_color = Color(0.921569, 0.784314, 0.509804, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.352941, 0.27451, 0.196078, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_back_hover"]
+bg_color = Color(0.862745, 0.705882, 0.431373, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.352941, 0.27451, 0.196078, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_home_normal"]
+bg_color = Color(0.470588, 0.627451, 0.823529, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.156863, 0.215686, 0.313725, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_home_hover"]
+bg_color = Color(0.392157, 0.54902, 0.764706, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.156863, 0.215686, 0.313725, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_rope_normal"]
+bg_color = Color(0.666667, 0.901961, 0.705882, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.196078, 0.313725, 0.235294, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_rope_hover"]
+bg_color = Color(0.509804, 0.803922, 0.568627, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.196078, 0.313725, 0.235294, 1)
+
+[sub_resource type="Theme" id="Theme_editor"]
+default_font = SubResource("SystemFont_normal")
+
+[node name="CustomMode" type="Control"]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+theme = SubResource("Theme_editor")
+script = ExtResource("1_editor")
+
+[node name="BattleBackground" type="ColorRect" parent="."]
+layout_mode = 0
+offset_right = 800.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+
+[node name="PanelBackground" type="ColorRect" parent="."]
+layout_mode = 0
+offset_top = 600.0
+offset_right = 800.0
+offset_bottom = 900.0
+mouse_filter = 2
+color = Color(0.784314, 0.784314, 0.784314, 1)
+
+[node name="SidebarBackground" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 800.0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+color = Color(0.94902, 0.960784, 0.976471, 1)
+
+[node name="SidebarBorder" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 800.0
+offset_right = 802.0
+offset_bottom = 900.0
+mouse_filter = 2
+color = Color(0.588235, 0.607843, 0.635294, 1)
+
+[node name="SidebarHeader" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 802.0
+offset_right = 1060.0
+offset_bottom = 56.0
+mouse_filter = 2
+color = Color(0.878431, 0.901961, 0.933333, 1)
+
+[node name="SidebarHeaderBorder" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 802.0
+offset_top = 54.0
+offset_right = 1060.0
+offset_bottom = 56.0
+mouse_filter = 2
+color = Color(0.666667, 0.690196, 0.721569, 1)
+
+[node name="SidebarTitle" type="Label" parent="."]
+layout_mode = 0
+offset_left = 818.0
+offset_top = 4.0
+offset_right = 928.0
+offset_bottom = 48.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.156863, 0.172549, 0.196078, 1)
+theme_override_font_sizes/font_size = 24
+text = "面板"
+vertical_alignment = 1
+
+[node name="BattleView" type="Node2D" parent="."]
+script = ExtResource("2_battleview")
+
+[node name="StartLabel" type="Label" parent="."]
+layout_mode = 0
+offset_top = 257.0
+offset_right = 800.0
+offset_bottom = 337.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.470588, 0.470588, 0.470588, 1)
+theme_override_font_sizes/font_size = 60
+text = "开始游戏"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EmptyWarning" type="Label" parent="."]
+visible = false
+layout_mode = 0
+offset_top = 346.0
+offset_right = 800.0
+offset_bottom = 378.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.784314, 0.235294, 0.235294, 1)
+theme_override_font_sizes/font_size = 20
+text = "参战名单是空的：先从下方图鉴拖一个方块进战场"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="BackButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 16.0
+offset_top = 616.0
+offset_right = 112.0
+offset_bottom = 656.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_colors/font_hover_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_colors/font_pressed_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_back_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_back_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_back_normal")
+text = "返回"
+
+[node name="HomeButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 124.0
+offset_top = 616.0
+offset_right = 220.0
+offset_bottom = 660.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.078431, 0.109804, 0.164706, 1)
+theme_override_colors/font_hover_color = Color(0.078431, 0.109804, 0.164706, 1)
+theme_override_colors/font_pressed_color = Color(0.078431, 0.109804, 0.164706, 1)
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("StyleBoxFlat_home_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_home_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_home_normal")
+text = "主界面"
+
+[node name="RosterButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 240.0
+offset_top = 616.0
+offset_right = 350.0
+offset_bottom = 660.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_colors/font_hover_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_colors/font_pressed_color = Color(0.156863, 0.117647, 0.078431, 1)
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_back_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_back_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_back_normal")
+text = "编辑名单"
+
+[node name="RopeButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 358.0
+offset_top = 616.0
+offset_right = 468.0
+offset_bottom = 660.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.078431, 0.156863, 0.098039, 1)
+theme_override_colors/font_hover_color = Color(0.078431, 0.156863, 0.098039, 1)
+theme_override_colors/font_pressed_color = Color(0.078431, 0.156863, 0.098039, 1)
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleBoxFlat_rope_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_rope_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_rope_normal")
+text = "创建绳子"
+
+[node name="HintLabel" type="Label" parent="."]
+layout_mode = 0
+offset_top = 868.0
+offset_right = 800.0
+offset_bottom = 888.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.235294, 0.235294, 0.352941, 1)
+theme_override_fonts/font = SubResource("SystemFont_bold")
+theme_override_font_sizes/font_size = 16
+text = "拖图鉴进战场=加入；拖战场方块回面板=回收；点「编辑名单」逐行改名字/方块/队伍/坐标"
+horizontal_alignment = 1
+vertical_alignment = 1

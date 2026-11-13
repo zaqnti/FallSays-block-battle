@@ -1,0 +1,308 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/Game/ArenaEntry.cs" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/textures/ui/coin.png" id="2_coin"]
+
+[sub_resource type="SystemFont" id="SystemFont_normal"]
+font_names = PackedStringArray("Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun")
+
+[sub_resource type="Gradient" id="Gradient_entry"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.133333, 0.180392, 0.266667, 1, 0.360784, 0.462745, 0.611765, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_entry"]
+gradient = SubResource("Gradient_entry")
+width = 1060
+height = 900
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_entry_normal"]
+bg_color = Color(0.839216, 0.470588, 0.360784, 1)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.360784, 0.164706, 0.109804, 1)
+corner_radius_top_left = 26
+corner_radius_top_right = 26
+corner_radius_bottom_right = 26
+corner_radius_bottom_left = 26
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_entry_hover"]
+bg_color = Color(0.933333, 0.580392, 0.454902, 1)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.360784, 0.164706, 0.109804, 1)
+corner_radius_top_left = 26
+corner_radius_top_right = 26
+corner_radius_bottom_right = 26
+corner_radius_bottom_left = 26
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gray_normal"]
+bg_color = Color(0.27451, 0.321569, 0.392157, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.588235, 0.647059, 0.72549, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gray_hover"]
+bg_color = Color(0.384314, 0.447059, 0.541176, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.588235, 0.647059, 0.72549, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="Theme" id="Theme_entry"]
+default_font = SubResource("SystemFont_normal")
+
+[node name="ArenaEntry" type="Control"]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+theme = SubResource("Theme_entry")
+script = ExtResource("1_script")
+
+[node name="Background" type="TextureRect" parent="."]
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+texture = SubResource("GradientTexture2D_entry")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="EntryPage" type="Control" parent="."]
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+
+[node name="EntryTitle" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 114.0
+offset_right = 1060.0
+offset_bottom = 194.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.45)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 64
+text = "赌斗场入场"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntrySubtitle" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 214.0
+offset_right = 1060.0
+offset_bottom = 246.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.823529, 0.870588, 0.941176, 1)
+theme_override_font_sizes/font_size = 24
+text = "初级场：三场随机阵容自动对战"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntryButton" type="Button" parent="EntryPage"]
+layout_mode = 0
+offset_left = 450.0
+offset_top = 280.0
+offset_right = 610.0
+offset_bottom = 660.0
+focus_mode = 0
+theme_override_styles/normal = SubResource("StyleBoxFlat_entry_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_entry_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_entry_normal")
+
+[node name="EntryChar1" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 450.0
+offset_top = 345.0
+offset_right = 610.0
+offset_bottom = 405.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_font_sizes/font_size = 46
+text = "初"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntryChar2" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 450.0
+offset_top = 437.0
+offset_right = 610.0
+offset_bottom = 497.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_font_sizes/font_size = 46
+text = "级"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntryChar3" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 450.0
+offset_top = 529.0
+offset_right = 610.0
+offset_bottom = 589.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_font_sizes/font_size = 46
+text = "场"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntryHint" type="Label" parent="EntryPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 689.0
+offset_right = 1060.0
+offset_bottom = 717.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.803922, 0.854902, 0.925490, 1)
+theme_override_font_sizes/font_size = 20
+text = "点击初级场，开始三场赌斗"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EntryBackButton" type="Button" parent="EntryPage"]
+layout_mode = 0
+offset_left = 440.0
+offset_top = 766.0
+offset_right = 620.0
+offset_bottom = 814.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_hover_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_pressed_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_gray_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_gray_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_gray_normal")
+text = "返回主界面"
+
+[node name="ReadyPage" type="Control" parent="."]
+visible = false
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+
+[node name="ReadyBackground" type="ColorRect" parent="ReadyPage"]
+layout_mode = 0
+offset_right = 800.0
+offset_bottom = 600.0
+mouse_filter = 2
+color = Color(1, 1, 1, 1)
+
+[node name="ReadyTitle" type="Label" parent="ReadyPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 80.0
+offset_right = 1060.0
+offset_bottom = 140.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.235294, 0.235294, 0.282353, 1)
+theme_override_font_sizes/font_size = 56
+text = "初级场"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ReadySubtitle" type="Label" parent="ReadyPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 164.0
+offset_right = 1060.0
+offset_bottom = 194.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.470588, 0.470588, 0.517647, 1)
+theme_override_font_sizes/font_size = 22
+text = "三场随机阵容自动对战"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="StartButton" type="Button" parent="ReadyPage"]
+layout_mode = 0
+offset_left = 290.0
+offset_top = 256.0
+offset_right = 530.0
+offset_bottom = 344.0
+focus_mode = 0
+theme_override_colors/font_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_colors/font_hover_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.964706, 0.925490, 1)
+theme_override_font_sizes/font_size = 46
+theme_override_styles/normal = SubResource("StyleBoxFlat_entry_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_entry_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_entry_normal")
+text = "开始赌斗"
+
+[node name="ReadyHint" type="Label" parent="ReadyPage"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 405.0
+offset_right = 1060.0
+offset_bottom = 433.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.549020, 0.549020, 0.596078, 1)
+theme_override_font_sizes/font_size = 20
+text = "点击「开始赌斗」生成第 1 场的随机阵容"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ReadyBackButton" type="Button" parent="ReadyPage"]
+layout_mode = 0
+offset_left = 440.0
+offset_top = 766.0
+offset_right = 620.0
+offset_bottom = 814.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_hover_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_pressed_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_gray_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_gray_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_gray_normal")
+text = "返回主界面"
+
+[node name="CoinIcon" type="TextureRect" parent="."]
+layout_mode = 0
+offset_left = 1000.0
+offset_top = 16.0
+offset_right = 1040.0
+offset_bottom = 56.0
+mouse_filter = 2
+texture = ExtResource("2_coin")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="CoinLabel" type="Label" parent="."]
+layout_mode = 0
+offset_left = 760.0
+offset_top = 12.0
+offset_right = 988.0
+offset_bottom = 56.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.894118, 0.588235, 1)
+theme_override_font_sizes/font_size = 30
+horizontal_alignment = 2
+vertical_alignment = 1
