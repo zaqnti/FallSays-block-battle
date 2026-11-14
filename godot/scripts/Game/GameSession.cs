@@ -526,6 +526,24 @@ public sealed class GameSession
     /// <summary>状态 id → 中文说明（config.json statuses[].description；没有就返回空串）。</summary>
     public string StatusDescription(string id) => TableText(id, Data.Statuses, "description", "");
 
+    /// <summary>
+    /// 状态 id → buff 栏图标贴图相对路径（config.json statuses[].icon，如 "status/burn.png"）。
+    /// 返回 null 表示这个状态没有登记图标：按 Python 原版规则不画进 buff 栏、也不占格子。
+    /// </summary>
+    public string? StatusIconPath(string statusId)
+    {
+        if (!Data.Statuses.TryGetValue(statusId, out JsonObject? raw)
+            || !raw.TryGetPropertyValue("icon", out JsonNode? node)
+            || node is not JsonValue value
+            || !value.TryGetValue(out string? icon)
+            || string.IsNullOrWhiteSpace(icon))
+        {
+            return null;
+        }
+
+        return icon;
+    }
+
     /// <summary>从技能/效果/状态的 JsonObject 里取一个中文字段，取不到用 fallback。</summary>
     private static string TableText(string id, IReadOnlyDictionary<string, JsonObject> table, string field, string fallback)
     {

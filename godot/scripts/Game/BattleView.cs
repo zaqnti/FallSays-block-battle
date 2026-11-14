@@ -22,11 +22,33 @@ public partial class BattleView : Node2D
     private static readonly Color FrozenTimeColor = Colors.White;
     private static readonly Color FreezeHitColor = Color.Color8(255, 220, 120);
     private static readonly Color ChargeNumColor = Color.Color8(55, 130, 255);
-    private static readonly Color BurnNumColor = Color.Color8(255, 235, 150);
+    private static readonly Color ChargeNumOutlineColor = Color.Color8(10, 35, 80);
+    private static readonly Color BurnNumColor = Color.Color8(200, 130, 30);
+    private static readonly Color BurnNumOutlineColor = Color.Color8(20, 20, 45);
     private static readonly Color SelectedOutlineColor = Color.Color8(255, 215, 70);
     private static readonly Color RopeWire = Color.Color8(212, 175, 55);
     private static readonly Color RopeDark = Color.Color8(120, 45, 35);
     private static readonly Color RopeDefault = Color.Color8(170, 95, 45);
+
+    // ---------- buff 栏显示参数（对应 Python 原版 config.py 的 buff栏设置） ----------
+    // 整体开关（原版 BUFFBAR_ENABLED）：False 时整栏不画。
+    private const bool BuffBarEnabled = true;
+
+    // 格子边长 = 方块宽 ÷ 每排格数，夹在最小/最大边长之间（最大为 0 = 不封顶）；前 1 排画在方块内底边，其余排画在方块下方。
+    private const int BuffBarRows = 3;
+    private const int BuffBarRowsInBlock = 1;
+    private const int BuffBarColumns = 3;
+    private const float BuffBarTileMinSize = 24f;
+    private const float BuffBarTileMaxSize = 35f;
+
+    // 烧伤图标放大到格子的 1.5 倍；等级/层数数字基准字号 = 图标大小 × 0.8，放不下时自动缩小。
+    private const float BurnIconGridRatio = 1.5f;
+    private const float BurnNumFontSizeRatio = 0.8f;
+
+    // 描边粗细按原版 ptext 口径：描边像素 = 比例 × 字号 ÷ 24（原版 OUTLINE_UNIT）。
+    private const float OutlineUnit = 1f / 24f;
+    private const float BurnNumOutlineWidth = 2.2f;
+    private const float ChargeNumOutlineWidth = 1.3f;
 
     /// <summary>要显示的战斗世界；为 null 时只画空战场。</summary>
     public BattleWorld? World { get; private set; }
@@ -36,6 +58,12 @@ public partial class BattleView : Node2D
 
     /// <summary>方块 id → 贴图相对路径（由 GameSession 注入，例如 block_1 → units/block_1.png）。</summary>
     public Func<string, string?>? TextureProvider { get; set; }
+
+    /// <summary>
+    /// 状态 id → buff 栏图标贴图相对路径（由 GameSession 注入，来自状态图鉴的 icon 字段）。
+    /// 没有登记图标的状态（例如冰冻、冰减速）不画进 buff 栏——和 Python 原版一致。
+    /// </summary>
+    public Func<string, string?>? StatusIconProvider { get; set; }
 
     /// <summary>冰冻 / 冰减速 / 烈焰升级的贴图变体缓存（原版是开局前做一次染色贴图，这里首次用时生成后缓存）。</summary>
     private readonly Dictionary<(string BlockId, string Variant), Texture2D?> _variantTextures = new();
@@ -93,14 +121,19 @@ public partial class BattleView : Node2D
         // ⑥ 墙壁（画在方块上面，和 Python 原版一致：墙压住越界部分）
         DrawWalls();
 
-        // ⑦ 血条 / 护盾条 / 状态图标（原版画在墙壁之上，可以穿过下墙显示）
+        // ⑦ buff 栏（原版画在墙壁之上的信息层；血条显示优先级更高，所以先画 buff 栏）
         foreach (BallState ball in world.Balls)
         {
-            DrawBallBars(ball);
             DrawStatusIcons(ball);
         }
 
-        // ⑧ 状态数字（冰冻剩余秒、被撞次数、充能次数）与选中描边
+        // ⑧ 血条 / 护盾条（原版显示优先级最高，画在 buff 栏上面）
+        foreach (BallState ball in world.Balls)
+        {
+            DrawBallBars(ball);
+        }
+
+        // ⑨ 状态数字（冰冻剩余秒、被撞次数、充能次数）与选中描边
         foreach (BallState ball in world.Balls)
         {
             DrawStatusNumbers(ball);
@@ -498,49 +531,116 @@ public partial class BattleView : Node2D
         }
     }
 
+    /// <summary>
+    /// 画 buff 栏（对应 Python 原版 build_buff_icons + 画 buff栏的逻辑）：
+    /// 只画状态图鉴里登记了 icon 的状态——冰冻 / 冰减速这类没登记图标的状态不会出现、也不占格子。
+    /// 从左到右、从上到下排：前 BuffBarRowsInBlock 排贴着方块内底边，其余排画在方块下方；
+    /// 格子边长 = 方块宽 ÷ 每排格数，夹在最小 / 最大边长之间（小方块不小于 24，大方块不超过 35）。
+    /// 烧伤图标放大到格子的 1.5 倍，图标上再叠烧伤等级（左下）与层数（右下）两个小数字。
+    /// </summary>
     private void DrawStatusIcons(BallState ball)
     {
-        var statuses = new List<string>();
-        if (ball.Frozen)
+        Func<string, string?>? iconProvider = StatusIconProvider;
+        if (!BuffBarEnabled || iconProvider is null)
         {
-            statuses.Add("frozen");
+            return; // 整栏关闭，或没有图标来源就整栏不画（等价原版 BUFFBAR_ENABLED = False）
         }
 
-        if (ball.IceSlowed)
+        float tile = Mathf.Max((float)ball.HitboxWidth / BuffBarColumns, BuffBarTileMinSize);
+        if (BuffBarTileMaxSize > 0f)
         {
-            statuses.Add("ice_slow");
+            tile = Mathf.Min(tile, BuffBarTileMaxSize); // 最大边长 0 = 不封顶（原版规则）
         }
-
-        if (ball.Statuses.ContainsKey("burn"))
+        int slot = 0;
+        foreach (KeyValuePair<string, StatusInstance> pair in ball.Statuses)
         {
-            statuses.Add("burn");
-        }
+            string statusId = pair.Key;
+            string? iconPath = iconProvider(statusId);
+            if (string.IsNullOrEmpty(iconPath))
+            {
+                continue; // 没登记 icon：不画、不占格子（原版规则）
+            }
 
-        if (ball.Statuses.ContainsKey("charge_boost"))
-        {
-            statuses.Add("charge_boost");
-        }
+            Texture2D? texture = UiTheme.LoadTexture(iconPath);
+            if (texture is null)
+            {
+                continue; // 图标文件缺失：同样不画、不占格子（原版只打警告）
+            }
 
-        const float iconSize = 16f;
-        float iconX = (float)ball.X + 3f;
-        float iconY = (float)ball.Y + (float)ball.HitboxHeight - iconSize - 3f;
-        for (int i = 0; i < statuses.Count; i++)
-        {
-            UiTheme.DrawStatusIcon(this, statuses[i], new Rect2(iconX + i * (iconSize + 2f), iconY, iconSize, iconSize));
-        }
+            int row = slot / BuffBarColumns;
+            if (row >= BuffBarRows)
+            {
+                break; // 3 排格位排满就不再往后画
+            }
 
-        // 烧伤图标左下角画“等级”、右下角画“层数”（原版 BURN_NUM_* 颜色）。
-        int burnIndex = statuses.IndexOf("burn");
-        if (burnIndex >= 0 && ball.Statuses.TryGetValue("burn", out StatusInstance? burn))
-        {
-            float burnX = iconX + burnIndex * (iconSize + 2f);
-            string levelText = ((int)Math.Round(burn.GetParam("level"))).ToString();
-            string stacksText = ((int)Math.Round(burn.GetParam("stacks"))).ToString();
-            UiTheme.DrawTextBold(this, levelText, 9, BurnNumColor, burnX + 1f, iconY + iconSize - 7f);
-            float stacksWidth = UiTheme.FontBold.GetStringSize(stacksText, HorizontalAlignment.Left, -1, 9).X;
-            UiTheme.DrawTextBold(this, stacksText, 9, BurnNumColor, burnX + iconSize - stacksWidth - 1f, iconY + iconSize - 7f);
+            int col = slot % BuffBarColumns;
+            slot++;
+            float tileX = (float)ball.X + col * tile;
+            float tileY = row < BuffBarRowsInBlock
+                ? (float)ball.Y + (float)ball.HitboxHeight - (BuffBarRowsInBlock - row) * tile
+                : (float)ball.Y + (float)ball.HitboxHeight + (row - BuffBarRowsInBlock) * tile;
+
+            // 图标在格子正中间；烧伤图标比格子大（占 1.5 格），居中后两边各溢出 0.25 格。
+            float iconSize = statusId == "burn" ? tile * BurnIconGridRatio : tile;
+            float iconX = tileX + (tile - iconSize) * 0.5f;
+            float iconY = tileY + (tile - iconSize) * 0.5f;
+            DrawTextureRect(texture, new Rect2(iconX, iconY, iconSize, iconSize), false);
+
+            // 烧伤图标左下角画“等级”、右下角画“层数”（原版 BURN_NUM_*）。
+            if (statusId == "burn")
+            {
+                DrawBurnNumbers(pair.Value, iconX, iconY, iconSize);
+            }
         }
     }
+
+    /// <summary>
+    /// 烧伤图标上的等级 / 层数数字（原版 BURN_NUM_*）：左下 = 等级，右下 = 层数，深色描边；
+    /// 字号从「图标大小 × 0.8」起步，两个数字加边距放不下就按比例自动缩小（最小 8），所以不会重叠。
+    /// </summary>
+    private void DrawBurnNumbers(StatusInstance burn, float iconX, float iconY, float iconSize)
+    {
+        string levelText = ((int)Math.Round(burn.GetParam("level"))).ToString();
+        string stacksText = ((int)Math.Round(burn.GetParam("stacks"))).ToString();
+        int numPx = Math.Max(8, (int)(iconSize * BurnNumFontSizeRatio));
+        float numPad = numPx * 0.2f; // 数字离图标角的小边距（原版 num_pad = 字号 × 0.2）
+        while (true)
+        {
+            int outline = OutlineSize(BurnNumOutlineWidth, numPx);
+            float levelWidth = MeasureBold(levelText, numPx, outline);
+            float stacksWidth = MeasureBold(stacksText, numPx, outline);
+            if (numPx <= 8 || levelWidth + stacksWidth + 2f * numPad <= iconSize)
+            {
+                break;
+            }
+
+            int next = Math.Max(8, (int)(numPx * (iconSize - 2f * numPad) / (levelWidth + stacksWidth)));
+            if (next >= numPx)
+            {
+                next = numPx - 1;
+            }
+
+            numPx = next;
+            numPad = numPx * 0.2f;
+        }
+
+        int burnOutline = OutlineSize(BurnNumOutlineWidth, numPx);
+        float digitBottom = iconY + iconSize - numPad; // 数字底边对齐图标底边（往上留一点边距）
+        float digitTop = digitBottom - numPx;
+        float stacksX = iconX + iconSize - numPad - MeasureBold(stacksText, numPx, burnOutline);
+        UiTheme.DrawTextBold(this, levelText, numPx, BurnNumColor, iconX + numPad, digitTop,
+            outlineColor: BurnNumOutlineColor, outlineSize: burnOutline);
+        UiTheme.DrawTextBold(this, stacksText, numPx, BurnNumColor, stacksX, digitTop,
+            outlineColor: BurnNumOutlineColor, outlineSize: burnOutline);
+    }
+
+    /// <summary>原版描边像素口径：描边宽 = 比例 × 字号 ÷ 24，至少 1 像素。</summary>
+    private static int OutlineSize(float widthRatio, int fontSize)
+        => Math.Max(1, (int)Math.Ceiling(widthRatio * fontSize * OutlineUnit));
+
+    /// <summary>量加粗文字占多宽（含两侧描边），用于“放不下就自动缩小字号”的判断。</summary>
+    private static float MeasureBold(string text, int fontSize, int outlineSize)
+        => UiTheme.FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X + outlineSize * 2f;
 
     // ---------- 状态数字 / 选中描边 ----------
 
@@ -557,21 +657,30 @@ public partial class BattleView : Node2D
             UiTheme.DrawTextBold(this, hits, 12, FreezeHitColor, (float)(ball.X + ball.HitboxWidth) - textWidth - 1f, (float)ball.Y - 2f);
         }
 
-        // 方块中心：充能次数（只有 >0 才显示），字号随方块宽度自适应并自动缩小以放下
+        // 方块中心：充能次数（只有 >0 才显示）。字号 = 方块宽度 × 0.75，带深蓝描边；
+        // 次数很大放不下时按原版算法按比例自动缩小（左右各留字号 15% 的边距），保证不超出方块。
         if (ball.ChargeCount > 0)
         {
             string text = ball.ChargeCount.ToString();
-            float maxWidth = (float)ball.HitboxWidth * 0.85f;
-            int fontSize = (int)Math.Clamp(ball.HitboxWidth * 0.75, 8.0, 64.0);
-            while (fontSize > 8)
+            int fontSize = Math.Max(8, (int)Math.Round((float)ball.HitboxWidth * 0.75f));
+            float pad = fontSize * 0.15f;
+            while (true)
             {
-                float width = UiTheme.FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
-                if (width <= maxWidth)
+                int outline = OutlineSize(ChargeNumOutlineWidth, fontSize);
+                float width = MeasureBold(text, fontSize, outline);
+                if (fontSize <= 8 || width + 2f * pad <= (float)ball.HitboxWidth)
                 {
                     break;
                 }
 
-                fontSize--;
+                int next = Math.Max(8, (int)(fontSize * ((float)ball.HitboxWidth - 2f * pad) / width));
+                if (next >= fontSize)
+                {
+                    next = fontSize - 1;
+                }
+
+                fontSize = next;
+                pad = fontSize * 0.15f;
             }
 
             UiTheme.DrawTextBold(
@@ -581,7 +690,9 @@ public partial class BattleView : Node2D
                 ChargeNumColor,
                 (float)ball.CenterX,
                 (float)ball.CenterY - fontSize * 0.5f,
-                centered: true);
+                centered: true,
+                outlineColor: ChargeNumOutlineColor,
+                outlineSize: OutlineSize(ChargeNumOutlineWidth, fontSize));
         }
     }
 

@@ -96,6 +96,7 @@ public partial class BattleScreen : Control
         _view = new BattleView();
         AddChild(_view);
         _view.TextureProvider = ResolveTexture;
+        _view.StatusIconProvider = _session.StatusIconPath;
         _view.Position = Vector2.Zero;
 
         _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };

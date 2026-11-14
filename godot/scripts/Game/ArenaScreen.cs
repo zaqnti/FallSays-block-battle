@@ -114,6 +114,7 @@ public partial class ArenaScreen : Control
         AddChild(_view);
         _view.Position = Vector2.Zero;
         _view.TextureProvider = ResolveTexture;
+        _view.StatusIconProvider = _session.StatusIconPath;
         _view.Visible = false;
 
         _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };

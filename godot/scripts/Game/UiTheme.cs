@@ -238,7 +238,10 @@ public static class UiTheme
         target.DrawString(Font, new Vector2(px, py), text, HorizontalAlignment.Left, -1, fontSize, color);
     }
 
-    /// <summary>用加粗字体画一段文字（原版图鉴 id、底部提示用加粗）。</summary>
+    /// <summary>
+    /// 用加粗字体画一段文字（原版图鉴 id、底部提示用加粗）。
+    /// outlineColor 不为 null 时会先画一圈描边（原版烧伤数字、充能数字带深色描边）。
+    /// </summary>
     public static void DrawTextBold(
         CanvasItem target,
         string text,
@@ -246,7 +249,9 @@ public static class UiTheme
         Color color,
         float x,
         float y,
-        bool centered = false)
+        bool centered = false,
+        Color? outlineColor = null,
+        int outlineSize = 0)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -255,7 +260,13 @@ public static class UiTheme
 
         Vector2 size = FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
         float px = centered ? x - size.X * 0.5f : x;
-        target.DrawString(FontBold, new Vector2(px, y + fontSize * 0.35f), text, HorizontalAlignment.Left, -1, fontSize, color);
+        var position = new Vector2(px, y + fontSize * 0.35f);
+        if (outlineColor is not null && outlineSize > 0)
+        {
+            target.DrawStringOutline(FontBold, position, text, HorizontalAlignment.Left, -1, fontSize, outlineSize, outlineColor.Value);
+        }
+
+        target.DrawString(FontBold, position, text, HorizontalAlignment.Left, -1, fontSize, color);
     }
 
     /// <summary>画一段文字并返回它占的矩形（用于按钮文字/判定区）。</summary>
@@ -468,33 +479,5 @@ public static class UiTheme
         }
 
         return AccumulatedNeutral;
-    }
-
-    /// <summary>画状态小图标（用 status 子文件夹的贴图，没有贴图时画小色块）。</summary>
-    public static void DrawStatusIcon(CanvasItem target, string statusId, Rect2 rect)
-    {
-        string path = statusId switch
-        {
-            "burn" => "status/burn.png",
-            "charge_boost" => "status/charge_boost.png",
-            _ => "",
-        };
-
-        Texture2D? texture = path.Length > 0 ? LoadTexture(path) : null;
-        if (texture is not null)
-        {
-            target.DrawTextureRect(texture, rect, false);
-            return;
-        }
-
-        Color color = statusId switch
-        {
-            "frozen" => Color.Color8(150, 210, 255),
-            "ice_slow" => Color.Color8(120, 180, 240),
-            "burn" => Color.Color8(240, 150, 60),
-            "charge_boost" => Color.Color8(120, 220, 255),
-            _ => Color.Color8(200, 200, 200),
-        };
-        target.DrawRect(rect, color);
     }
 }

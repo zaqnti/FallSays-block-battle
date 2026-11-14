@@ -81,6 +81,7 @@ public partial class EditorScreen : Control
         // 战场与面板按钮都来自场景文件 CustomMode.tscn；这里只接上数据与点击事件。
         _view = GetNode<BattleView>("BattleView");
         _view.TextureProvider = ResolveTexture;
+        _view.StatusIconProvider = _session.StatusIconPath;
 
         _backButton = GetNode<Button>("BackButton");
         _homeButton = GetNode<Button>("HomeButton");
