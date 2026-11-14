@@ -115,6 +115,9 @@ public static class UiTheme
         FontWeight = 700,
     };
 
+    /// <summary>阴影偏移口径（对应原版 ptext 的 SHADOW_UNIT = 1/18）：阴影像素 = 比例 × 字号 ÷ 18。</summary>
+    private const float ShadowUnit = 1f / 18f;
+
     // ---------- 贴图缓存 ----------
     private static readonly Dictionary<string, Texture2D?> Textures = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, GradientTexture2D> Gradients = new(StringComparer.Ordinal);
@@ -293,6 +296,51 @@ public static class UiTheme
         }
 
         target.DrawString(Font, new Vector2(px, py), text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    /// <summary>
+    /// 按文字“墨迹中心”定位画一段文字（对应原版 ptext 的 center 定位口径）：文字正中心 = (centerX, centerY)。
+    /// 垂直方向用字体 ascent/descent 反算基线，所以不同字号、加粗/不加粗都能真正落在中心，
+    /// 不会像只加字号偏移那样往上/往下飘（原版伤害数字、充能次数、血条数字、开始/胜利文字都用这个口径）。
+    /// shadow=true 时先画一层黑色阴影（原版 ptext 阴影：偏移 = 1.2 × 字号 ÷ 18，胜利文字用）。
+    /// outlineColor 不为 null 时先画一圈描边（充能次数等带深色描边的数字用）。
+    /// </summary>
+    public static void DrawTextCentered(
+        CanvasItem target,
+        string text,
+        int fontSize,
+        Color color,
+        float centerX,
+        float centerY,
+        bool bold = false,
+        bool shadow = false,
+        Color? outlineColor = null,
+        int outlineSize = 0)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        Font font = bold ? FontBold : Font;
+        Vector2 size = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float ascent = font.GetAscent(fontSize);
+        float descent = font.GetDescent(fontSize);
+        float baseline = centerY + (ascent - descent) * 0.5f;
+        var position = new Vector2(centerX - size.X * 0.5f, baseline);
+
+        if (shadow)
+        {
+            float offset = Math.Max(1f, fontSize * ShadowUnit * 1.2f);
+            target.DrawString(font, position + new Vector2(offset, offset), text, HorizontalAlignment.Left, -1, fontSize, Colors.Black);
+        }
+
+        if (outlineColor is not null && outlineSize > 0)
+        {
+            target.DrawStringOutline(font, position, text, HorizontalAlignment.Left, -1, fontSize, outlineSize, outlineColor.Value);
+        }
+
+        target.DrawString(font, position, text, HorizontalAlignment.Left, -1, fontSize, color);
     }
 
     // ---------- 圆角矩形 ----------

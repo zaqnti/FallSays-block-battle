@@ -108,17 +108,23 @@ public partial class BattleView : Node2D
         // ③ 绳子（方块下面、火焰区上面；原版使用绳子贴图拉伸旋转）
         DrawRopes(world);
 
-        // ④ 充能球 / 电球（方块下面，三层光晕）
-        DrawChargeBalls(world);
-        DrawElectricBalls(world);
-
-        // ⑤ 方块本体（贴图、冰冻覆盖、队伍边框）
+        // ④ 方块本体（贴图、冰冻覆盖、队伍边框）+ 选中黄框。
+        // 原版选中框是在方块循环里、墙壁之前画的（只是显示层，不改变碰撞箱），
+        // 所以方块贴着墙壁时选中框会被墙壁压住——这里保持同一层级。
         foreach (BallState ball in world.Balls)
         {
             DrawBallBody(ball);
+            if (Selected is not null && ReferenceEquals(Selected, ball) && ball.IsAlive)
+            {
+                DrawSelectionOutline(ball);
+            }
         }
 
-        // ⑥ 墙壁（画在方块上面，和 Python 原版一致：墙压住越界部分）
+        // ⑤ 充能球 / 电球（原版画在方块上面一层、墙壁下面一层，三层同心圆且不透明）
+        DrawChargeBalls(world);
+        DrawElectricBalls(world);
+
+        // ⑥ 墙壁（画在方块和球上面，和 Python 原版一致：墙压住越界部分）
         DrawWalls();
 
         // ⑦ buff 栏（原版画在墙壁之上的信息层；血条显示优先级更高，所以先画 buff 栏）
@@ -133,15 +139,10 @@ public partial class BattleView : Node2D
             DrawBallBars(ball);
         }
 
-        // ⑨ 状态数字（冰冻剩余秒、被撞次数、充能次数）与选中描边
+        // ⑨ 状态数字（冰冻剩余秒、被撞次数、充能次数）：原版画在窗口层、压在所有内容最上面
         foreach (BallState ball in world.Balls)
         {
             DrawStatusNumbers(ball);
-        }
-
-        if (Selected is not null && Selected.IsAlive)
-        {
-            DrawSelectionOutline(Selected);
         }
     }
 
@@ -248,9 +249,8 @@ public partial class BattleView : Node2D
             Color core = positive ? Colors.White : Color.Color8(230, 245, 255);
             var center = new Vector2((float)ball.X, (float)ball.Y);
 
-            // 三层光晕：外层低透明度，中层主体，内层高光核心。
-            glow.A = 0.35f;
-            DrawCircle(center, 6f * 2.2f, glow);
+            // 三层同心圆（原版不透明）：外圈光晕 = 半径 × 1.7，球体 = 半径，中心高光 = 半径 × 0.45。
+            DrawCircle(center, 6f * 1.7f, glow);
             DrawCircle(center, 6f, body);
             DrawCircle(center, 6f * 0.45f, core);
         }
@@ -263,10 +263,11 @@ public partial class BattleView : Node2D
             var center = new Vector2((float)ball.X, (float)ball.Y);
             float radius = (float)ball.Radius;
             Color glow = Color.Color8(140, 190, 255);
-            glow.A = 0.30f;
-            DrawCircle(center, radius * 2.2f, glow);
+
+            // 三层同心圆（原版不透明）：光晕 = 半径 × 1.8，球体 = 半径，中心高光 = 半径 × 0.45。
+            DrawCircle(center, radius * 1.8f, glow);
             DrawCircle(center, radius, Color.Color8(45, 105, 255));
-            DrawCircle(center, radius * 0.5f, Color.Color8(240, 252, 255));
+            DrawCircle(center, radius * 0.45f, Color.Color8(240, 252, 255));
         }
     }
 
@@ -519,7 +520,9 @@ public partial class BattleView : Node2D
         float ratio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Hp / ball.MaxHp, 0.0, 1.0);
         DrawRect(new Rect2(barX, barY, barWidth, 16f), Colors.Black);
         DrawRect(new Rect2(barX + 1.5f, barY + 1.5f, Math.Max(0f, barWidth - 3f) * ratio, 13f), UiTheme.HpBarFill);
-        UiTheme.DrawText(this, ((int)Math.Round(ball.Hp)).ToString(), 13, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, centered: true);
+
+        // 生命数字：原版按实际小数位显示（最多 5 位，整数就不带小数）、黑色加粗、精确居中在血条里。
+        UiTheme.DrawTextCentered(this, FormatHp(ball.Hp), 13, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, bold: true);
 
         // 护盾条画在血条外侧：血条在上方就画在血条上方；血条翻到下方就画在血条下面。
         if (ball.Shield > 0)
@@ -529,6 +532,13 @@ public partial class BattleView : Node2D
             DrawRect(new Rect2(barX, shieldY, barWidth, 6f), Colors.Black);
             DrawRect(new Rect2(barX + 1f, shieldY + 1f, Math.Max(0f, barWidth - 2f) * shieldRatio, 4f), UiTheme.ShieldBarFill);
         }
+    }
+
+    /// <summary>血条数字：整数显示整数，小数按实际小数位显示（最多 5 位，对应原版 round(hp, 5)）。</summary>
+    private static string FormatHp(double hp)
+    {
+        double rounded = Math.Round(hp, 5);
+        return rounded.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -626,11 +636,14 @@ public partial class BattleView : Node2D
 
         int burnOutline = OutlineSize(BurnNumOutlineWidth, numPx);
         float digitBottom = iconY + iconSize - numPad; // 数字底边对齐图标底边（往上留一点边距）
-        float digitTop = digitBottom - numPx;
+        // 原版按“数字底边”定位：基线 = 底边 - descent，再换算成 DrawTextBold 的 y
+        //（DrawTextBold 内部会把 y 再偏移 字号×0.35 当基线，这里先减掉）。
+        float digitBaseline = digitBottom - UiTheme.FontBold.GetDescent(numPx);
+        float digitY = digitBaseline - numPx * 0.35f;
         float stacksX = iconX + iconSize - numPad - MeasureBold(stacksText, numPx, burnOutline);
-        UiTheme.DrawTextBold(this, levelText, numPx, BurnNumColor, iconX + numPad, digitTop,
+        UiTheme.DrawTextBold(this, levelText, numPx, BurnNumColor, iconX + numPad, digitY,
             outlineColor: BurnNumOutlineColor, outlineSize: burnOutline);
-        UiTheme.DrawTextBold(this, stacksText, numPx, BurnNumColor, stacksX, digitTop,
+        UiTheme.DrawTextBold(this, stacksText, numPx, BurnNumColor, stacksX, digitY,
             outlineColor: BurnNumOutlineColor, outlineSize: burnOutline);
     }
 
@@ -683,14 +696,15 @@ public partial class BattleView : Node2D
                 pad = fontSize * 0.15f;
             }
 
-            UiTheme.DrawTextBold(
+            // 原版用 anchor=0.5（文字中心）定位：数字正中心 = 方块正中心（垂直也真居中）。
+            UiTheme.DrawTextCentered(
                 this,
                 text,
                 fontSize,
                 ChargeNumColor,
                 (float)ball.CenterX,
-                (float)ball.CenterY - fontSize * 0.5f,
-                centered: true,
+                (float)ball.CenterY,
+                bold: true,
                 outlineColor: ChargeNumOutlineColor,
                 outlineSize: OutlineSize(ChargeNumOutlineWidth, fontSize));
         }

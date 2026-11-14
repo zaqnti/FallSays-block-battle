@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using BallGame.Core;
 using BallGame.Domain;
@@ -24,6 +25,16 @@ public partial class BattleScreen : Control
     private const string RecordFailText = "记录创建失败";
     private const string RecordDirectoryName = "作战记录";
     private const double RecordHintSeconds = 2.0;
+
+    // 伤害/回血飘字参数（对应 Python 原版 config.py 的 DAMAGE_* / HEAL_*）：
+    // 字号 = clamp(方块宽 × 0.3, 20, 50) → 再按「数值 ÷ 50」缩放 → 再夹回 20~50。
+    private const double FloatFontSizeFactor = 0.3;
+    private const double FloatFontSizeMin = 20.0;
+    private const double FloatFontSizeMax = 50.0;
+    private const double FloatFontSizeBase = 50.0;
+    private const double FloatOffsetMin = 25.0;
+    private const double FloatOffsetMax = 60.0;
+    private const double FloatOffsetOpacity = 50.0 / 255.0;
 
     public event Action? BackRequested;
     public event Action? CreateRequested;
@@ -77,6 +88,7 @@ public partial class BattleScreen : Control
         public double Age;
         public BallState? Ball;
         public float OffsetX;
+        public float OffsetY;
     }
 
     public void Setup(GameSession session, bool autoStart = true, BattleWorld? world = null)
@@ -197,7 +209,8 @@ public partial class BattleScreen : Control
         _resetRect = new Rect2(688, 840, 96, 44);
         _createBlockRect = new Rect2(16, 840, 120, 44);
 
-        Vector2 startSize = UiTheme.Font.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
+        // 原版「开始游戏」文字是加粗的（ptext bold=True），判定区也按加粗后的大小量。
+        Vector2 startSize = UiTheme.FontBold.GetStringSize("开始游戏", HorizontalAlignment.Left, -1, 60);
         _startRect = new Rect2(400 - startSize.X * 0.5f - 10, 300 - startSize.Y * 0.5f - 10, startSize.X + 20, startSize.Y + 20);
     }
 
@@ -286,11 +299,11 @@ public partial class BattleScreen : Control
             double delta = ball.Hp - hpBefore;
             if (delta <= -0.05)
             {
-                AddFloat("-" + (int)Math.Round(-delta), ball, UiTheme.DamageTextColor, (int)Math.Clamp(ball.HitboxWidth * 0.3, 20, 50));
+                AddFloat("-" + FormatFloatValue(-delta), ball, UiTheme.DamageTextColor, -delta);
             }
             else if (delta >= 0.05)
             {
-                AddFloat("+" + (int)Math.Round(delta), ball, UiTheme.HealTextColor, (int)Math.Clamp(ball.HitboxWidth * 0.3, 20, 50));
+                AddFloat("+" + FormatFloatValue(delta), ball, UiTheme.HealTextColor, delta);
             }
         }
 
@@ -300,28 +313,72 @@ public partial class BattleScreen : Control
         }
     }
 
-    private void AddFloat(string text, BallState ball, Color color, int fontSize)
+    /// <summary>
+    /// 数字文本（原版规则）：先把数值四舍五入到 2 位小数去掉浮点尾巴；是整数就显示整数，
+    /// 是小数就显示实际小数位（例如 -20、-20.3）。
+    /// </summary>
+    private static string FormatFloatValue(double value)
     {
-        // 同一个方块短时间连出多个数字时，左右错开一点，避免完全叠在一起（原版 DAMAGE_OFFSET_* 的做法）。
-        int nearby = 0;
+        double rounded = Math.Round(value, 2);
+        return rounded.ToString("0.##", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>飘字不透明度（对应原版 DAMAGE_/HEAL_ 的 255 → 显示 1 秒 → 每秒减 510，总计 1.5 秒）。</summary>
+    private static float FloatAlpha(double age)
+        => age <= 1.0 ? 1f : Math.Max(0f, 1f - (float)(age - 1.0) * 2f);
+
+    /// <summary>
+    /// 新增一个伤害/回血飘字（原版 add_damage_number 的做法）：
+    /// 字号按「方块宽 × 0.3 → 数值 ÷ 50 缩放 → 夹 20~50」算；
+    /// 同一个方块上还有“很显眼”的旧数字（不透明度 ≥ 50/255）时，
+    /// 新数字随机向左 / 向右 / 向下偏移 25~60 像素，避免完全盖住旧数字。
+    /// </summary>
+    private void AddFloat(string text, BallState ball, Color color, double amount)
+    {
+        double baseSize = Math.Clamp(ball.HitboxWidth * FloatFontSizeFactor, FloatFontSizeMin, FloatFontSizeMax);
+        double scaled = baseSize * (amount / FloatFontSizeBase);
+        int fontSize = (int)Math.Round(Math.Clamp(scaled, FloatFontSizeMin, FloatFontSizeMax));
+
+        bool hasVisible = false;
         foreach (FloatingNumber existing in _floats)
         {
-            if (ReferenceEquals(existing.Ball, ball) && existing.Age < 0.6)
+            if (ReferenceEquals(existing.Ball, ball) && FloatAlpha(existing.Age) >= (float)FloatOffsetOpacity)
             {
-                nearby++;
+                hasVisible = true;
+                break;
             }
         }
 
-        int step = (nearby + 1) / 2;
-        float offsetX = nearby == 0 ? 0f : (nearby % 2 == 1 ? 18f : -18f) * step;
+        float offsetX = 0f;
+        float offsetY = 0f;
+        if (hasVisible)
+        {
+            // 随机挑方向：左、右、下（和原版 random.choice([(-1,0),(1,0),(0,1)]) 一致）。
+            int direction = Random.Shared.Next(3);
+            float distance = (float)(FloatOffsetMin + Random.Shared.NextDouble() * (FloatOffsetMax - FloatOffsetMin));
+            if (direction == 0)
+            {
+                offsetX = -distance;
+            }
+            else if (direction == 1)
+            {
+                offsetX = distance;
+            }
+            else
+            {
+                offsetY = distance;
+            }
+        }
+
         _floats.Add(new FloatingNumber
         {
             Text = text,
-            Position = new Vector2((float)ball.CenterX + offsetX, (float)ball.Y - 10),
+            Position = new Vector2((float)ball.CenterX + offsetX, (float)ball.CenterY + offsetY),
             Color = color,
             FontSize = fontSize,
             Ball = ball,
             OffsetX = offsetX,
+            OffsetY = offsetY,
         });
     }
 
@@ -331,13 +388,15 @@ public partial class BattleScreen : Control
         {
             FloatingNumber number = _floats[i];
             number.Age += delta;
-            // 飘字贴着方块走：方块还活着时每帧跟着它移动，死亡后停在最后位置继续上升淡出。
+            // 飘字贴着方块中心走：方块还活着时每帧跟着它移动，死亡后停在最后位置继续上升淡出。
             if (number.Ball is not null && number.Ball.IsAlive)
             {
-                number.Position = new Vector2((float)number.Ball.CenterX + number.OffsetX, (float)number.Ball.Y - 10);
+                number.Position = new Vector2(
+                    (float)number.Ball.CenterX + number.OffsetX,
+                    (float)number.Ball.CenterY + number.OffsetY);
             }
 
-            if (number.Age > 1.5)
+            if (FloatAlpha(number.Age) <= 0f)
             {
                 _floats.RemoveAt(i);
             }
@@ -613,13 +672,13 @@ public partial class BattleScreen : Control
             UiTheme.DrawText(overlay, _recordHintText, 18, Color.Color8(60, 60, 90), 400, 676, centered: true);
         }
 
-        // 伤害/回血飘字
+        // 伤害/回血飘字：原版带小数、字号随数值变化、加粗、文字中心对齐（不是左上角）。
         foreach (FloatingNumber number in _floats)
         {
-            float alpha = number.Age <= 1.0 ? 1f : Math.Max(0f, 1f - (float)(number.Age - 1.0) * 2f);
+            float alpha = FloatAlpha(number.Age);
             var color = new Color(number.Color.R, number.Color.G, number.Color.B, alpha);
             float y = number.Position.Y - (float)(number.Age * 48.0);
-            UiTheme.DrawText(overlay, number.Text, number.FontSize, color, number.Position.X, y, centered: true);
+            UiTheme.DrawTextCentered(overlay, number.Text, number.FontSize, color, number.Position.X, y, bold: true);
         }
 
         if (_world is null)
@@ -627,11 +686,11 @@ public partial class BattleScreen : Control
             return;
         }
 
-        // 开始文字（未开始时显示在战场中央）
+        // 开始文字（未开始时显示在战场中央；原版加粗、无阴影、按文字中心定位）
         if (!_started && _world.Victory is null)
         {
             Color color = _hover == HoverTarget.Start ? UiTheme.StartTextHoverColor : UiTheme.StartTextColor;
-            UiTheme.DrawText(overlay, "开始游戏", 60, color, 400, 300, centered: true);
+            UiTheme.DrawTextCentered(overlay, "开始游戏", 60, color, 400, 300, bold: true);
             return;
         }
 
@@ -657,10 +716,11 @@ public partial class BattleScreen : Control
                 color = UiTheme.VictoryTextColor;
             }
 
-            UiTheme.DrawText(overlay, text, 60, color, 400, 300, centered: true, shadow: true);
+            // 原版胜利文字：整窗中心（战斗区居中的横坐标 400，窗口高 900 的一半 450）、字号 60、带阴影。
+            UiTheme.DrawTextCentered(overlay, text, 60, color, 400, 450, shadow: true);
             if (_victoryElapsed >= VictoryDelay)
             {
-                UiTheme.DrawText(overlay, "点「重置」或「主界面」继续", 18, Color.Color8(90, 90, 90), 400, 360, centered: true);
+                UiTheme.DrawText(overlay, "点「重置」或「主界面」继续", 18, Color.Color8(90, 90, 90), 400, 510, centered: true);
             }
         }
     }
