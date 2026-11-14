@@ -16,6 +16,9 @@ public partial class BattleView : Node2D
     private const float FieldWidth = 800f;
     private const float FieldHeight = 600f;
 
+    // 方块阵营色边框的粗细：画在方块边缘内侧（原版 TEAM_RING_THICKNESS = 4）。
+    private const float TeamRingThickness = 4f;
+
     private static readonly Color IceTintColor = new(150f / 255f, 210f / 255f, 1f, 1f);
     private const float IceSlowTintRatio = 0.35f;
     private const float FrozenTintRatio = 0.7f;
@@ -299,19 +302,37 @@ public partial class BattleView : Node2D
         }
 
         // 队伍色边框：只有 A/B/C/D 四个正常队伍画；隐藏电极阵营不画（原版规则）。
+        // 边框必须画在方块边缘内侧（对应原版 make_team_ring：沿贴图边缘往里画 4px），
+        // 不能画在方块外围，否则方块看起来会比实际大一圈。
         if (ball.Team is "A" or "B" or "C" or "D")
         {
             Color teamColor = UiTheme.TeamColor(ball.Team);
             teamColor.A = 170f / 255f;
             if (ball.IsCircle)
             {
-                DrawArc(new Vector2((float)ball.CenterX, (float)ball.CenterY), (float)ball.HitboxWidth * 0.5f, 0f, Mathf.Tau, 48, teamColor, 4.0f, true);
+                // 圆形方块：半径减掉半个线宽，整条环都落在方块边缘以内。
+                float radius = (float)ball.HitboxWidth * 0.5f - TeamRingThickness * 0.5f;
+                DrawArc(new Vector2((float)ball.CenterX, (float)ball.CenterY), radius, 0f, Mathf.Tau, 48, teamColor, TeamRingThickness, true);
             }
             else
             {
-                DrawRect(rect, teamColor, false, 4.0f);
+                DrawTeamRingInside(rect, teamColor);
             }
         }
+    }
+
+    /// <summary>方块的阵营色边框画在内侧：上/下各一条 4px 高、左/右各一条 4px 宽，四条恰好拼在方块内沿。</summary>
+    private void DrawTeamRingInside(Rect2 rect, Color color)
+    {
+        float thickness = Math.Min(TeamRingThickness, Math.Min(rect.Size.X, rect.Size.Y) * 0.5f);
+        float width = rect.Size.X;
+        float height = rect.Size.Y;
+        Vector2 origin = rect.Position;
+
+        DrawRect(new Rect2(origin, new Vector2(width, thickness)), color);
+        DrawRect(new Rect2(origin + new Vector2(0f, height - thickness), new Vector2(width, thickness)), color);
+        DrawRect(new Rect2(origin + new Vector2(0f, thickness), new Vector2(thickness, height - 2f * thickness)), color);
+        DrawRect(new Rect2(origin + new Vector2(width - thickness, thickness), new Vector2(thickness, height - 2f * thickness)), color);
     }
 
     /// <summary>按方块当前状态选择要画的贴图：烈焰升级 &gt; 冰冻 &gt; 冰减速 &gt; 普通。</summary>
@@ -521,8 +542,10 @@ public partial class BattleView : Node2D
         DrawRect(new Rect2(barX, barY, barWidth, 16f), Colors.Black);
         DrawRect(new Rect2(barX + 1.5f, barY + 1.5f, Math.Max(0f, barWidth - 3f) * ratio, 13f), UiTheme.HpBarFill);
 
-        // 生命数字：原版按实际小数位显示（最多 5 位，整数就不带小数）、黑色加粗、精确居中在血条里。
-        UiTheme.DrawTextCentered(this, FormatHp(ball.Hp), 13, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, bold: true);
+        // 生命数字：血条放得下就最多显示 2 位小数，放不下依次降到 1 位、整数，字号固定 13 加粗，
+        // 保证数字始终在黑色血条以内（不再显示 5 位小数，避免数字顶出血条、压在白色战场上看不清）。
+        (string hpText, int hpFontSize) = FormatHpForBar(ball.Hp, barWidth);
+        UiTheme.DrawTextCentered(this, hpText, hpFontSize, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, bold: true);
 
         // 护盾条画在血条外侧：血条在上方就画在血条上方；血条翻到下方就画在血条下面。
         if (ball.Shield > 0)
@@ -534,12 +557,41 @@ public partial class BattleView : Node2D
         }
     }
 
-    /// <summary>血条数字：整数显示整数，小数按实际小数位显示（最多 5 位，对应原版 round(hp, 5)）。</summary>
-    private static string FormatHp(double hp)
+    /// <summary>
+    /// 血条数字排版：先试最多 2 位小数（末尾的 0 不显示），文字比血条宽就依次降到 1 位小数、整数；
+    /// 字号固定 13 加粗，只有整数在极窄血条上仍放不下时才按比例缩小字号（最低 8），保证数字永不出血条。
+    /// </summary>
+    private static (string Text, int FontSize) FormatHpForBar(double hp, float barWidth)
     {
-        double rounded = Math.Round(hp, 5);
-        return rounded.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture);
+        const int maxFontSize = 13;
+        const int minFontSize = 8;
+        float widthLimit = Math.Max(1f, barWidth - 2f); // 左右各留 1px，数字不贴黑边
+
+        foreach (int decimals in new[] { 2, 1, 0 })
+        {
+            double rounded = Math.Round(hp, decimals);
+            string format = decimals == 0 ? "0" : decimals == 1 ? "0.#" : "0.##";
+            string text = rounded.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+            if (MeasureHpText(text, maxFontSize) <= widthLimit)
+            {
+                return (text, maxFontSize);
+            }
+        }
+
+        // 兜底：整数仍放不下（方块太窄、生命值很长）才逐步缩小字号，绝不超出黑色血条。
+        string integerText = Math.Round(hp).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+        int fontSize = maxFontSize;
+        while (fontSize > minFontSize && MeasureHpText(integerText, fontSize) > widthLimit)
+        {
+            fontSize--;
+        }
+
+        return (integerText, fontSize);
     }
+
+    /// <summary>量血条数字（黑色加粗、无描边）占多宽，用于判断该用几位小数。</summary>
+    private static float MeasureHpText(string text, int fontSize)
+        => UiTheme.FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
 
     /// <summary>
     /// 画 buff 栏（对应 Python 原版 build_buff_icons + 画 buff栏的逻辑）：

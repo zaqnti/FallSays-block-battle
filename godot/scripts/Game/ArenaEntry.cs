@@ -6,7 +6,7 @@ namespace BallGame.Game;
 /// <summary>
 /// 赌斗场入场界面（对应 Python 原版“赌斗场入场 → 初级场”两级画面）：
 ///   ① 入场页：渐变背景 + “赌斗场入场”标题 + 竖排“初级场”大按钮 + 返回主界面；
-///   ② 平台页：点过“初级场”之后显示，白底平台 + “开始赌斗”大按钮，点它才生成第 1 场阵容。
+///   ② 准备页：点过“初级场”之后显示，整屏白底卡片 + 居中的“开始赌斗”大按钮，点它才生成第 1 场阵容。
 ///
 /// 界面外观（背景、标题、按钮、金币图标）全部放在 <c>scenes/ArenaEntry.tscn</c> 里，
 /// 编辑器打开就能看到入场页；本脚本只做三件事：
@@ -29,6 +29,7 @@ public partial class ArenaEntry : Control
     private GameSession? _session;
     private Control _entryPage = null!;
     private Control _readyPage = null!;
+    private Label? _coinLabel;
     private double _autoElapsed;
     private int _autoStep;
 
@@ -42,6 +43,7 @@ public partial class ArenaEntry : Control
     {
         _entryPage = GetNode<Control>("EntryPage");
         _readyPage = GetNode<Control>("ReadyPage");
+        _coinLabel = GetNodeOrNull<Label>("CoinLabel");
 
         GetNode<Button>("EntryPage/EntryButton").Pressed += ShowReadyPage;
         GetNode<Button>("EntryPage/EntryBackButton").Pressed += () => BackRequested?.Invoke();
@@ -51,11 +53,19 @@ public partial class ArenaEntry : Control
         RefreshCoins();
     }
 
-    /// <summary>点“初级场”：从入场页切到平台页（不生成阵容，等“开始赌斗”）。</summary>
+    /// <summary>点“初级场”：从入场页切到准备页（不生成阵容，等“开始赌斗”）。</summary>
     private void ShowReadyPage()
     {
         _entryPage.Visible = false;
         _readyPage.Visible = true;
+        // 准备页是整屏白底，金色金币数字在白底上几乎看不见，切页时换成深棕色（入场页仍是金色）。
+        ApplyCoinColor(UiTheme.CoinTextDarkColor);
+    }
+
+    /// <summary>右上角金币数字的颜色：入场页用金色、白底准备页用深棕色，保证两种背景都看得清。</summary>
+    private void ApplyCoinColor(Color color)
+    {
+        _coinLabel?.AddThemeColorOverride("font_color", color);
     }
 
     /// <summary>截图验收专用：直接显示平台页（等同于点过“初级场”，不影响正常流程）。</summary>
