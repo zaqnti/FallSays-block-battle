@@ -845,7 +845,7 @@
   },
   "substitute": {
    "display_name": "替身",
-   "description": "你死亡时自身退场（不算死亡）并召唤替身上场；30 秒后若替身全部存活，你在替身的中间位置复活、替身退场；替身全部死亡才算你死亡。",
+   "description": "你死亡时自身退场（不算死亡）并召唤替身上场；30 秒后若替身全部存活，你在替身的中间位置复活、替身退场；替身全部死亡才算你死亡。复活后再次死亡可以重复触发（次数不限）；召唤时可按 amplify_* 参数给替身增幅（默认 0 = 不增幅），普通增益不共享。",
    "template": "substitute",
    "stand_block_ids": "block_ice,block_fire",
    "stand_name_suffixes": "·冰,·火",
@@ -853,6 +853,11 @@
    "revive_seconds": 30.0,
    "revive_condition": "all_alive",
    "revive_hp_ratio": 1.0,
+   "amplify_attack_ratio": 0.0,
+   "amplify_defense_ratio": 0.0,
+   "amplify_speed_ratio": 0.0,
+   "amplify_max_hp_ratio": 0.0,
+   "amplify_shield": 0.0,
    "tag": [
     "summon",
     "life",

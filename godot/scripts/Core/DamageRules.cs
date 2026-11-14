@@ -374,7 +374,7 @@ public sealed class BattleRules
             Toughness = 0.4, PullExponent = 1.5, WillBreak = false, Price = 6.0,
         };
 
-        // ---- 替身（template = substitute）的出厂默认值：与 config.json 的 ice_fire_song 一致 ----
+        // ---- 替身（template = substitute）的出厂默认值：与 config.json 的 substitute 条目一致 ----
         rules.EffectDisplayNames["substitute"] = "替身";
         rules.Substitutes["substitute"] = new SubstituteRule
         {
@@ -385,6 +385,11 @@ public sealed class BattleRules
             ReviveSeconds = 30.0,
             ReviveCondition = SubstituteReviveCondition.AllAlive,
             ReviveHpRatio = 1.0,
+            AmplifyAttackRatio = 0.0,
+            AmplifyDefenseRatio = 0.0,
+            AmplifySpeedRatio = 0.0,
+            AmplifyMaxHpRatio = 0.0,
+            AmplifyShield = 0.0,
         };
         return rules;
     }

@@ -391,7 +391,9 @@ public static class BattleRulesFactory
     /// <summary>
     /// 遍历特殊效果图鉴：凡是 template 为 substitute 的都生成一条替身规则。
     /// 必填字段：stand_block_ids（替身方块 id，逗号分隔）。可选字段：
-    /// stand_name_suffixes / summon_radius / revive_seconds / revive_condition / revive_hp_ratio。
+    /// stand_name_suffixes / summon_radius / revive_seconds / revive_condition / revive_hp_ratio /
+    /// amplify_attack_ratio / amplify_defense_ratio / amplify_speed_ratio / amplify_max_hp_ratio /
+    /// amplify_shield（增幅默认 0 = 不增幅）。
     /// 未知的 revive_condition 启动即报中文错（不许悄悄按默认值跑）。
     /// </summary>
     private static void BuildSubstituteRules(ConfigData data, BattleRules rules)
@@ -435,6 +437,11 @@ public static class BattleRulesFactory
                 ReviveSeconds = ReadDouble(effect, "revive_seconds", SubstituteSystem.DefaultReviveSeconds),
                 ReviveCondition = reviveCondition,
                 ReviveHpRatio = ReadDouble(effect, "revive_hp_ratio", 1.0),
+                AmplifyAttackRatio = ReadDouble(effect, "amplify_attack_ratio", 0.0),
+                AmplifyDefenseRatio = ReadDouble(effect, "amplify_defense_ratio", 0.0),
+                AmplifySpeedRatio = ReadDouble(effect, "amplify_speed_ratio", 0.0),
+                AmplifyMaxHpRatio = ReadDouble(effect, "amplify_max_hp_ratio", 0.0),
+                AmplifyShield = ReadDouble(effect, "amplify_shield", 0.0),
             };
         }
     }

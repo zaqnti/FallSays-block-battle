@@ -436,6 +436,7 @@ public partial class Main : Node2D
     /// 场景 1：摆一个「冰与火之歌」，把它打倒 → 确认本体退场、场上换成 2 个替身；
     /// 然后空跑 30 秒（替身互相同队不互伤）→ 确认本体在替身中点满血复活、替身退场。
     /// 场景 2：再开一局，替身召唤出来后直接把 2 个替身打死 → 确认本体真正死亡。
+    /// 场景 3：复活之后再把它打死 → 确认能第二次退场召唤替身（反复触发不限次数）。
     /// </summary>
     private bool RunSubstituteSelfTest(int? seed)
     {
@@ -498,8 +499,29 @@ public partial class Main : Node2D
                            && !deathWorld.Balls.Contains(doomed)
                            && !doomed.IsAlive;
 
-            bool ok = reviveOk && deathOk;
-            GD.Print($"[SUBSTITUTE] 替身自测：退场召唤 = {summonOk}，30 秒复活 = {reviveOk}，替身全死本体死亡 = {deathOk}");
+            // 场景 3：复活后再次被打死 → 再次退场召唤替身（反复触发，不限次数）。
+            BattleWorld repeatWorld = _session.CreateWorld(seed);
+            _session.SpawnBlock(repeatWorld, "ice_fire_song", 300, 300, "冰与火之歌", "A");
+            repeatWorld.StartBattle();
+            BallState repeatSong = repeatWorld.Balls[0];
+            DamageSystem.ApplyDamageToBall(repeatWorld, repeatSong, 9999.0, new DamageContext());
+            repeatWorld.Step(BattleWorld.FixedDt);
+            bool firstSummon = repeatWorld.Substitutions.Count == 1 && !repeatWorld.Balls.Contains(repeatSong);
+            for (int i = 0; i < 1810 && repeatWorld.Substitutions.Count > 0; i++)
+            {
+                repeatWorld.Step(BattleWorld.FixedDt);
+            }
+
+            bool revivedOnce = firstSummon && repeatWorld.Balls.Contains(repeatSong) && repeatSong.IsAlive;
+            DamageSystem.ApplyDamageToBall(repeatWorld, repeatSong, 9999.0, new DamageContext());
+            repeatWorld.Step(BattleWorld.FixedDt);
+            bool secondSummon = repeatWorld.Substitutions.Count == 1
+                                && !repeatWorld.Balls.Contains(repeatSong)
+                                && repeatWorld.Substitutions[0].Stands.Count == 2;
+            bool repeatOk = revivedOnce && secondSummon;
+
+            bool ok = reviveOk && deathOk && repeatOk;
+            GD.Print($"[SUBSTITUTE] 替身自测：退场召唤 = {summonOk}，30 秒复活 = {reviveOk}，替身全死本体死亡 = {deathOk}，反复触发 = {repeatOk}");
             return ok;
         }
         catch (Exception error)

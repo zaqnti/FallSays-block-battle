@@ -2435,7 +2435,9 @@ internal static class Program
     /// ④ 替身全部死亡 → 本体真正死亡；
     /// ⑤ 判定时只死了一部分 → 不复活但本体不算死亡，等替身全死才判死；
     /// ⑥ revive_condition = at_least_one_alive 时死一个也能复活；
-    /// ⑦ 替身单独在场时，胜负文字显示本体名（算本体及其阵营胜利）。
+    /// ⑦ 替身单独在场时，胜负文字显示本体名（算本体及其阵营胜利）；
+    /// ⑧ 可以无限次反复触发（复活后再次被打死，再次退场召唤）；
+    /// ⑨ 召唤增幅 amplify_*：只加在本体自己的替身上，比例作用于基础值，不回流本体。
     /// </summary>
     private static void RunSubstituteTests()
     {
@@ -2462,6 +2464,9 @@ internal static class Program
                 CheckTrue(configured.ReviveCondition == SubstituteReviveCondition.AllAlive,
                     "替身：复活条件 = 替身全部存活");
                 CheckClose(configured.ReviveHpRatio, 1.0, "替身：复活时满血");
+                CheckClose(configured.AmplifyAttackRatio, 0.0, "替身：冰与火之歌默认不增幅攻击");
+                CheckClose(configured.AmplifyMaxHpRatio, 0.0, "替身：冰与火之歌默认不增幅生命上限");
+                CheckClose(configured.AmplifyShield, 0.0, "替身：冰与火之歌默认不增幅护盾");
             }
 
             CheckTrue(rules.EffectDisplayName("substitute") == "替身", "替身：特殊效果中文名 = 替身");
@@ -2581,6 +2586,66 @@ internal static class Program
         CheckTrue(victoryWorld.Victory is not null, "替身：只剩替身时判出胜负");
         CheckTrue(victoryWorld.Victory is not null && victoryWorld.Victory.DisplayName == "冰与火之歌",
             "替身：替身单独在场取得胜利算本体胜利（显示本体名）");
+
+        // ⑧ 反复触发：复活后再次被打死，会再次退场召唤替身（次数不限，不做一次性限制）
+        BattleWorld repeatWorld = NewSubstituteWorld(out BallState repeatOwner);
+        repeatOwner.Hp = 0.0;
+        CheckTrue(SubstituteSystem.TryRetire(repeatWorld, repeatOwner), "替身：第一次死亡按退场处理");
+        SubstituteSystem.Update(repeatWorld, 30.0);
+        CheckTrue(repeatWorld.Balls.Contains(repeatOwner), "替身：反复触发前本体已复活");
+        repeatOwner.Hp = 0.0;
+        CheckTrue(SubstituteSystem.TryRetire(repeatWorld, repeatOwner), "替身：复活后再次被打死可以再次触发");
+        CheckTrue(repeatWorld.Substitutions.Count == 1, "替身：第二次替身过程已记录");
+        CheckTrue(repeatWorld.Balls.Count == 2, "替身：第二次也召唤出 2 个替身");
+
+        // ⑨ 召唤增幅：amplify_* 只加在本体自己的替身上，比例作用于基础值，不回流本体
+        BattleRules amplifyRules = BattleRules.CreateDefault();
+        amplifyRules.Substitutes["substitute"] = new SubstituteRule
+        {
+            EffectId = "substitute",
+            StandBlockIds = new[] { "block_ice", "block_fire" },
+            StandNameSuffixes = new[] { "·冰", "·火" },
+            SummonRadius = 110.0,
+            ReviveSeconds = 30.0,
+            ReviveCondition = SubstituteReviveCondition.AllAlive,
+            ReviveHpRatio = 1.0,
+            AmplifyAttackRatio = 0.5,
+            AmplifyDefenseRatio = 0.5,
+            AmplifySpeedRatio = 0.5,
+            AmplifyMaxHpRatio = 0.5,
+            AmplifyShield = 20.0,
+        };
+
+        // 基础值：攻击 20 / 防御 10 / 巡航速度 100 / 生命上限 400；增幅后应为 30 / 15 / 150 / 600，并多 20 护盾。
+        BallState amplifiedStand = Square("block_ice", 0.0, 0.0, speed: 100.0);
+        amplifiedStand.Attack = 20.0;
+        amplifiedStand.Defense = 10.0;
+        amplifiedStand.MaxHp = 400.0;
+        amplifiedStand.Hp = 400.0;
+        var amplifyWorld = new BattleWorld
+        {
+            Rules = amplifyRules,
+            Random = new FixedRandomSource(0.5),
+            BlockFactory = (id, x, y) => id == "block_ice" ? amplifiedStand : Square(id, x, y),
+        };
+        var amplifyOwner = Square("block_1", 400.0, 300.0);
+        amplifyOwner.Name = "增幅测试本体";
+        amplifyOwner.MaxHp = 250.0;
+        amplifyOwner.Hp = 250.0;
+        amplifyOwner.EffectIds.Add("substitute");
+        amplifyWorld.Balls.Add(amplifyOwner);
+        amplifyOwner.Hp = 0.0;
+        SubstituteSystem.TryRetire(amplifyWorld, amplifyOwner);
+        CheckClose(amplifiedStand.Attack, 30.0, "替身增幅：攻击 20 → 30");
+        CheckClose(amplifiedStand.Defense, 15.0, "替身增幅：防御 10 → 15");
+        CheckClose(amplifiedStand.CruisingSpeed, 150.0, "替身增幅：速度 100 → 150");
+        CheckClose(amplifiedStand.MaxHp, 600.0, "替身增幅：生命上限 400 → 600");
+        CheckClose(amplifiedStand.Hp, 600.0, "替身增幅：当前生命同步拉满");
+        CheckClose(amplifiedStand.Shield, 20.0, "替身增幅：额外护盾 +20");
+        CheckTrue(amplifyOwner.Attack == 0.0 && amplifyOwner.Defense == 0.0 && amplifyOwner.Shield == 0.0,
+            "替身增幅：只作用于替身，不回流本体");
+        CheckTrue(amplifyWorld.Balls[1].Attack == 0.0 && amplifyWorld.Balls[1].Defense == 0.0,
+            "替身增幅：基础值为 0 时放大后仍是 0（不凭空加数值）");
     }
 
     /// <summary>造一个“冰与火之歌 + 替身规则”的最小世界，供替身测试复用。</summary>

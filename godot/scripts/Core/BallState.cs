@@ -198,10 +198,7 @@ public sealed class BallState
     /// <summary>成对的另一个极（正极 ↔ 负极），初始自动连导线用。</summary>
     public BallState? ElectrodePartner { get; set; }
 
-    // ---- 以下字段新机制「替身」接入。----
-
-    /// <summary>是否已经触发过替身：一个本体只退场一次，复活之后再被打死就是真死。</summary>
-    public bool SubstituteUsed { get; set; }
+    // ---- 以下字段新机制「替身」接入（可以反复触发，不记“已经用过”）。----
 
     /// <summary>替身挂的是哪个本体（日志 / 胜负文字用）；本体自己为 null。</summary>
     public string? SubstituteParentName { get; set; }

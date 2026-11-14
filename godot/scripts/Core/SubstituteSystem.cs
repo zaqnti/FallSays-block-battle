@@ -21,7 +21,9 @@ public enum SubstituteReviveCondition
 ///   · summon_radius       —— 替身以本体中心为圆心、按这个半径随机方向摆开；
 ///   · revive_seconds      —— 多久之后判定复活；
 ///   · revive_condition    —— all_alive（替身全存活）/ at_least_one_alive（至少一个存活）；
-///   · revive_hp_ratio     —— 复活时生命恢复到最大生命的几成（1.0 = 满血）。
+///   · revive_hp_ratio     —— 复活时生命恢复到最大生命的几成（1.0 = 满血）；
+///   · amplify_*           —— 召唤时给替身的增幅（攻击/防御/速度/生命上限按比例放大，
+///                            护盾加固定值；默认 0 = 不增幅，只作用于本体自己的替身）。
 /// </summary>
 public sealed class SubstituteRule
 {
@@ -45,6 +47,23 @@ public sealed class SubstituteRule
 
     /// <summary>复活时恢复的生命比例（1.0 = 满血）。</summary>
     public double ReviveHpRatio { get; init; } = 1.0;
+
+    // ---- 召唤时增幅（amplify）：只作用于本体自己召唤的替身，普通增益不共享。----
+
+    /// <summary>召唤时替身攻击放大比例（0.5 = 攻击 ×1.5；0 = 不增幅）。</summary>
+    public double AmplifyAttackRatio { get; init; }
+
+    /// <summary>召唤时替身防御放大比例（0.5 = 防御 ×1.5；0 = 不增幅）。</summary>
+    public double AmplifyDefenseRatio { get; init; }
+
+    /// <summary>召唤时替身巡航速度放大比例（0.5 = 速度 ×1.5；0 = 不增幅）。</summary>
+    public double AmplifySpeedRatio { get; init; }
+
+    /// <summary>召唤时替身生命上限放大比例（0.5 = 生命上限 ×1.5，当前生命同步拉满）。</summary>
+    public double AmplifyMaxHpRatio { get; init; }
+
+    /// <summary>召唤时替身直接获得的护盾值（0 = 不加）。</summary>
+    public double AmplifyShield { get; init; }
 }
 
 /// <summary>
@@ -81,6 +100,8 @@ public sealed class SubstitutionState
 ///
 /// 规则要点：
 ///   · 本体退场后先不计死；替身全部死亡才判本体死亡（作战记录里补一条被消灭）；
+///   · 可以反复触发：本体复活后再次被打死，会再次退场并召唤替身，次数不限；
+///   · 召唤时按规则的 amplify_* 给替身增幅（默认 0 = 不增幅；其他方块的普通增益不共享）；
 ///   · 到判定时间时若复活条件满足 → 本体在替身中间位置满血复活、替身全部退场；
 ///   · 到判定时间时条件不满足 → 不复活，本体继续“退场不算死亡”，直到替身全部死亡；
 ///   · 本体原本没有阵营时，替身挂一个隐藏阵营，显示名 = 本体名，胜负文字显示本体。
@@ -104,11 +125,10 @@ public static class SubstituteSystem
     /// <summary>
     /// 本体被打死时尝试“退场换替身”。
     /// 返回 true = 这次死亡按替身退场处理（不算死亡）；false = 按普通死亡处理。
+    /// 可以反复触发：本体复活后再次被打死，会再次退场召唤替身，次数不限。
     /// </summary>
     public static bool TryRetire(BattleWorld world, BallState owner)
     {
-        // 一个本体只触发一次替身：复活之后如果再被打死，就是真死。
-        if (owner.SubstituteUsed) return false;
         if (owner.IsAlive) return false;
         if (!world.Balls.Contains(owner)) return false;
 
@@ -118,8 +138,6 @@ public static class SubstituteSystem
 
         // 没有方块工厂（极少数纯规则测试场景）→ 没法造替身，按普通死亡。
         if (world.BlockFactory is null) return false;
-
-        owner.SubstituteUsed = true;
 
         // 本体退场：从场上摘掉（连同绳子 / 接触记录），但保留对象，复活时还要用。
         world.RemoveBallFromField(owner);
@@ -154,6 +172,9 @@ public static class SubstituteSystem
             stand.SubstituteParentName = owner.Name;
             stand.SubstituteFaction = factionId;
 
+            // 召唤增幅：只加在本体自己召唤的替身上；本体或其他方块身上的增益不会带过来。
+            ApplyAmplify(rule, stand);
+
             double angle = startAngle + i * (Math.PI * 2.0 / rule.StandBlockIds.Count);
             double centerX = owner.CenterX + Math.Cos(angle) * rule.SummonRadius;
             double centerY = owner.CenterY + Math.Sin(angle) * rule.SummonRadius;
@@ -169,9 +190,76 @@ public static class SubstituteSystem
         }
 
         world.Substitutions.Add(state);
+        string amplifyText = AmplifyText(rule);
+        string amplifySuffix = amplifyText.Length > 0 ? $"，替身增幅：{amplifyText}" : "";
         BattleRecorder.Event(
-            $"{owner.Name} 触发【{world.Rules.EffectDisplayName(rule.EffectId)}】，自身退场并召唤替身：{JoinNames(state.Stands)}");
+            $"{owner.Name} 触发【{world.Rules.EffectDisplayName(rule.EffectId)}】，自身退场并召唤替身：{JoinNames(state.Stands)}{amplifySuffix}");
         return true;
+    }
+
+    /// <summary>
+    /// 召唤时给替身加增幅：比例字段按“基础值 × (1 + 比例)”放大，护盾直接加固定值。
+    /// 只改这一只替身自己的数值，不改图鉴数据，也不会回流给本体。
+    /// </summary>
+    private static void ApplyAmplify(SubstituteRule rule, BallState stand)
+    {
+        if (rule.AmplifyAttackRatio != 0.0)
+        {
+            stand.Attack = Math.Max(0.0, stand.Attack * (1.0 + rule.AmplifyAttackRatio));
+        }
+
+        if (rule.AmplifyDefenseRatio != 0.0)
+        {
+            stand.Defense = Math.Max(0.0, stand.Defense * (1.0 + rule.AmplifyDefenseRatio));
+        }
+
+        if (rule.AmplifySpeedRatio != 0.0)
+        {
+            stand.CruisingSpeed = Math.Max(0.0, stand.CruisingSpeed * (1.0 + rule.AmplifySpeedRatio));
+        }
+
+        if (rule.AmplifyMaxHpRatio != 0.0)
+        {
+            stand.MaxHp = Math.Max(1.0, Math.Round(stand.MaxHp * (1.0 + rule.AmplifyMaxHpRatio)));
+            stand.Hp = stand.MaxHp; // 刚召唤出来是满血，生命上限放大后当前生命同步拉满。
+        }
+
+        if (rule.AmplifyShield > 0.0)
+        {
+            stand.Shield += rule.AmplifyShield;
+        }
+    }
+
+    /// <summary>把增幅参数拼成作战记录文字；全为 0 时返回空串（日志里就不写增幅）。</summary>
+    private static string AmplifyText(SubstituteRule rule)
+    {
+        var parts = new List<string>();
+        if (rule.AmplifyAttackRatio != 0.0)
+        {
+            parts.Add($"攻击 +{rule.AmplifyAttackRatio * 100.0:0.#}%");
+        }
+
+        if (rule.AmplifyDefenseRatio != 0.0)
+        {
+            parts.Add($"防御 +{rule.AmplifyDefenseRatio * 100.0:0.#}%");
+        }
+
+        if (rule.AmplifySpeedRatio != 0.0)
+        {
+            parts.Add($"速度 +{rule.AmplifySpeedRatio * 100.0:0.#}%");
+        }
+
+        if (rule.AmplifyMaxHpRatio != 0.0)
+        {
+            parts.Add($"生命上限 +{rule.AmplifyMaxHpRatio * 100.0:0.#}%");
+        }
+
+        if (rule.AmplifyShield > 0.0)
+        {
+            parts.Add($"护盾 +{BattleRecorder.Number(rule.AmplifyShield)}");
+        }
+
+        return string.Join("、", parts);
     }
 
     /// <summary>
