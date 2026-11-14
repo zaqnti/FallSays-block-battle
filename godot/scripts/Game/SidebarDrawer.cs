@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using BallGame.Core;
 using BallGame.Domain;
 using Godot;
@@ -7,314 +8,636 @@ using Godot;
 namespace BallGame.Game;
 
 /// <summary>
-/// 右侧参战名单栏（对应 Python 原版侧边栏）：固定“面板”标题栏 + 方块属性折叠行 + 存活方块折叠行，
-/// 存活方块按阵营分组显示成白色卡片。支持滚轮滚动与滚动条（内容超出可视区时出现）。
+/// 右侧参战名单栏（对应 Python 原版侧边栏）。
+///
+/// 结构（自上而下）：固定标题栏「面板」→ 固定折叠行「方块属性：」→ 可滚动内容区（详情卡 → 「存活方块：」折叠行 → 阵营卡片）→ 滚动条。
+/// 内容区超出可视范围的部分按原版裁掉：这里先画全部内容，再用侧栏底色把内容区外的区域盖回来，最后画固定元素。
+///
+/// 详情卡的行顺序、数字写法、说明框、阵营卡片颜色与圆点都照 Python 版（tag python-version-final）实现：
+/// 标题（阵营）→ 生命 → 护盾 → 攻击（带算式）→ 移速 → 尺寸 → 质量 → 价格 → 防御 → 技能 → 特殊效果 → buff → 标签。
+/// 技能/特殊效果/buff 的名字可以点开，在名字行下面弹出浅色说明框（说明框会在排版时插进去，后面的行会往下让）。
 /// </summary>
 public static class SidebarDrawer
 {
+    // ---------- 侧边栏整体几何（原版主程序.py:6440-6497） ----------
     public const float X = 800f;
     public const float Width = 260f;
     public const float HeaderHeight = 56f;
     public const float Margin = 12f;
-    private const float ToggleHeight = 34f;
+    public const float ToggleHeight = 34f;
 
-    /// <summary>内容区（标题栏以下）的起始 y 和可见高度，供滚轮限位使用。</summary>
-    public const float ContentTop = HeaderHeight + 12f;
-    public const float ContentViewHeight = 900f - ContentTop - Margin;
+    /// <summary>可滚动内容区：x=800+12，y=56+34+12，宽=260-24-8-4，高=900-56-34-24。</summary>
+    public const float ViewX = X + Margin;
+    public const float ViewY = HeaderHeight + ToggleHeight + Margin;
+    public const float ViewWidth = Width - Margin * 2 - ScrollbarWidth - ScrollbarGap;
+    public const float ViewHeight = 900f - HeaderHeight - ToggleHeight - Margin * 2;
 
-    // 滚动条（数值来自 config.py：SIDEBAR_SCROLLBAR_*）
-    private const float ScrollStep = 44f;
+    // ---------- 内容排布常量（原版 config.py:936-1023） ----------
+    private const float ContentMargin = 12f;
+    private const float SectionGap = 14f;
+    private const int DetailTitleFontSize = 18;
+    private const int DetailFontSize = 15;
+    private const float DetailTitleLineHeight = 24f;
+    private const float DetailLineHeight = 21f;
+    private const float DetailSectionGap = 6f;
+    private const float DetailItemGap = 4f;
+    private const string DetailHintText = "战斗开始后点击方块查看";
+    private const string DetailEmptyText = "无";
+    private const string TitleString = "方块属性：";
+    private const string RosterString = "存活方块：";
+    private const string EmptyRosterText = "暂无参战方块";
+    private const string MissingDescriptionText = "（暂无描述）";
+    private const float CardPadding = 10f;
+    private const float CardRadius = 8f;
+    private const float CardTextIndent = 16f;
+    private const float AccentWidth = 4f;
+    private const float FactionFontSize = 18f;
+    private const float FactionLineHeight = 26f;
+    private const float BlockFontSize = 17f;
+    private const float BlockLineHeight = 24f;
+    private const float HeaderUnitGap = 6f;
+    private const float UnitGap = 4f;
+    private const float ToggleTriangleHalf = 7f;
+    private const float ToggleTriangleGap = 4f;
+    private const float HeaderPaddingLeft = 18f;
+
+    // 说明框（原版 SIDEBAR_SKILL_DESC_*）
+    private const int DescFontSize = 14;
+    private const float DescLineHeight = 20f;
+    private const float DescPadding = 8f;
+    private const float DescGap = 4f;
+    private const float DescIndent = 6f;
+
+    // ---------- 滚动条（原版 SIDEBAR_SCROLLBAR_*） ----------
     private const float ScrollbarWidth = 8f;
+    private const float ScrollbarGap = 4f;
     private const float ScrollbarMargin = 6f;
     private const float ScrollbarMinThumb = 28f;
+    private const float ScrollbarTrackHeight = 900f - HeaderHeight - ToggleHeight - Margin;
+    private const float ScrollbarTrackY = HeaderHeight + ToggleHeight + ScrollbarMargin;
+    private const float ScrollbarTrackX = X + Width - ScrollbarMargin - ScrollbarWidth;
+
+    /// <summary>滚轮每格滚动的像素数（界面层调用 SidebarScroll 时用）。</summary>
+    public const float ScrollStep = 44f;
+
+    // ---------- 颜色（原版 config.py 侧栏色值） ----------
+    private static readonly Color TextColor = Color.Color8(42, 45, 50);
+    private static readonly Color UnitTextColor = Color.Color8(62, 66, 72);
+    private static readonly Color ToggleHoverColor = Color.Color8(225, 232, 241);
+    private static readonly Color EmptyColor = Color.Color8(150, 155, 162);
+    private static readonly Color NeutralColor = Color.Color8(125, 130, 136);
+    private static readonly Color HiddenFactionColor = Color.Color8(150, 100, 195);
+    private static readonly Color DescBoxBackground = Color.Color8(238, 243, 249);
+    private static readonly Color DescBoxBorder = Color.Color8(198, 206, 216);
+    private static readonly Color DescBoxText = Color.Color8(60, 66, 74);
     private static readonly Color ScrollbarTrackColor = Color.Color8(214, 219, 225);
     private static readonly Color ScrollbarThumbColor = Color.Color8(150, 158, 166);
+    private static readonly Color ScrollbarThumbHoverColor = Color.Color8(118, 128, 140);
+
+    private enum RowKind
+    {
+        Line,
+        Gap,
+        DescBox,
+    }
+
+    /// <summary>详情卡里的一行：普通文字行 / 空行间距 / 说明框。</summary>
+    private sealed class DetailRow
+    {
+        public RowKind Kind;
+        public string Text = "";
+        public List<string> TextLines = new();
+        public int FontSize;
+        public bool Bold;
+        public Color Color;
+        public float Indent;
+        public float Height;
+
+        /// <summary>可点击行的标识（如 "skill:xxx"），说明框行没有。</summary>
+        public string? DetailKey;
+    }
+
+    /// <summary>详情卡排版结果：行列表、总高度、可点击行的相对位置。</summary>
+    private sealed class DetailLayout
+    {
+        public List<DetailRow> Rows { get; } = new();
+        public float Height { get; set; }
+        public List<(string Key, float RelativeY, float RowHeight)> Clicks { get; } = new();
+    }
+
+    /// <summary>一个阵营分组（标题可能折行，每个方块的名字也可能折行）。</summary>
+    private sealed class RosterSection
+    {
+        public string Label = "";
+        public Color Color;
+        public List<string> HeaderLines { get; } = new();
+        public List<List<string>> UnitLines { get; } = new();
+        public float Height { get; set; }
+    }
 
     /// <summary>
-    /// 画右侧参战名单栏；返回内容总高度（界面层拿它来限制滚轮范围）。
-    /// scrollY 是内容已经向上滚动的像素数。
+    /// 画右侧参战名单栏，返回内容总高度（界面层用来限制滚动范围）。
+    /// 滚动量、展开状态、可点击矩形都记在 <paramref name="scroll"/> 上。
     /// </summary>
-    public static float Draw(CanvasItem target, GameSession session, BattleWorld? world, BallState? selected, float scrollY = 0f)
+    public static float Draw(CanvasItem target, GameSession session, BattleWorld? world, BallState? selected, SidebarScroll scroll)
     {
-        // ① 背景与左边框
+        // ① 整列底色
         target.DrawRect(new Rect2(X, 0, Width, 900), UiTheme.SidebarBackground);
-        target.DrawRect(new Rect2(X, 0, 2, 900), UiTheme.SidebarBorder);
 
-        float contentX = X + Margin;
-        float contentWidth = Width - Margin * 2;
-        float y = ContentTop - scrollY;
-
-        // ② “方块属性：▼” 折叠行
-        DrawToggleRow(target, contentX, y, contentWidth, "方块属性：");
-        y += ToggleHeight;
-
-        // ③ 方块详情 / 提示
-        if (selected is not null)
+        // 选中方块已经不在场上（阵亡/回收）时，详情按原版自动清空。
+        BallState? detailBall = selected;
+        if (detailBall is not null && (world is null || !world.Balls.Contains(detailBall) || !detailBall.IsAlive))
         {
-            y = DrawDetailCard(target, contentX, y, contentWidth, selected, session);
-        }
-        else
-        {
-            DrawHintBox(target, contentX, y, contentWidth, "战斗开始后点击方块查看");
-            y += 34;
+            detailBall = null;
         }
 
-        y += 12;
-
-        // ④ “存活方块：▼” 折叠行
-        DrawToggleRow(target, contentX, y, contentWidth, "存活方块：");
-        y += ToggleHeight + 8;
-
-        // ⑤ 按阵营分组的白色卡片（内容超出时整体上移，由滚轮控制 scrollY）
-        if (world is null || world.Balls.Count == 0)
+        // ② 先按原版规则生成详情卡与名单，算好内容总高度。
+        DetailLayout? layout = null;
+        float detailHeight = 0f;
+        if (scroll.DetailExpanded)
         {
-            UiTheme.DrawText(target, "暂无参战方块", 17, UiTheme.EmptyText, contentX + contentWidth * 0.5f, y + 12, centered: true);
-            y += 36;
+            layout = BuildDetailLayout(session, detailBall, scroll);
+            detailHeight = layout.Height;
         }
-        else
+
+        List<RosterSection> sections = BuildRosterSections(world);
+        float rosterHeight = 0f;
+        foreach (RosterSection section in sections)
         {
-            foreach ((string team, List<BallState> balls) in GroupByTeam(world))
+            rosterHeight += section.Height + SectionGap;
+        }
+
+        if (sections.Count > 0)
+        {
+            rosterHeight -= SectionGap; // 最后一张卡片下面不加间隙
+        }
+
+        float contentHeight = ToggleHeight;
+        if (scroll.RosterExpanded)
+        {
+            contentHeight += ContentMargin + rosterHeight;
+        }
+
+        if (detailHeight > 0)
+        {
+            contentHeight += detailHeight + SectionGap;
+        }
+
+        scroll.ContentHeight = contentHeight;
+
+        // ③ 可滚动内容：详情卡 → “存活方块”折叠行 → 阵营卡片。
+        float viewTop = ViewY;
+        float viewBottom = ViewY + ViewHeight;
+        float cardY = viewTop - scroll.Value;
+
+        scroll.DetailHits.Clear();
+        scroll.DetailCardRect = default;
+        if (layout is not null && detailHeight > 0f)
+        {
+            scroll.DetailCardRect = new Rect2(ViewX, cardY, ViewWidth, detailHeight);
+            foreach ((string key, float relativeY, float rowHeight) in layout.Clicks)
             {
-                y = DrawTeamCard(target, contentX, y, contentWidth, team, balls);
-                y += 14;
+                scroll.DetailHits.Add((key, new Rect2(ViewX + CardPadding, cardY + relativeY, ViewWidth - CardPadding * 2, rowHeight)));
+            }
+
+            DrawDetailCard(target, layout, detailBall, cardY, viewTop, viewBottom);
+            cardY += detailHeight + SectionGap;
+        }
+
+        // “存活方块：”折叠行在滚动内容里，跟着名单一起滚。
+        var rosterHeaderRect = new Rect2(ViewX, cardY, ViewWidth, ToggleHeight);
+        scroll.RosterHeaderRect = rosterHeaderRect;
+        DrawToggleRow(target, rosterHeaderRect, RosterString, scroll.RosterExpanded, scroll.Mouse);
+        cardY += ToggleHeight + ContentMargin;
+
+        if (scroll.RosterExpanded)
+        {
+            if (sections.Count == 0)
+            {
+                // 场上没有方块：标题行下面显示灰色提示（顶边至少压在可视区上方 18px 处）。
+                float hintTop = Math.Max(viewTop + 18f, cardY + 6f);
+                DrawRowCenteredX(target, EmptyRosterText, 17, EmptyColor, ViewX + ViewWidth * 0.5f, hintTop, 17f);
+            }
+            else
+            {
+                foreach (RosterSection section in sections)
+                {
+                    // 只画和可视区有交集的卡片（完全滚出去的跳过）。
+                    if (cardY + section.Height >= viewTop && cardY <= viewBottom)
+                    {
+                        DrawRosterCard(target, section, cardY);
+                    }
+
+                    cardY += section.Height + SectionGap;
+                }
             }
         }
 
-        float contentHeight = Math.Max(0f, y + scrollY - ContentTop);
+        // ④ 模拟原版裁剪：把内容区以外的部分用底色盖回去，再补左边框。
+        target.DrawRect(new Rect2(X, 0, Width, viewTop), UiTheme.SidebarBackground);
+        target.DrawRect(new Rect2(X, viewBottom, Width, 900f - viewBottom), UiTheme.SidebarBackground);
+        target.DrawRect(new Rect2(X, 0, 2, 900), UiTheme.SidebarBorder);
 
-        // ⑥ 固定标题栏（最后画，盖住滚到上方的内容）
-        target.DrawRect(new Rect2(X + 2, 0, Width - 2, HeaderHeight), UiTheme.SidebarHeaderBackground);
-        target.DrawRect(new Rect2(X + 2, HeaderHeight - 2, Width - 2, 2), UiTheme.SidebarHeaderBorder);
-        UiTheme.DrawText(target, "面板", 24, UiTheme.SidebarHeaderText, X + 18, HeaderHeight * 0.5f, centered: false);
+        // ⑤ 固定标题栏（滚动时不动）
+        target.DrawRect(new Rect2(X, 0, Width, HeaderHeight), UiTheme.SidebarHeaderBackground);
+        target.DrawRect(new Rect2(X, HeaderHeight - 2, Width, 2), UiTheme.SidebarHeaderBorder);
+        DrawRowText(target, "面板", 24, true, UiTheme.SidebarHeaderText, X + HeaderPaddingLeft, 0f, HeaderHeight);
+
+        // ⑥ 固定“方块属性：”折叠行（滚动时不动）
+        var toggleRect = new Rect2(X, HeaderHeight, Width, ToggleHeight);
+        scroll.ToggleRect = toggleRect;
+        DrawToggleRow(target, toggleRect, TitleString, scroll.DetailExpanded, scroll.Mouse);
 
         // ⑦ 滚动条：内容比可视区高时才出现
-        DrawScrollbar(target, contentHeight, scrollY);
+        DrawScrollbar(target, contentHeight, scroll);
+
         return contentHeight;
     }
 
-    /// <summary>画滚动条（轨道 + 滑块），对应 Python 原版的侧边栏滚动条。</summary>
-    private static void DrawScrollbar(CanvasItem target, float contentHeight, float scrollY)
+    // ------------------------------------------------------------------
+    // 详情卡排版
+    // ------------------------------------------------------------------
+
+    /// <summary>按 Python 原版 build_sidebar_detail_layout 生成详情卡的所有行（展开的说明框一并排版）。</summary>
+    private static DetailLayout BuildDetailLayout(GameSession session, BallState? ball, SidebarScroll scroll)
     {
-        float maxScroll = contentHeight - ContentViewHeight;
-        if (maxScroll <= 0.5f)
+        var layout = new DetailLayout();
+        List<DetailRow> rows = layout.Rows;
+        float textWidth = ViewWidth - CardPadding * 2;
+
+        void AddLine(
+            string text,
+            int fontSize,
+            bool bold = false,
+            Color? color = null,
+            float indent = 0f,
+            int maxLines = 2,
+            float gapBefore = 0f,
+            bool breakAnywhere = true,
+            string? detailKey = null)
+        {
+            if (gapBefore > 0f)
+            {
+                rows.Add(new DetailRow { Kind = RowKind.Gap, Height = gapBefore });
+            }
+
+            float lineHeight = fontSize >= DetailTitleFontSize ? DetailTitleLineHeight : DetailLineHeight;
+            foreach (string part in WrapText(text, fontSize, textWidth - indent, bold, maxLines, breakAnywhere))
+            {
+                rows.Add(new DetailRow
+                {
+                    Kind = RowKind.Line,
+                    Text = part,
+                    FontSize = fontSize,
+                    Bold = bold,
+                    Color = color ?? UnitTextColor,
+                    Indent = indent,
+                    Height = lineHeight,
+                    DetailKey = detailKey,
+                });
+            }
+        }
+
+        void AddDescriptionBox(string? description)
+        {
+            string desc = string.IsNullOrWhiteSpace(description) ? MissingDescriptionText : description.Trim();
+            float descWidth = Math.Max(20f, textWidth - DescIndent - DescPadding * 2);
+            List<string> descLines = WrapText(desc, DescFontSize, descWidth, false, 10);
+            float boxHeight = descLines.Count * DescLineHeight + DescPadding * 2;
+            rows.Add(new DetailRow { Kind = RowKind.Gap, Height = DescGap });
+            rows.Add(new DetailRow
+            {
+                Kind = RowKind.DescBox,
+                TextLines = descLines,
+                Indent = DescIndent,
+                Height = boxHeight,
+            });
+        }
+
+        // 加一条“· 名字”行；如果这个名字已展开，就在下一行插说明框（原版同款）。
+        void AddDetailItem(string key, string text, string? description)
+        {
+            AddLine(text, DetailFontSize, indent: 6f, gapBefore: DetailItemGap, detailKey: key);
+            if (scroll.ExpandedDetails.Contains(key))
+            {
+                AddDescriptionBox(description);
+            }
+        }
+
+        // ---- 还没选中方块：只显示一句提示 ----
+        if (ball is null)
+        {
+            AddLine(DetailHintText, DetailFontSize, color: EmptyColor, maxLines: 2);
+        }
+        else
+        {
+            BlockDef? def = session.Data.Blocks.TryGetValue(ball.Id, out BlockDef? blockDef) ? blockDef : null;
+            double defMaxHp = def?.MaxHp ?? ball.MaxHp;
+            double defAttack = def?.Attack ?? ball.Attack;
+            double defSpeed = def?.Speed ?? ball.CruisingSpeed;
+            double defSize = def?.Size ?? ball.InitialSize;
+            double defMass = def?.Mass ?? ball.Mass;
+            double defPrice = def?.Price ?? 0.0;
+            double defDefense = def?.Defense ?? ball.Defense;
+
+            // ---- 标题：方块显示名（阵营） ----
+            AddLine(ball.Name + "（" + TeamText(ball) + "）", DetailTitleFontSize, bold: true, color: TextColor, maxLines: 2);
+
+            // ---- 生命：当前/最大（最大生命有加成时单独标一行） ----
+            AddLine("生命：" + Number(ball.Hp) + "/" + Number(ball.MaxHp), DetailFontSize);
+            double maxHpBonus = ball.MaxHp - defMaxHp;
+            if (maxHpBonus > 0.005)
+            {
+                AddLine("（最大生命 +" + Number(maxHpBonus) + "）", DetailFontSize, indent: 6f);
+            }
+
+            // ---- 护盾：没有（0）时不写 ----
+            if (ball.Shield > 0.005)
+            {
+                AddLine("护盾：" + Number(ball.Shield), DetailFontSize);
+            }
+
+            // ---- 攻击：最终值 + 原版算式（只有存在加成时才多写算式行） ----
+            double chargeAttack = ball.ChargeBoosted ? session.Rules.ChargeBoostAttackBonus : 0.0;
+            ValueBonus record = ball.GetValueBonus(ValueMath.ValueAttack);
+            double slowAttack = ball.Statuses.TryGetValue("ice_slow", out StatusInstance? slowStatus)
+                ? slowStatus.GetParam("attack_bonus")
+                : 0.0;
+            double attackPercent = record.StandardBonus + slowAttack;
+            double attackExtraMultiplier = record.ExtraBonus;
+            double attackSpecialMultiplier = 1.0;
+            foreach (double zoneMultiplier in record.SpecialZones.Values)
+            {
+                attackSpecialMultiplier *= zoneMultiplier;
+            }
+
+            double attackFinalMultiplier = record.FinalMultiplier;
+            double attackExtraDamage = record.ExtraDamage;
+            double attackFinal = ValueMath.CurrentAttackValue(ball, session.Rules);
+            bool hasAttackBonus = Math.Abs(chargeAttack) > 0.005
+                || Math.Abs(attackPercent) > 0.005
+                || Math.Abs(attackExtraMultiplier) > 0.005
+                || Math.Abs(attackSpecialMultiplier - 1.0) > 0.005
+                || Math.Abs(attackFinalMultiplier - 1.0) > 0.005
+                || Math.Abs(attackExtraDamage) > 0.005;
+
+            if (ball.Frozen)
+            {
+                AddLine("攻击：0（冰冻中）", DetailFontSize);
+            }
+            else if (hasAttackBonus)
+            {
+                double attackFlat = defAttack + chargeAttack;
+                string flatText = Math.Abs(chargeAttack) > 0.005
+                    ? "(" + Number(defAttack) + "+" + Number(chargeAttack) + ")"
+                    : "(" + Number(attackFlat) + ")";
+                string formula = flatText;
+                if (Math.Abs(attackPercent) > 0.005 || Math.Abs(attackExtraMultiplier) > 0.005)
+                {
+                    string factor = "1" + SignedNumber(attackExtraMultiplier) + Percent(attackPercent);
+                    formula = flatText + " × (" + factor + ")";
+                }
+
+                if (Math.Abs(attackSpecialMultiplier - 1.0) > 0.005)
+                {
+                    formula += " × " + Number(attackSpecialMultiplier);
+                }
+
+                if (Math.Abs(attackFinalMultiplier - 1.0) > 0.005)
+                {
+                    formula += " × " + Number(attackFinalMultiplier);
+                }
+
+                if (Math.Abs(attackExtraDamage) > 0.005)
+                {
+                    formula += " " + SignedNumber(attackExtraDamage);
+                }
+
+                if (formula == flatText)
+                {
+                    formula = "基础 " + flatText;
+                }
+
+                AddLine("攻击：" + Number(attackFinal), DetailFontSize);
+                AddLine("（" + formula + "）", DetailFontSize, indent: 6f, maxLines: 2);
+            }
+            else
+            {
+                AddLine("攻击：" + Number(attackFinal), DetailFontSize);
+            }
+
+            // ---- 移速：当前实际速度（巡航速度有加成时标出来） ----
+            double currentSpeed = ball.Speed;
+            double cruiseTotal = ball.CruisingSpeed + ball.SpeedBonusLeft
+                + (ball.ChargeBoosted ? session.Rules.ChargeBoostSpeedBonus : 0.0);
+            double speedBonus = cruiseTotal - defSpeed;
+            AddLine("移速：" + Number(currentSpeed), DetailFontSize);
+            if (Math.Abs(speedBonus) > 0.005 || Math.Abs(currentSpeed - cruiseTotal) > 0.05)
+            {
+                string extra = Math.Abs(speedBonus) > 0.005 ? "，+" + Number(speedBonus) : "";
+                AddLine("（巡航 " + Number(cruiseTotal) + extra + "）", DetailFontSize, indent: 6f);
+            }
+
+            // ---- 尺寸：当前值（比图鉴大/小时带正负号标出来） ----
+            double sizeBonus = ball.Size - defSize;
+            string sizeText = "尺寸：" + Number(ball.Size);
+            if (Math.Abs(sizeBonus) > 0.005)
+            {
+                sizeText += "（" + SignedNumber(sizeBonus) + "）";
+            }
+
+            AddLine(sizeText, DetailFontSize);
+
+            // ---- 质量：目前只读图鉴的 mass ----
+            AddLine("质量：" + Number(defMass), DetailFontSize);
+
+            // ---- 价格：普通模式显示图鉴价（赌斗场实际成交价字段暂未实现） ----
+            AddLine("价格：" + Number(defPrice), DetailFontSize);
+
+            // ---- 防御：没有（0）时不写 ----
+            if (ball.Defense > 0.005)
+            {
+                string defenseText = "防御：" + Number(ball.Defense);
+                double defenseBonus = ball.Defense - defDefense;
+                if (Math.Abs(defenseBonus) > 0.005)
+                {
+                    defenseText += "（" + SignedNumber(defenseBonus) + "）";
+                }
+
+                AddLine(defenseText, DetailFontSize);
+            }
+
+            // ---- 技能：段标题 + 每个技能一行“· 名字”，点名字展开说明框 ----
+            AddLine("技能：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
+            if (ball.SkillIds.Count == 0)
+            {
+                AddLine("· " + DetailEmptyText, DetailFontSize, color: EmptyColor, indent: 6f, gapBefore: DetailItemGap);
+            }
+            else
+            {
+                foreach (string skillId in ball.SkillIds)
+                {
+                    AddDetailItem("skill:" + skillId, "· " + session.SkillName(skillId), session.SkillDescription(skillId));
+                }
+            }
+
+            // ---- 特殊效果 ----
+            AddLine("特殊效果：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
+            if (ball.EffectIds.Count == 0)
+            {
+                AddLine("· " + DetailEmptyText, DetailFontSize, color: EmptyColor, indent: 6f, gapBefore: DetailItemGap);
+            }
+            else
+            {
+                foreach (string effectId in ball.EffectIds)
+                {
+                    AddDetailItem("effect:" + effectId, "· " + session.EffectName(effectId), session.EffectDescription(effectId));
+                }
+            }
+
+            // ---- buff：烧伤显示等级/层数，其它状态显示剩余秒数 ----
+            AddLine("buff：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
+            if (ball.Statuses.Count == 0)
+            {
+                AddLine("· " + DetailEmptyText, DetailFontSize, color: EmptyColor, indent: 6f, gapBefore: DetailItemGap);
+            }
+            else
+            {
+                foreach (StatusInstance status in ball.Statuses.Values)
+                {
+                    string suffix = "";
+                    if (status.Id == "burn")
+                    {
+                        suffix = "（等级 " + Number(status.GetParam("level")) + "，层数 "
+                            + Number(status.GetParam("stacks")) + "）";
+                    }
+                    else if (status.TimeLeft < 1e8)
+                    {
+                        suffix = "（剩余 " + Number(Math.Max(0.0, status.TimeLeft)) + " 秒）";
+                    }
+
+                    AddDetailItem("buff:" + status.Id, "· " + status.Name + suffix, session.StatusDescription(status.Id));
+                }
+            }
+
+            // ---- 标签：中文名之间用“、+零宽空格”连接（折行不劈开词） ----
+            AddLine("标签：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
+            List<string> tagNames = TagNames(session, ball);
+            if (tagNames.Count == 0)
+            {
+                AddLine("· " + DetailEmptyText, DetailFontSize, color: EmptyColor, indent: 6f, gapBefore: DetailItemGap);
+            }
+            else
+            {
+                AddLine("· " + string.Join("、\u200B", tagNames), DetailFontSize, indent: 6f,
+                    maxLines: 4, breakAnywhere: false, gapBefore: DetailItemGap);
+            }
+        }
+
+        float total = CardPadding * 2;
+        foreach (DetailRow row in rows)
+        {
+            total += row.Height;
+        }
+
+        layout.Height = total;
+
+        float cursor = CardPadding;
+        foreach (DetailRow row in rows)
+        {
+            if (row.Kind != RowKind.Gap && row.DetailKey is not null)
+            {
+                layout.Clicks.Add((row.DetailKey, cursor, row.Height));
+            }
+
+            cursor += row.Height;
+        }
+
+        return layout;
+    }
+
+    /// <summary>详情卡绘制：白底圆角卡 + 左侧方块颜色竖条，再逐行画文字/说明框。</summary>
+    private static void DrawDetailCard(
+        CanvasItem target,
+        DetailLayout layout,
+        BallState? ball,
+        float cardY,
+        float viewTop,
+        float viewBottom)
+    {
+        var cardRect = new Rect2(ViewX, cardY, ViewWidth, layout.Height);
+        if (cardRect.Position.Y + cardRect.Size.Y < viewTop || cardRect.Position.Y > viewBottom)
         {
             return;
         }
 
-        Rect2 track = ScrollbarTrackRect();
-        target.DrawRect(track, ScrollbarTrackColor);
-        float thumbHeight = ScrollbarThumbHeight(contentHeight);
-        float thumbY = ScrollbarThumbTop(contentHeight, scrollY);
-        target.DrawRect(new Rect2(track.Position.X, thumbY, ScrollbarWidth, thumbHeight), ScrollbarThumbColor);
-    }
+        Color accent = ball is null ? NeutralColor : BallColor(ball);
+        UiTheme.DrawRoundedRect(target, cardRect, UiTheme.CardBackground, UiTheme.CardBorder, 1, (int)CardRadius);
+        UiTheme.DrawRoundedRect(
+            target,
+            new Rect2(cardRect.Position.X + 1, cardRect.Position.Y + 1, AccentWidth, Math.Max(0f, cardRect.Size.Y - 2)),
+            accent,
+            null,
+            0,
+            (int)Math.Max(1f, AccentWidth * 0.5f));
 
-    /// <summary>滚动条轨道矩形（内容超出可视区时才有意义）。</summary>
-    public static Rect2 ScrollbarTrackRect()
-    {
-        return new Rect2(X + Width - ScrollbarMargin - ScrollbarWidth, ContentTop, ScrollbarWidth, ContentViewHeight);
-    }
-
-    /// <summary>滚动条滑块高度。</summary>
-    public static float ScrollbarThumbHeight(float contentHeight)
-    {
-        return Math.Max(ScrollbarMinThumb, ContentViewHeight * ContentViewHeight / Math.Max(1f, contentHeight));
-    }
-
-    /// <summary>滚动条滑块顶部 y 坐标。</summary>
-    public static float ScrollbarThumbTop(float contentHeight, float scrollY)
-    {
-        float maxScroll = Math.Max(0f, contentHeight - ContentViewHeight);
-        float thumbHeight = ScrollbarThumbHeight(contentHeight);
-        float t = maxScroll <= 0.5f ? 0f : Math.Clamp(scrollY / maxScroll, 0f, 1f);
-        return ContentTop + (ContentViewHeight - thumbHeight) * t;
-    }
-
-    /// <summary>把滑块拖到某个顶部位置时对应的 scrollY（供拖拽滚动条用）。</summary>
-    public static float ScrollFromThumbTop(float contentHeight, float thumbTop)
-    {
-        float maxScroll = Math.Max(0f, contentHeight - ContentViewHeight);
-        if (maxScroll <= 0.5f)
+        float textX = cardRect.Position.X + CardPadding;
+        float top = cardRect.Position.Y + CardPadding;
+        foreach (DetailRow row in layout.Rows)
         {
-            return 0f;
-        }
-
-        float thumbHeight = ScrollbarThumbHeight(contentHeight);
-        float travel = ContentViewHeight - thumbHeight;
-        float t = travel <= 0.5f ? 0f : Math.Clamp((thumbTop - ContentTop) / travel, 0f, 1f);
-        return t * maxScroll;
-    }
-
-    /// <summary>滚轮滚一格的目标值（供界面层调用）。</summary>
-    public static float ScrollBy(float contentHeight, float scrollY, int direction)
-    {
-        float maxScroll = Math.Max(0f, contentHeight - ContentViewHeight);
-        return Math.Clamp(scrollY + direction * ScrollStep, 0f, maxScroll);
-    }
-
-    private static void DrawToggleRow(CanvasItem target, float x, float y, float width, string text)
-    {
-        UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, ToggleHeight), UiTheme.ToggleBackground, UiTheme.ToggleBorder, 1, 6);
-        target.DrawRect(new Rect2(x + 1, y + 1, 4, ToggleHeight - 2), UiTheme.ToggleTriangle);
-        UiTheme.DrawText(target, text, 17, UiTheme.ToggleText, x + 14, y + ToggleHeight * 0.5f, centered: false);
-
-        // ▼ 三角
-        float triangleX = x + width - 22;
-        float triangleY = y + ToggleHeight * 0.5f - 3;
-        target.DrawColoredPolygon(
-            new[] { new Vector2(triangleX, triangleY), new Vector2(triangleX + 12, triangleY), new Vector2(triangleX + 6, triangleY + 8) },
-            UiTheme.ToggleTriangle);
-    }
-
-    private static void DrawHintBox(CanvasItem target, float x, float y, float width, string text)
-    {
-        UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, 30), UiTheme.DetailHintBackground, UiTheme.ToggleBorder, 1, 6);
-        UiTheme.DrawText(target, text, 14, UiTheme.DetailHintColor, x + width * 0.5f, y + 15, centered: true);
-    }
-
-    private static float DrawDetailCard(CanvasItem target, float x, float y, float width, BallState ball, GameSession session)
-    {
-        var lines = new List<string>
-        {
-            "生命：" + (int)Math.Round(ball.Hp) + " / " + (int)Math.Round(ball.MaxHp),
-        };
-
-        BlockDef? def = session.Data.Blocks.TryGetValue(ball.Id, out BlockDef? blockDef) ? blockDef : null;
-        if (def is not null && ball.MaxHp > def.MaxHp + 0.001)
-        {
-            lines.Add("（最大生命 +" + FormatNumber(ball.MaxHp - def.MaxHp) + "）");
-        }
-
-        // 冰冻中攻击按 0 显示，和原版侧边栏、伤害结算保持一致。
-        lines.Add(ball.Frozen ? "攻击：0（冰冻中）" : "攻击：" + FormatNumber(ball.Attack));
-
-        lines.Add("移速：" + FormatNumber(ball.Speed));
-        if (ball.SpeedBonusLeft > 0.001)
-        {
-            lines.Add("（巡航 " + FormatNumber(ball.CruisingSpeed) + "，+" + FormatNumber(ball.SpeedBonusLeft) + "）");
-        }
-
-        lines.Add("尺寸：" + FormatNumber(ball.Size) + (Math.Abs(ball.Size - ball.InitialSize) > 0.001 ? "（初始 " + FormatNumber(ball.InitialSize) + "）" : ""));
-        lines.Add("质量：" + FormatNumber(ball.Mass));
-        if (def is not null)
-        {
-            lines.Add("价格：" + FormatNumber(def.Price));
-        }
-
-        if (ball.Shield > 0)
-        {
-            lines.Add("护盾：" + FormatNumber(ball.Shield));
-        }
-
-        if (ball.Defense > 0)
-        {
-            lines.Add("防御：" + FormatNumber(ball.Defense));
-        }
-
-        // 技能 / 特殊效果：中文名下面跟一行说明，玩家不用再翻图鉴。
-        foreach (string skillId in ball.SkillIds)
-        {
-            lines.Add("技能：" + session.SkillName(skillId));
-            AddWrappedLine(lines, "    ", session.SkillDescription(skillId), width);
-        }
-
-        foreach (string effectId in ball.EffectIds)
-        {
-            lines.Add("特殊效果：" + session.EffectName(effectId));
-            AddWrappedLine(lines, "    ", session.EffectDescription(effectId), width);
-        }
-
-        // 状态（buff）：烧伤显示等级/层数，其它状态显示剩余秒数；后面再跟一行说明。
-        foreach (StatusInstance status in ball.Statuses.Values)
-        {
-            string suffix = status.Id == "burn"
-                ? "（等级 " + FormatNumber(status.GetParam("level")) + "，层数 " + FormatNumber(status.GetParam("stacks")) + "）"
-                : "（剩余 " + FormatNumber(status.TimeLeft) + " 秒）";
-            lines.Add("状态：" + status.Name + suffix);
-            AddWrappedLine(lines, "    ", session.StatusDescription(status.Id), width);
-        }
-
-        // 标签：用 TAG_DISPLAY_NAMES 翻成中文；太长时按卡片宽度折行（每行去掉前缀后缩进对齐）。
-        if (ball.Tags.Count > 0)
-        {
-            AddWrappedLine(lines, "标签：", session.TagText(ball.Tags), width);
-        }
-
-        float height = 12 + 20 + lines.Count * 21 + 10;
-        UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, height), UiTheme.CardBackground, UiTheme.CardBorder, 1, 8);
-        target.DrawRect(new Rect2(x + 1, y + 1, 4, height - 2), UiTheme.TeamColor(ball.Team));
-        UiTheme.DrawText(target, ball.Name, 18, UiTheme.CardFactionText, x + 14, y + 12 + 10, centered: false, shadow: false);
-
-        float lineY = y + 12 + 28;
-        foreach (string line in lines)
-        {
-            // 说明行以 4 个空格缩进开头，用略浅的字色，和数值行区分开。
-            bool wrapped = line.StartsWith("    ", StringComparison.Ordinal);
-            UiTheme.DrawText(target, line, 15, wrapped ? UiTheme.DetailHintColor : UiTheme.CardBlockText, x + 14, lineY + 8, centered: false);
-            lineY += 21;
-        }
-
-        return y + height;
-    }
-
-    /// <summary>
-    /// 把“前缀 + 长文本”按卡片宽度折成多行塞进 lines；
-    /// 第一行带前缀，之后的续行缩进 4 个汉字的宽度，读起来像原版侧边栏的自动换行。
-    /// </summary>
-    private static void AddWrappedLine(List<string> lines, string prefix, string text, float cardWidth)
-    {
-        const int fontSize = 15;
-        float limit = Math.Max(60f, cardWidth - 26f);
-        string rest = text;
-        bool first = true;
-        while (rest.Length > 0)
-        {
-            string head = first ? prefix : "    ";
-            string candidate = head + rest;
-            if (UiTheme.MeasureText(candidate, fontSize, 0f, 0f, centered: false).Size.X <= limit || rest.Length == 1)
+            if (row.Kind == RowKind.Gap)
             {
-                lines.Add(candidate);
-                return;
+                top += row.Height;
+                continue;
             }
 
-            // 从后往前找能放下的最短前缀，按字符切（tag 名都是中文短词，按字符切不会切坏英文 id）。
-            int take = rest.Length - 1;
-            while (take > 1 && UiTheme.MeasureText(head + rest[..take], fontSize, 0f, 0f, centered: false).Size.X > limit)
+            if (row.Kind == RowKind.DescBox)
             {
-                take--;
+                DrawDescriptionBox(target, row, textX, top, viewTop, viewBottom);
+                top += row.Height;
+                continue;
             }
 
-            lines.Add(head + rest[..take]);
-            rest = rest[take..];
-            first = false;
+            DrawRowText(target, row.Text, row.FontSize, row.Bold, row.Color, textX + row.Indent, top, row.Height);
+            top += row.Height;
         }
     }
 
-    private static float DrawTeamCard(CanvasItem target, float x, float y, float width, string team, List<BallState> balls)
+    private static void DrawDescriptionBox(CanvasItem target, DetailRow row, float textX, float top, float viewTop, float viewBottom)
     {
-        float height = 12 + 24 + balls.Count * 24 + 8;
-        UiTheme.DrawRoundedRect(target, new Rect2(x, y, width, height), UiTheme.CardBackground, UiTheme.CardBorder, 1, 8);
-        target.DrawRect(new Rect2(x + 1, y + 1, 4, height - 2), UiTheme.TeamColor(team));
-
-        // 无阵营方块沿用 Python 原版的标题「无阵营单位：」。
-        string teamText = team.Length == 0 ? "无阵营单位：" : "阵营：" + team;
-        UiTheme.DrawText(target, teamText, 18, UiTheme.CardFactionText, x + 16, y + 10 + 10, centered: false);
-        target.DrawCircle(new Vector2(x + 20, y + 34), 4.0f, UiTheme.TeamColor(team));
-
-        float rowY = y + 40;
-        foreach (BallState ball in balls)
+        float boxX = textX + row.Indent;
+        float boxWidth = ViewWidth - CardPadding * 2 - row.Indent;
+        if (top + row.Height < viewTop || top > viewBottom)
         {
-            target.DrawCircle(new Vector2(x + 30, rowY + 10), 2.5f, UiTheme.TeamColor(team));
-            UiTheme.DrawText(target, ball.Name, 17, UiTheme.CardBlockText, x + 40, rowY + 10, centered: false);
-            rowY += 24;
+            return;
         }
 
-        return y + height;
+        var boxRect = new Rect2(boxX, top, boxWidth, row.Height);
+        UiTheme.DrawRoundedRect(target, boxRect, DescBoxBackground, DescBoxBorder, 1, 6);
+        float lineTop = top + DescPadding;
+        foreach (string line in row.TextLines)
+        {
+            DrawRowText(target, line, DescFontSize, false, DescBoxText, boxX + DescPadding, lineTop, DescLineHeight);
+            lineTop += DescLineHeight;
+        }
     }
 
-    private static IEnumerable<(string Team, List<BallState> Balls)> GroupByTeam(BattleWorld world)
+    // ------------------------------------------------------------------
+    // 阵营名单卡片
+    // ------------------------------------------------------------------
+
+    private static List<RosterSection> BuildRosterSections(BattleWorld? world)
     {
-        var order = new List<string> { "A", "B", "C", "D" };
-        var groups = new Dictionary<string, List<BallState>>(StringComparer.Ordinal);
+        var sections = new List<RosterSection>();
+        if (world is null)
+        {
+            return sections;
+        }
+
+        // 第一遍：按阵营分组（保持首次出现顺序，供隐藏阵营排序用）。
+        var groupedBalls = new Dictionary<string, List<BallState>>(StringComparer.Ordinal);
+        var sectionsByKey = new Dictionary<string, RosterSection>(StringComparer.Ordinal);
+        var groupOrder = new List<string>();
         foreach (BallState ball in world.Balls)
         {
             if (!ball.IsAlive)
@@ -322,40 +645,416 @@ public static class SidebarDrawer
                 continue;
             }
 
-            string team = ball.Team ?? "";
-            if (!groups.TryGetValue(team, out List<BallState>? list))
+            string? team = ball.Team;
+            string key;
+            if (team is null)
             {
-                list = new List<BallState>();
-                groups[team] = list;
+                key = "\u0001neutral";
+            }
+            else if (IsTeamKey(team))
+            {
+                key = team;
+            }
+            else
+            {
+                key = "\u0001hidden" + team;
             }
 
-            list.Add(ball);
+            if (!groupedBalls.TryGetValue(key, out List<BallState>? groupBalls))
+            {
+                groupBalls = new List<BallState>();
+                groupedBalls[key] = groupBalls;
+                RosterSection section = new RosterSection();
+                if (team is null)
+                {
+                    section.Label = "无阵营单位：";
+                    section.Color = NeutralColor;
+                }
+                else if (IsTeamKey(team))
+                {
+                    section.Label = "阵营：" + team;
+                    section.Color = UiTheme.TeamColor(team);
+                }
+                else
+                {
+                    string hiddenName = string.IsNullOrEmpty(ball.ElectrodeFactionName)
+                        ? team.Split('#')[0]
+                        : ball.ElectrodeFactionName;
+                    section.Label = "阵营：" + hiddenName;
+                    section.Color = HiddenFactionColor;
+                }
+
+                sectionsByKey[key] = section;
+                groupOrder.Add(key);
+            }
+
+            groupBalls.Add(ball);
         }
 
-        foreach (string team in order)
+        // 固定顺序：A/B/C/D 实际在场 → 隐藏电极阵营（按首次出现顺序）→ 无阵营。
+        var orderedKeys = new List<string>();
+        foreach (string teamKey in new[] { "A", "B", "C", "D" })
         {
-            if (groups.TryGetValue(team, out List<BallState>? list) && list.Count > 0)
+            if (sectionsByKey.ContainsKey(teamKey))
             {
-                yield return (team, list);
+                orderedKeys.Add(teamKey);
             }
         }
 
-        foreach ((string team, List<BallState> list) in groups)
+        foreach (string key in groupOrder)
         {
-            if (!order.Contains(team) && team.Length > 0)
+            if (key.StartsWith("\u0001hidden", StringComparison.Ordinal))
             {
-                yield return (team, list);
+                orderedKeys.Add(key);
             }
         }
 
-        if (groups.TryGetValue("", out List<BallState>? noTeam) && noTeam.Count > 0)
+        if (sectionsByKey.ContainsKey("\u0001neutral"))
         {
-            yield return ("", noTeam);
+            orderedKeys.Add("\u0001neutral");
+        }
+
+        // 第二遍：折行并算出每张卡片的高度。
+        float textWidth = Math.Max(20f, ViewWidth - CardPadding * 2 - CardTextIndent);
+        foreach (string key in orderedKeys)
+        {
+            RosterSection section = sectionsByKey[key];
+            section.HeaderLines.AddRange(WrapText(section.Label, (int)FactionFontSize, textWidth, true, 2));
+            float height = CardPadding * 2 + section.HeaderLines.Count * FactionLineHeight + HeaderUnitGap;
+            foreach (BallState ball in groupedBalls[key])
+            {
+                List<string> unitLines = WrapText(ball.Name, (int)BlockFontSize, textWidth, false, 2);
+                section.UnitLines.Add(unitLines);
+                height += unitLines.Count * BlockLineHeight + UnitGap;
+            }
+
+            section.Height = height;
+            sections.Add(section);
+        }
+
+        return sections;
+    }
+
+    private static bool IsTeamKey(string team)
+    {
+        return team is "A" or "B" or "C" or "D";
+    }
+
+    private static void DrawRosterCard(CanvasItem target, RosterSection section, float cardY)
+    {
+        var cardRect = new Rect2(ViewX, cardY, ViewWidth, section.Height);
+        UiTheme.DrawRoundedRect(target, cardRect, UiTheme.CardBackground, UiTheme.CardBorder, 1, (int)CardRadius);
+        UiTheme.DrawRoundedRect(
+            target,
+            new Rect2(cardRect.Position.X + 1, cardRect.Position.Y + 1, AccentWidth, Math.Max(0f, cardRect.Size.Y - 2)),
+            section.Color,
+            null,
+            0,
+            (int)Math.Max(1f, AccentWidth * 0.5f));
+
+        float textX = cardRect.Position.X + CardPadding + CardTextIndent;
+        float textTop = cardRect.Position.Y + CardPadding;
+        float dotX = cardRect.Position.X + CardPadding + 5f;
+
+        for (int i = 0; i < section.HeaderLines.Count; i++)
+        {
+            if (i == 0)
+            {
+                target.DrawCircle(new Vector2(dotX, textTop + FactionLineHeight * 0.5f), 4f, section.Color);
+            }
+
+            DrawRowText(target, section.HeaderLines[i], (int)FactionFontSize, true, TextColor, textX, textTop, FactionLineHeight);
+            textTop += FactionLineHeight;
+        }
+
+        textTop += HeaderUnitGap;
+        foreach (List<string> unitLines in section.UnitLines)
+        {
+            for (int i = 0; i < unitLines.Count; i++)
+            {
+                if (i == 0)
+                {
+                    target.DrawCircle(new Vector2(dotX, textTop + BlockLineHeight * 0.5f), 2.5f, section.Color);
+                }
+
+                DrawRowText(target, unitLines[i], (int)BlockFontSize, false, UnitTextColor, textX, textTop, BlockLineHeight);
+                textTop += BlockLineHeight;
+            }
+
+            textTop += UnitGap;
         }
     }
 
-    private static string FormatNumber(double value)
+    // ------------------------------------------------------------------
+    // 折叠行 / 滚动条 / 文字绘制
+    // ------------------------------------------------------------------
+
+    private static void DrawToggleRow(CanvasItem target, Rect2 rect, string title, bool expanded, Vector2 mouse)
     {
-        return Math.Abs(value - Math.Round(value)) < 0.001 ? ((int)Math.Round(value)).ToString() : value.ToString("0.##");
+        // 原版折叠行是纯矩形（没有圆角、没有左侧竖条），悬停只换底色。
+        target.DrawRect(rect, rect.HasPoint(mouse) ? ToggleHoverColor : UiTheme.ToggleBackground);
+        DrawRowText(target, title, 17, true, UiTheme.ToggleText, rect.Position.X + HeaderPaddingLeft, rect.Position.Y, rect.Size.Y);
+
+        float triangleCenterX = rect.Position.X + HeaderPaddingLeft + TextWidthOf(title, 17, true)
+            + ToggleTriangleGap + ToggleTriangleHalf;
+        float triangleCenterY = rect.GetCenter().Y;
+        Vector2[] points = expanded
+            ? new[]
+            {
+                new Vector2(triangleCenterX - ToggleTriangleHalf, triangleCenterY - ToggleTriangleHalf * 0.55f),
+                new Vector2(triangleCenterX + ToggleTriangleHalf, triangleCenterY - ToggleTriangleHalf * 0.55f),
+                new Vector2(triangleCenterX, triangleCenterY + ToggleTriangleHalf * 0.75f),
+            }
+            : new[]
+            {
+                new Vector2(triangleCenterX - ToggleTriangleHalf, triangleCenterY + ToggleTriangleHalf * 0.55f),
+                new Vector2(triangleCenterX + ToggleTriangleHalf, triangleCenterY + ToggleTriangleHalf * 0.55f),
+                new Vector2(triangleCenterX, triangleCenterY - ToggleTriangleHalf * 0.75f),
+            };
+        target.DrawColoredPolygon(points, UiTheme.ToggleTriangle);
+        target.DrawRect(new Rect2(rect.Position.X, rect.Position.Y + rect.Size.Y - 1, rect.Size.X, 1), UiTheme.ToggleBorder);
+    }
+
+    private static void DrawScrollbar(CanvasItem target, float contentHeight, SidebarScroll scroll)
+    {
+        float maxScroll = Math.Max(0f, contentHeight - ViewHeight);
+        if (maxScroll <= 0.5f || contentHeight <= 0f)
+        {
+            scroll.ThumbRect = default;
+            scroll.TrackRect = default;
+            return;
+        }
+
+        var track = new Rect2(ScrollbarTrackX, ScrollbarTrackY, ScrollbarWidth, ScrollbarTrackHeight);
+        scroll.TrackRect = track;
+        UiTheme.DrawRoundedRect(target, track, ScrollbarTrackColor, null, 0, (int)(ScrollbarWidth * 0.5f));
+
+        float thumbHeight = Math.Clamp(ScrollbarTrackHeight * ViewHeight / contentHeight, ScrollbarMinThumb, ScrollbarTrackHeight);
+        float travel = Math.Max(1f, ScrollbarTrackHeight - thumbHeight);
+        float t = Math.Clamp(scroll.Value / maxScroll, 0f, 1f);
+        float thumbY = ScrollbarTrackY + travel * t;
+        var thumb = new Rect2(ScrollbarTrackX, thumbY, ScrollbarWidth, thumbHeight);
+        scroll.ThumbRect = thumb;
+        bool hover = scroll.IsDraggingThumb || thumb.HasPoint(scroll.Mouse);
+        UiTheme.DrawRoundedRect(
+            target,
+            thumb,
+            hover ? ScrollbarThumbHoverColor : ScrollbarThumbColor,
+            null,
+            0,
+            (int)(ScrollbarWidth * 0.5f));
+    }
+
+    /// <summary>把一行文字在 [top, top+height] 区间里垂直居中画出来。</summary>
+    private static void DrawRowText(
+        CanvasItem target,
+        string text,
+        int fontSize,
+        bool bold,
+        Color color,
+        float x,
+        float top,
+        float height)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        SystemFont font = bold ? UiTheme.FontBold : UiTheme.Font;
+        float ascent = font.GetAscent(fontSize);
+        float descent = font.GetDescent(fontSize);
+        float baseline = top + (height - (ascent + descent)) * 0.5f + ascent;
+        target.DrawString(font, new Vector2(x, baseline), text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    /// <summary>以 x 为水平中心画一行文字（用于“暂无参战方块”这类居中提示）。</summary>
+    private static void DrawRowCenteredX(
+        CanvasItem target,
+        string text,
+        int fontSize,
+        Color color,
+        float centerX,
+        float top,
+        float height)
+    {
+        float width = TextWidthOf(text, fontSize, false);
+        DrawRowText(target, text, fontSize, false, color, centerX - width * 0.5f, top, height);
+    }
+
+    // ------------------------------------------------------------------
+    // 文字折行 / 数字格式 / 阵营显示名
+    // ------------------------------------------------------------------
+
+    private static float TextWidthOf(string text, int fontSize, bool bold)
+    {
+        SystemFont font = bold ? UiTheme.FontBold : UiTheme.Font;
+        return font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize).X;
+    }
+
+    /// <summary>
+    /// 按像素宽度折行（对应 Python 的 sidebar_wrap_text）。
+    /// breakAnywhere=true 时逐字折（中文）；false 时只在零宽空格处折（标签用）。
+    /// </summary>
+    private static List<string> WrapText(
+        string text,
+        int fontSize,
+        float maxWidth,
+        bool bold,
+        int maxLines,
+        bool breakAnywhere = true)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrEmpty(text) || maxLines <= 0)
+        {
+            return result;
+        }
+
+        maxWidth = Math.Max(20f, maxWidth);
+        SystemFont font = bold ? UiTheme.FontBold : UiTheme.Font;
+        float Measure(string value) => font.GetStringSize(value, HorizontalAlignment.Left, -1, fontSize).X;
+
+        if (breakAnywhere)
+        {
+            string current = "";
+            foreach (char ch in text)
+            {
+                string candidate = current + ch;
+                if (current.Length > 0 && Measure(candidate) > maxWidth)
+                {
+                    result.Add(current);
+                    if (result.Count >= maxLines)
+                    {
+                        return result;
+                    }
+
+                    current = ch.ToString();
+                }
+                else
+                {
+                    current = candidate;
+                }
+            }
+
+            if (current.Length > 0)
+            {
+                result.Add(current);
+            }
+
+            return result;
+        }
+
+        // 只在零宽空格处断行，词内不断开。
+        string[] tokens = text.Split('\u200B');
+        string line = "";
+        foreach (string token in tokens)
+        {
+            string candidate = line.Length == 0 ? token : line + token;
+            if (line.Length > 0 && Measure(candidate) > maxWidth)
+            {
+                result.Add(line);
+                if (result.Count >= maxLines)
+                {
+                    return result;
+                }
+
+                line = token;
+            }
+            else
+            {
+                line = candidate;
+            }
+        }
+
+        if (line.Length > 0)
+        {
+            result.Add(line);
+        }
+
+        return result;
+    }
+
+    /// <summary>侧边栏数字写法：整数不带小数点，有小数最多保留两位并去掉尾零。</summary>
+    private static string Number(double value)
+    {
+        if (Math.Abs(value - Math.Round(value)) < 0.005)
+        {
+            return ((long)Math.Round(value)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return value.ToString("0.00", CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.');
+    }
+
+    /// <summary>带正负号的数字：0 返回空串，正数前面补 +。</summary>
+    private static string SignedNumber(double value)
+    {
+        if (Math.Abs(value) < 0.005)
+        {
+            return "";
+        }
+
+        return (value > 0 ? "+" : "") + Number(value);
+    }
+
+    /// <summary>把 0.26 这类比例写成 +26%（原版 sidebar_percent）。</summary>
+    private static string Percent(double fraction)
+    {
+        double percent = fraction * 100.0;
+        string sign = percent >= 0 ? "+" : "";
+        if (Math.Abs(percent - Math.Round(percent)) < 0.05)
+        {
+            return sign + Math.Round(percent).ToString("0", CultureInfo.InvariantCulture) + "%";
+        }
+
+        return sign + percent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+    }
+
+    /// <summary>方块的显示名（对应 Python sidebar_team_text）：阵营文字优先用电极阵营名。</summary>
+    private static string TeamText(BallState ball)
+    {
+        string? team = ball.Team;
+        if (string.IsNullOrEmpty(team))
+        {
+            return "无阵营";
+        }
+
+        if (IsTeamKey(team))
+        {
+            return team + "队";
+        }
+
+        if (!string.IsNullOrEmpty(ball.ElectrodeFactionName))
+        {
+            return ball.ElectrodeFactionName;
+        }
+
+        return team.Split('#')[0];
+    }
+
+    /// <summary>侧边栏用的阵营颜色：普通队用队色，隐藏电极阵营用紫色，无阵营用灰色。</summary>
+    private static Color BallColor(BallState ball)
+    {
+        string? team = ball.Team;
+        if (string.IsNullOrEmpty(team))
+        {
+            return NeutralColor;
+        }
+
+        return IsTeamKey(team) ? UiTheme.TeamColor(team) : HiddenFactionColor;
+    }
+
+    private static List<string> TagNames(GameSession session, BallState ball)
+    {
+        var names = new List<string>();
+        foreach (string tag in ball.Tags)
+        {
+            string name = session.Data.TagDisplayName(tag);
+            if (!names.Contains(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
     }
 }

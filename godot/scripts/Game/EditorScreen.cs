@@ -30,6 +30,7 @@ public partial class EditorScreen : Control
     // 所以分两层运行期绘制：_dynamic 画图鉴与侧边栏，_overlay 画拖拽幽灵和绳子选中框。
     private DrawOverlay _dynamic = null!;
     private DrawOverlay _overlay = null!;
+    private ColorRect? _ropeConnectBackground;
 
     // 面板上的按钮和文字都是 CustomMode.tscn 里的真实节点（编辑器里能直接看到、改）。
     private Button _backButton = null!;
@@ -59,6 +60,7 @@ public partial class EditorScreen : Control
     private string? _ropeTypeId;
     private BallState? _ropeFirstBall;
     private string _ropeMessage = "";
+    private BallState? _ropeMessageBall;
     private int _ropeMessageVersion;
 
     private bool _draggingBlock;
@@ -107,6 +109,19 @@ public partial class EditorScreen : Control
         _overlay = new DrawOverlay { DrawAction = DrawOverlayContent };
         AddChild(_overlay);
         _overlay.Position = Vector2.Zero;
+
+        // 绳子“连接中”状态的浅绿面板底色：单独一层 ColorRect，插在面板底色之上、按钮之下，
+        // 这样不会像运行时绘制那样把「返回 / 主界面 / 编辑名单 / 创建绳子」按钮盖住（Python 原版也是先铺底色再画按钮）。
+        _ropeConnectBackground = new ColorRect
+        {
+            Color = Color.Color8(225, 240, 225),
+            Position = new Vector2(0, 600),
+            Size = new Vector2(800, 300),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false,
+        };
+        AddChild(_ropeConnectBackground);
+        MoveChild(_ropeConnectBackground, Math.Min(2, GetChildCount() - 1));
 
         // 参战名单行编辑器：盖在下方灰色面板上，默认隐藏；点「编辑名单」打开。
         _rosterEditor = new RosterEditor();
@@ -259,10 +274,14 @@ public partial class EditorScreen : Control
             _ropeIds.Add(ropeId);
         }
 
+        // 和 Python 原版一致：槽位边长 90、间距 12、距面板左侧 8、
+        // 顶部在「返回」按钮下面一行（600 + 上边距 16 + 按钮高 40 + 间距 12 = 668）。
+        const float slot = 90f;
+        const float gap = 12f;
         _ropeTileRects.Clear();
         for (int i = 0; i < _ropeIds.Count; i++)
         {
-            _ropeTileRects.Add(new Rect2(8 + i * 100, 668, 88, 88));
+            _ropeTileRects.Add(new Rect2(8f + i * (slot + gap), 668f, slot, slot));
         }
     }
 
@@ -387,6 +406,12 @@ public partial class EditorScreen : Control
     /// <summary>运行期动态层：图鉴贴图、右侧名单栏、绳子面板（内容随数据变化，没法预先摆进场景）。</summary>
     private void DrawDynamicContent(DrawOverlay target)
     {
+        if (_ropeConnectBackground is not null)
+        {
+            // 浅绿底色只在“连接中”（已选中一种绳子、还没连成功/还没退出）时出现，和原版一致。
+            _ropeConnectBackground.Visible = _ropeMode && _ropeTypeId is not null;
+        }
+
         if (_ropeMode)
         {
             DrawRopePanel(target);
@@ -396,57 +421,142 @@ public partial class EditorScreen : Control
             DrawPalette(target);
         }
 
-        _sidebar.ContentHeight = SidebarDrawer.Draw(target, _session, _world, null, _sidebar.Value);
+        _sidebar.Mouse = GetLocalMousePosition();
+        _sidebar.ContentHeight = SidebarDrawer.Draw(target, _session, _world, null, _sidebar);
         _sidebar.Clamp();
     }
 
-    /// <summary>绳子模式的面板内容：可选绳子格子、当前阶段提示、以及几秒后消失的红字提示（返回按钮是场景节点）。</summary>
+    /// <summary>
+    /// 绳子模式的面板内容（对应 Python 原版 rope_editor_active 分支）：
+    /// 选绳子阶段只画绳子贴图+名字，连接阶段把整块面板刷成浅绿并显示当前绳子名；
+    /// 顶部那行“请点击/正在连接”提示归窗口层，和原版一样画在战斗区顶部中央。
+    /// </summary>
     private void DrawRopePanel(DrawOverlay target)
     {
-        Vector2 mouse = GetLocalMousePosition();
-        UiTheme.DrawTextBold(target, "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）", 16, Color.Color8(60, 60, 90), 400, 636, centered: true);
+        if (_ropeTypeId is not null)
+        {
+            // 连接状态的浅绿面板底色由 _ropeConnectBackground 节点负责（在按钮下面一层），这里只画文字。
 
+            DrawRopeBoldText(target, "已选择绳子：" + RopeDisplayName(_ropeTypeId), 18,
+                Color.Color8(40, 70, 50), 400, 670, RopeAnchor.Top, Color.Color8(255, 255, 255), 2);
+
+            // 顶部提示：还没点第 1 个方块 / 已点第 1 个、等待第 2 个。
+            string hint = _ropeFirstBall is null
+                ? "正在连接：请点击第 1 个方块"
+                : "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）";
+            DrawRopeBoldText(target, hint, 18, Color.Color8(40, 70, 50), 400, 32, RopeAnchor.Center,
+                Color.Color8(255, 255, 255), 2);
+            DrawRopeWarning(target);
+            return;
+        }
+
+        // 选绳子阶段：不画白色/灰色底框，直接显示绳子贴图本身（原版做法）。
         for (int i = 0; i < _ropeIds.Count; i++)
         {
             string ropeId = _ropeIds[i];
-            Rect2 rect = _ropeTileRects[i];
-            bool selected = _ropeTypeId == ropeId;
-            bool hovered = rect.HasPoint(mouse);
-            Color fill = selected
-                ? Color.Color8(255, 214, 120)
-                : (hovered ? Color.Color8(240, 236, 220) : Color.Color8(252, 250, 242));
-            Color border = selected ? Color.Color8(210, 140, 20) : Color.Color8(150, 150, 150);
-            UiTheme.DrawRoundedRect(target, rect, fill, border, 2);
+            Rect2 slot = _ropeTileRects[i];
+            Texture2D? texture = UiTheme.LoadTexture("ropes/" + ropeId + ".png");
+            if (texture is not null)
+            {
+                float displayWidth = slot.Size.X;
+                float displayHeight = Math.Max(4f,
+                    texture.GetHeight() / (float)Math.Max(1, texture.GetWidth()) * displayWidth);
+                var imageRect = new Rect2(
+                    slot.Position.X + (slot.Size.X - displayWidth) * 0.5f,
+                    slot.Position.Y + (slot.Size.Y - displayHeight) * 0.5f,
+                    displayWidth,
+                    displayHeight);
+                target.DrawTextureRect(texture, imageRect, false);
+            }
 
-            // 绳子小预览：一条横线示意“绳子”。
-            target.DrawLine(
-                new Vector2(rect.Position.X + 12, rect.Position.Y + rect.Size.Y * 0.38f),
-                new Vector2(rect.Position.X + rect.Size.X - 12, rect.Position.Y + rect.Size.Y * 0.38f),
-                Color.Color8(160, 110, 60),
-                3.0f);
-
-            UiTheme.DrawTextInRect(target, _session.Rules.RopeDefs[ropeId].DisplayName, 14, Color.Color8(60, 60, 60), new Rect2(rect.Position.X, rect.Position.Y + 52, rect.Size.X, 30));
-        }
-
-        string hint;
-        if (_ropeTypeId is null)
-        {
-            hint = "请点击选择一种绳子";
-        }
-        else if (_ropeFirstBall is null)
-        {
-            hint = "正在连接：请点击第 1 个方块";
-        }
-        else
-        {
-            hint = "正在连接：请点击第 2 个方块（阵营要相同，无阵营方块不限）";
+            // 名字：槽位正下方 2px、居中、加粗 16（原版 ROPE_TILE_NAME_*）。
+            DrawRopeBoldText(target, _session.Rules.RopeDefs[ropeId].DisplayName, 16,
+                Color.Color8(50, 80, 60), slot.Position.X + slot.Size.X * 0.5f, slot.End.Y + 2,
+                RopeAnchor.Top, null, 0);
         }
 
-        UiTheme.DrawTextBold(target, hint, 18, Color.Color8(60, 60, 100), 400, 800, centered: true);
-        if (_ropeMessage.Length > 0)
+        // 顶部提示：现在该点绳子格子；底部提示：选完绳子怎么连（原版画在窗口最底下）。
+        DrawRopeBoldText(target, "请点击选择一种绳子", 18, Color.Color8(40, 70, 50), 400, 32,
+            RopeAnchor.Center, Color.Color8(255, 255, 255), 2);
+        DrawRopeBoldText(target, "点击一种绳子，再依次点击 2 个方块连接（阵营不同的连不了）", 18,
+            Color.Color8(40, 70, 50), 400, 894, RopeAnchor.Bottom, null, 0);
+    }
+
+    /// <summary>文字锚点：Top=文字上沿对齐给定 y；Center=文字竖直居中；Bottom=文字下沿对齐给定 y。</summary>
+    private enum RopeAnchor
+    {
+        Top,
+        Center,
+        Bottom,
+    }
+
+    /// <summary>
+    /// 按锚点画一段加粗文字（横向以 centerX 居中）。Godot 的 DrawString 用“基线 y”，
+    /// 这里用字体 ascent/descent 换算，保证和 Python 的 midtop / center / midbottom 对齐方式一致。
+    /// </summary>
+    private static void DrawRopeBoldText(DrawOverlay target, string text, int fontSize, Color color,
+        float centerX, float anchorY, RopeAnchor anchor, Color? outlineColor, int outlineSize)
+    {
+        if (string.IsNullOrEmpty(text))
         {
-            UiTheme.DrawTextBold(target, _ropeMessage, 18, Color.Color8(200, 40, 40), 400, 850, centered: true);
+            return;
         }
+
+        Vector2 size = UiTheme.FontBold.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+        float ascent = UiTheme.FontBold.GetAscent(fontSize);
+        float descent = UiTheme.FontBold.GetDescent(fontSize);
+        float baseline = anchor switch
+        {
+            RopeAnchor.Top => anchorY + ascent,
+            RopeAnchor.Bottom => anchorY - descent,
+            _ => anchorY + (ascent - descent) * 0.5f,
+        };
+        var position = new Vector2(centerX - size.X * 0.5f, baseline);
+        if (outlineColor is not null && outlineSize > 0)
+        {
+            target.DrawStringOutline(UiTheme.FontBold, position, text, HorizontalAlignment.Left, -1, fontSize, outlineSize, outlineColor.Value);
+        }
+
+        target.DrawString(UiTheme.FontBold, position, text, HorizontalAlignment.Left, -1, fontSize, color);
+    }
+
+    /// <summary>
+    /// 画红色警告：和原版一样悬浮在“刚点错的那个方块”上方一点；
+    /// 方块太大/太靠边时把文字中心夹回窗口内（上方留出顶部提示的位置）。
+    /// </summary>
+    private void DrawRopeWarning(DrawOverlay target)
+    {
+        if (_ropeMessage.Length == 0)
+        {
+            return;
+        }
+
+        const int fontSize = 22;
+        const int outlineSize = 2;
+        Vector2 size = UiTheme.FontBold.GetStringSize(_ropeMessage, HorizontalAlignment.Left, -1, fontSize);
+        float halfWidth = (size.X + outlineSize * 2f) * 0.5f;
+        float halfHeight = (size.Y + outlineSize * 2f) * 0.5f;
+
+        float centerX = 400;
+        float centerY = 84;
+        if (_ropeMessageBall is not null)
+        {
+            centerX = (float)(_ropeMessageBall.X + _ropeMessageBall.HitboxWidth / 2.0);
+            centerY = (float)(_ropeMessageBall.Y + _ropeMessageBall.HitboxHeight / 2.0)
+                      - (float)(_ropeMessageBall.HitboxHeight * 0.8);
+        }
+
+        const float edgeMargin = 6;
+        const float warningTopY = 60;
+        float minX = halfWidth + edgeMargin;
+        float minY = Math.Max(halfHeight + edgeMargin, halfHeight + warningTopY);
+        float maxX = Math.Max(minX, (float)GameSession.BattleWidth - minX);
+        float maxY = Math.Max(minY, (float)GameSession.WindowHeight - minY);
+        centerX = Math.Min(Math.Max(centerX, minX), maxX);
+        centerY = Math.Min(Math.Max(centerY, minY), maxY);
+
+        DrawRopeBoldText(target, _ropeMessage, fontSize, Color.Color8(220, 40, 40), centerX, centerY,
+            RopeAnchor.Center, Color.Color8(255, 255, 255), outlineSize);
     }
 
     /// <summary>下方图鉴格子：贴图按真实尺寸居中画在槽位里，下面写中文显示名。</summary>
@@ -527,17 +637,13 @@ public partial class EditorScreen : Control
             }
         }
 
-        // 绳子模式：已经选中第 1 个方块 → 给它画黄色选中框，提示接下来点第 2 个。
+        // 绳子模式：已经选中第 1 个方块 → 原版用绿色描边框住它的碰撞箱（宽 3，不往外扩）。
         if (_ropeMode && _ropeFirstBall is not null)
         {
             var ring = new Rect2(
-                (float)_ropeFirstBall.X - 3, (float)_ropeFirstBall.Y - 3,
-                (float)_ropeFirstBall.HitboxWidth + 6, (float)_ropeFirstBall.HitboxHeight + 6);
-            Color yellow = Color.Color8(255, 200, 0);
-            overlay.DrawLine(ring.Position, new Vector2(ring.End.X, ring.Position.Y), yellow, 3.0f);
-            overlay.DrawLine(new Vector2(ring.End.X, ring.Position.Y), ring.End, yellow, 3.0f);
-            overlay.DrawLine(ring.End, new Vector2(ring.Position.X, ring.End.Y), yellow, 3.0f);
-            overlay.DrawLine(new Vector2(ring.Position.X, ring.End.Y), ring.Position, yellow, 3.0f);
+                (float)_ropeFirstBall.X, (float)_ropeFirstBall.Y,
+                (float)_ropeFirstBall.HitboxWidth, (float)_ropeFirstBall.HitboxHeight);
+            overlay.DrawRect(ring, Color.Color8(40, 160, 80), false, 3.0f);
         }
     }
 
@@ -821,6 +927,42 @@ public partial class EditorScreen : Control
         QueueRedraw();
     }
 
+    /// <summary>截图验收专用：直接进入绳子模式；connect=true 时选中第一种绳子，显示“连接中”状态。</summary>
+    public void DebugShowRopeMode(bool connect)
+    {
+        OpenRopeMode();
+        if (connect && _ropeIds.Count > 0)
+        {
+            _ropeTypeId = _ropeIds[0];
+            _ropeFirstBall = null;
+            _ropeMessage = "";
+            _ropeMessageBall = null;
+        }
+
+        QueueRedraw();
+    }
+
+    /// <summary>截图验收专用：假装已经点了第 1 个方块，用来检查绿色选中框与“点第 2 个”提示。</summary>
+    public bool DebugPickFirstRopeBall()
+    {
+        if (!_ropeMode || _ropeTypeId is null || _world is null)
+        {
+            return false;
+        }
+
+        foreach (BallState ball in _world.Balls)
+        {
+            if (ball.IsAlive)
+            {
+                _ropeFirstBall = ball;
+                QueueRedraw();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void CloseRopeMode()
     {
         _ropeMode = false;
@@ -837,9 +979,10 @@ public partial class EditorScreen : Control
     /// 计时交给引擎的 SceneTreeTimer，不再在 _Process 里手写倒计时；
     /// 版本号防止旧计时器把新提示清掉。
     /// </summary>
-    private void ShowRopeMessage(string message)
+    private void ShowRopeMessage(string message, BallState? ball = null)
     {
         _ropeMessage = message;
+        _ropeMessageBall = ball;
         int version = ++_ropeMessageVersion;
         SceneTreeTimer timer = GetTree().CreateTimer(2.0, processAlways: true);
         timer.Timeout += () =>
@@ -850,6 +993,7 @@ public partial class EditorScreen : Control
             }
 
             _ropeMessage = "";
+            _ropeMessageBall = null;
             QueueRedraw();
         };
     }
@@ -863,9 +1007,11 @@ public partial class EditorScreen : Control
             {
                 if (_ropeTileRects[i].HasPoint(point))
                 {
+                    // 原版点绳子格只进入“连接中”状态，不弹提示；顶部阶段提示由 DrawRopePanel 统一画。
                     _ropeTypeId = _ropeIds[i];
                     _ropeFirstBall = null;
-                    ShowRopeMessage("已选中绳子「" + RopeDisplayName(_ropeTypeId) + "」，请点击第 1 个方块");
+                    _ropeMessage = "";
+                    _ropeMessageBall = null;
                     QueueRedraw();
                     return;
                 }
@@ -909,7 +1055,7 @@ public partial class EditorScreen : Control
         string secondName = BallName(ball);
         if (RopeExists(_ropeTypeId, firstName, secondName))
         {
-            ShowRopeMessage("不要重复添加绳子！");
+            ShowRopeMessage("不要重复添加绳子！", ball);
             _ropeFirstBall = null;
             QueueRedraw();
             return;
@@ -917,17 +1063,19 @@ public partial class EditorScreen : Control
 
         if (!RopeTeamsCompatible(TeamOf(_ropeFirstBall), TeamOf(ball)))
         {
-            ShowRopeMessage("只能连接相同阵营的方块！");
+            ShowRopeMessage("只能连接相同阵营的方块！", ball);
             _ropeFirstBall = null;
             QueueRedraw();
             return;
         }
 
         _session.DefaultRopes.Add((_ropeTypeId, firstName, secondName));
+        GameLog.Write($"绳子：{firstName} ↔ {secondName}（{RopeDisplayName(_ropeTypeId)}）");
         RebuildWorld();
-        ShowRopeMessage("绳子连接成功：" + firstName + " ↔ " + secondName + "（绳子「" + RopeDisplayName(_ropeTypeId) + "」）");
 
-        // 和 Python 原版一致：连好一条后回到“选绳子”阶段，方便继续连更多。
+        // 原版连好一条后不弹成功提示，只记录日志，然后回到“选绳子”阶段方便继续连。
+        _ropeMessage = "";
+        _ropeMessageBall = null;
         _ropeTypeId = null;
         _ropeFirstBall = null;
         QueueRedraw();

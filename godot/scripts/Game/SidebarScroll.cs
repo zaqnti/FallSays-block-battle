@@ -1,107 +1,261 @@
+using System;
+using System.Collections.Generic;
 using Godot;
 
 namespace BallGame.Game;
 
 /// <summary>
-/// 右侧参战名单栏的滚动状态与输入处理（滚轮 + 按住滚动条滑块拖动）。
-/// 对战、赌斗场、编辑器三个界面原先各抄了一份相同逻辑，现在统一放在这里；
-/// 界面只持有该类的一个实例，并把内容总高度交给它做限位。
+/// 右侧参战名单栏的交互状态：滚动量、两个折叠行的展开状态、已展开说明的条目、
+/// 以及上一帧画出来的各个可点击矩形。绘制在 SidebarDrawer 里，输入处理在这里。
+///
+/// 对应 Python 原版的 sidebar_scroll / sidebar_detail_expanded / sidebar_roster_expanded /
+/// expanded_detail_keys 几个全局状态。点击语义、拖动语义见 SidebarDrawer 顶部注释。
 /// </summary>
 public sealed class SidebarScroll
 {
-    /// <summary>内容已向上滚动的像素数（0 = 顶部）。</summary>
+    private enum DragMode
+    {
+        None,
+        Thumb,
+        Content,
+    }
+
+    private DragMode _drag = DragMode.None;
+    private float _dragStartMouseY;
+    private float _dragStartValue;
+
+    /// <summary>当前滚动量（像素）。</summary>
     public float Value { get; set; }
 
-    /// <summary>最近一次画侧边栏时得到的内容总高度（由 SidebarDrawer.Draw 返回）。</summary>
+    /// <summary>内容总高度（SidebarDrawer.Draw 每帧写入）。</summary>
     public float ContentHeight { get; set; }
 
-    private bool _dragging;
-    private float _dragOffset;
+    /// <summary>“方块属性：”详情卡是否展开（原版默认展开）。</summary>
+    public bool DetailExpanded { get; set; } = true;
 
-    /// <summary>重置到顶部并结束拖动（换世界、重开一局时用）。</summary>
-    public void Reset()
+    /// <summary>“存活方块：”名单是否展开（原版默认展开）。</summary>
+    public bool RosterExpanded { get; set; } = true;
+
+    /// <summary>已展开说明框的条目，key 形如 "skill:技能id" / "effect:效果id" / "buff:状态id"。</summary>
+    public HashSet<string> ExpandedDetails { get; } = new();
+
+    /// <summary>鼠标在窗口里的位置（绘制折叠行悬停、滚动条悬停用）。</summary>
+    public Vector2 Mouse { get; set; }
+
+    // 以下是上一帧绘制的可点击区域（屏幕坐标）。
+    public Rect2 ToggleRect;
+    public Rect2 RosterHeaderRect;
+    public Rect2 DetailCardRect;
+    public Rect2 ThumbRect;
+    public Rect2 TrackRect;
+
+    /// <summary>详情卡里每个可点开条目的名字行矩形。</summary>
+    public List<(string Key, Rect2 Rect)> DetailHits { get; } = new();
+
+    /// <summary>是否正拖着滚动条滑块（绘制时用来保持悬停色）。</summary>
+    public bool IsDraggingThumb => _drag == DragMode.Thumb;
+
+    /// <summary>重置游戏/换世界：滚动归零、两个折叠行回默认展开、收起全部说明框。</summary>
+    public void ResetAll()
     {
         Value = 0f;
-        _dragging = false;
-        _dragOffset = 0f;
+        DetailExpanded = true;
+        RosterExpanded = true;
+        ExpandedDetails.Clear();
+        EndDrag();
     }
 
-    /// <summary>
-    /// 画完侧边栏后调用：内容高度变化时把滚动位置夹回 [0, 最大滚动量]，
-    /// 避免内容变短后画面停在空白处（原实现三处都各写了一遍，现在只在这里写）。
-    /// </summary>
+    /// <summary>点选战场上的方块：滚动归零、详情展开、收起其它说明框（原版选球行为）。</summary>
+    public void SelectBall()
+    {
+        Value = 0f;
+        DetailExpanded = true;
+        ExpandedDetails.Clear();
+        EndDrag();
+    }
+
+    /// <summary>只把滚动量归零（不改变展开状态）。</summary>
+    public void ResetScroll()
+    {
+        Value = 0f;
+        EndDrag();
+    }
+
+    /// <summary>内容比可视区高多少。内容不超高时为 0。</summary>
+    public float MaxScroll()
+    {
+        return Math.Max(0f, ContentHeight - SidebarDrawer.ViewHeight);
+    }
+
+    /// <summary>把滚动量夹在合法范围内（内容高度变化后调用）。</summary>
     public void Clamp()
     {
-        Value = Mathf.Clamp(Value, 0f, MaxScroll());
-    }
-
-    private float MaxScroll()
-    {
-        return Mathf.Max(0f, ContentHeight - SidebarDrawer.ContentViewHeight);
+        float max = MaxScroll();
+        Value = max <= 0f ? 0f : Math.Clamp(Value, 0f, max);
     }
 
     /// <summary>
-    /// 处理一条输入事件；返回 true 表示事件属于侧边栏、已经消费，界面不要再当按钮或点选处理。
-    /// consumeReleaseAlways：左键松开时是否无条件吞掉。对战/赌斗场为 true（与原行为一致）；
-    /// 编辑器传 false，让“没有拖滚动条时的松开”继续传给 HandleRelease，
-    /// 否则图鉴/战场方块拖到一半松开鼠标会永远放不下去。
+    /// 处理侧栏输入（滚轮 / 折叠行点击 / 名字点击展开说明 / 滚动条与内容拖动）。
+    /// 返回 true 表示事件已被侧栏吃掉，界面层不要再处理。
+    /// <paramref name="consumeReleaseAlways"/> 为 false 时（编辑器模式下），
+    /// 左键松开若没有在拖动就放行，让编辑器继续处理方块拖拽的松手。
     /// </summary>
     public bool HandleInput(InputEvent @event, bool consumeReleaseAlways = true)
     {
-        // 滚轮：鼠标在侧边栏区域时滚动内容，上下各一格 44px。
-        if (@event is InputEventMouseButton wheel && wheel.Pressed && wheel.Position.X >= SidebarDrawer.X)
+        switch (@event)
         {
-            if (wheel.ButtonIndex == MouseButton.WheelUp)
-            {
-                Value = SidebarDrawer.ScrollBy(ContentHeight, Value, -1);
-                return true;
-            }
-
-            if (wheel.ButtonIndex == MouseButton.WheelDown)
-            {
-                Value = SidebarDrawer.ScrollBy(ContentHeight, Value, 1);
-                return true;
-            }
-        }
-
-        // 拖动滚动条：按住后鼠标移动，滑块顶部跟着鼠标走。
-        if (@event is InputEventMouseMotion dragMotion && _dragging)
-        {
-            Value = SidebarDrawer.ScrollFromThumbTop(ContentHeight, dragMotion.Position.Y - _dragOffset);
-            return true;
-        }
-
-        if (@event is InputEventMouseButton button && button.ButtonIndex == MouseButton.Left)
-        {
-            if (!button.Pressed)
-            {
-                if (_dragging)
+            case InputEventMouseMotion motion:
+                Mouse = motion.Position;
+                if (_drag != DragMode.None)
                 {
-                    _dragging = false;
+                    ApplyDrag(motion.Position.Y);
                     return true;
                 }
 
-                // 没在拖动时：对战/赌斗场仍然吞掉松开事件（原行为）；编辑器放行给拖拽逻辑。
-                return consumeReleaseAlways;
-            }
+                return motion.Position.X >= SidebarDrawer.X;
 
-            // 按下：点在滚动条轨道上才开始拖；点滑块保持抓取位置，点空白处让滑块中心跳过去。
-            if (MaxScroll() > 0.5f && SidebarDrawer.ScrollbarTrackRect().HasPoint(button.Position))
-            {
-                float thumbTop = SidebarDrawer.ScrollbarThumbTop(ContentHeight, Value);
-                float thumbHeight = SidebarDrawer.ScrollbarThumbHeight(ContentHeight);
-                bool onThumb = button.Position.Y >= thumbTop && button.Position.Y <= thumbTop + thumbHeight;
-                _dragging = true;
-                _dragOffset = onThumb ? button.Position.Y - thumbTop : thumbHeight * 0.5f;
-                if (!onThumb)
+            case InputEventMouseButton button:
+                Mouse = button.Position;
+                if (button.ButtonIndex == MouseButton.WheelUp || button.ButtonIndex == MouseButton.WheelDown)
                 {
-                    Value = SidebarDrawer.ScrollFromThumbTop(ContentHeight, button.Position.Y - _dragOffset);
+                    if (button.Pressed && button.Position.X >= SidebarDrawer.X)
+                    {
+                        float max = MaxScroll();
+                        if (max > 0f)
+                        {
+                            float direction = button.ButtonIndex == MouseButton.WheelUp ? -1f : 1f;
+                            Value = Math.Clamp(Value + direction * SidebarDrawer.ScrollStep, 0f, max);
+                        }
+
+                        return true;
+                    }
+
+                    return button.Position.X >= SidebarDrawer.X;
                 }
 
-                return true;
+                if (button.ButtonIndex != MouseButton.Left)
+                {
+                    return button.Position.X >= SidebarDrawer.X;
+                }
+
+                if (button.Pressed)
+                {
+                    HandleLeftPress(button.Position);
+                    return button.Position.X >= SidebarDrawer.X;
+                }
+
+                // 左键松开：拖动中只结束拖动（不把松手交给下面的方块拖拽逻辑）。
+                if (_drag != DragMode.None)
+                {
+                    EndDrag();
+                    return true;
+                }
+
+                return consumeReleaseAlways && button.Position.X >= SidebarDrawer.X;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>左键按下：按原版顺序判断点到了哪个区域。</summary>
+    private void HandleLeftPress(Vector2 point)
+    {
+        if (point.X < SidebarDrawer.X)
+        {
+            return;
+        }
+
+        // ① 固定“方块属性：”折叠行：切换详情卡，并把滚动归零。
+        if (ToggleRect.HasPoint(point))
+        {
+            DetailExpanded = !DetailExpanded;
+            Value = 0f;
+            EndDrag();
+            return;
+        }
+
+        var viewRect = new Rect2(SidebarDrawer.ViewX, SidebarDrawer.ViewY - Value, SidebarDrawer.ViewWidth, SidebarDrawer.ViewHeight);
+
+        // ② “存活方块：”折叠行（在滚动内容里，必须真的在可视区内才响应）。
+        if (RosterHeaderRect.HasPoint(point) && viewRect.HasPoint(point))
+        {
+            RosterExpanded = !RosterExpanded;
+            EndDrag();
+            return;
+        }
+
+        // ③ 详情卡里的技能/特殊效果/buff 名字：展开或收起说明框。
+        if (viewRect.HasPoint(point))
+        {
+            foreach ((string key, Rect2 rect) in DetailHits)
+            {
+                if (rect.HasPoint(point))
+                {
+                    if (!ExpandedDetails.Add(key))
+                    {
+                        ExpandedDetails.Remove(key);
+                    }
+
+                    EndDrag();
+                    return;
+                }
             }
         }
 
-        return false;
+        float max = MaxScroll();
+        if (max <= 0.5f)
+        {
+            return;
+        }
+
+        // ④ 滚动条滑块：开始拖。
+        if (ThumbRect.HasPoint(point))
+        {
+            StartDrag(DragMode.Thumb, point.Y);
+            return;
+        }
+
+        // ⑤ 滚动条轨道空白：让滑块中心跳到点击位置，然后接着拖。
+        if (TrackRect.HasPoint(point))
+        {
+            float travel = Math.Max(1f, TrackRect.Size.Y - ThumbRect.Size.Y);
+            float thumbCenterOffset = point.Y - TrackRect.Position.Y - ThumbRect.Size.Y * 0.5f;
+            Value = Math.Clamp(thumbCenterOffset / travel * max, 0f, max);
+            StartDrag(DragMode.Thumb, point.Y);
+            return;
+        }
+
+        // ⑥ 内容区其它位置：按住拖动内容（和原版一样，往下拖内容往回滚）。
+        if (viewRect.HasPoint(point))
+        {
+            StartDrag(DragMode.Content, point.Y);
+        }
+    }
+
+    private void StartDrag(DragMode mode, float mouseY)
+    {
+        _drag = mode;
+        _dragStartMouseY = mouseY;
+        _dragStartValue = Value;
+    }
+
+    private void ApplyDrag(float mouseY)
+    {
+        float max = MaxScroll();
+        if (_drag == DragMode.Thumb)
+        {
+            float travel = Math.Max(1f, TrackRect.Size.Y - ThumbRect.Size.Y);
+            Value = Math.Clamp(_dragStartValue + (mouseY - _dragStartMouseY) * max / travel, 0f, max);
+        }
+        else
+        {
+            Value = Math.Clamp(_dragStartValue - (mouseY - _dragStartMouseY), 0f, max);
+        }
+    }
+
+    private void EndDrag()
+    {
+        _drag = DragMode.None;
     }
 }

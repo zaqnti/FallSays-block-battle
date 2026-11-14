@@ -134,10 +134,34 @@ public partial class BattleScreen : Control
             if (ball.Name == name)
             {
                 _selected = ball;
+                _sidebar.SelectBall();
                 QueueRedraw();
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// 截图验收专用：模拟点一下详情卡里第一个可展开的条目（技能/特殊效果/buff 名字），
+    /// 用来截图验证“点名字弹出说明框”是否正常。必须在界面画过至少一帧之后调用。
+    /// </summary>
+    public bool DebugClickFirstSidebarDetail()
+    {
+        if (_sidebar.DetailHits.Count == 0)
+        {
+            return false;
+        }
+
+        Rect2 hit = _sidebar.DetailHits[0].Rect;
+        var click = new InputEventMouseButton
+        {
+            Position = hit.GetCenter(),
+            ButtonIndex = MouseButton.Left,
+            Pressed = true,
+        };
+        bool consumed = _sidebar.HandleInput(click);
+        QueueRedraw();
+        return consumed;
     }
 
     /// <summary>切换要显示的战斗（自定义模式点“开始战斗”后调用）。</summary>
@@ -155,6 +179,7 @@ public partial class BattleScreen : Control
         _victoryLogged = false;
         _selected = null;
         _floats.Clear();
+        _sidebar.ResetAll();
         if (IsInstanceValid(_view))
         {
             _view.SetWorld(world);
@@ -406,7 +431,7 @@ public partial class BattleScreen : Control
             if (picked is not null && !ReferenceEquals(picked, _selected))
             {
                 _selected = picked;
-                _sidebar.Reset();
+                _sidebar.SelectBall();
             }
         }
     }
@@ -546,7 +571,8 @@ public partial class BattleScreen : Control
     public override void _Draw()
     {
         DrawPanel();
-        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar.Value);
+        _sidebar.Mouse = GetLocalMousePosition();
+        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar);
         _sidebar.Clamp();
     }
 
@@ -577,12 +603,6 @@ public partial class BattleScreen : Control
         bool canCreate = !_started && _world?.Victory is null;
         UiTheme.DrawButton(this, _createBlockRect, "创建方块", UiTheme.CreateBlockButton, _hover == HoverTarget.CreateBlock, enabled: canCreate);
         UiTheme.DrawButton(this, _resetRect, "重置", UiTheme.ResetButton, _hover == HoverTarget.Reset);
-
-        // 底部提示（Python 原版在开始前显示操作提示）
-        if (canCreate)
-        {
-            UiTheme.DrawText(this, "把图鉴方块拖进战场 = 加入阵容；把战场方块拖到面板 = 回收", 18, Color.Color8(60, 60, 90), 400, 726, centered: true);
-        }
     }
 
     private void DrawOverlayContent(DrawOverlay overlay)

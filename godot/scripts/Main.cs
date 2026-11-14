@@ -32,6 +32,7 @@ public partial class Main : Node2D
     private ScreenStack _screens = null!;
     private int _shotFrames = -1;
     private string _shotPath = "";
+    private bool _shotExpandSidebar;
 
     public override void _Ready()
     {
@@ -112,6 +113,18 @@ public partial class Main : Node2D
             GameLog.Write("[SHOT] 截图模式：帧率固定 60");
             _shotPath = shotPath;
             _shotFrames = 0;
+            _shotExpandSidebar = HasArg(args, "--expand");
+            if (HasArg(args, "--errscreen-demo"))
+            {
+                // 截图验收：用示例错误展示配置错误屏，不需要真的弄坏配置文件。
+                ShowScreen(new ConfigErrorScreen(
+                    "技能 / 特殊效果配置有问题：\n"
+                    + "- 技能 fire 的触发条件未知：on_xxx\n"
+                    + "- 状态 frozen 缺少 polarity 字段\n"
+                    + "- 特殊效果 substitute 的 template 未知：zzz"));
+                return;
+            }
+
             if (HasArg(args, "--battle"))
             {
                 if (HasArg(args, "--preview"))
@@ -177,7 +190,15 @@ public partial class Main : Node2D
                     if (HasArg(args, "--select"))
                     {
                         // 截图验收：选中 1 号方块，验证侧边栏详情里的标签行。
-                        battle.DebugSelectBall("普通方块A1");
+                        if (_shotExpandSidebar && HasArg(args, "--status"))
+                        {
+                            // 带 --expand 时改选有技能的冰块，方便截图验证“点名字展开说明框”。
+                            battle.DebugSelectBall("冰测冰块");
+                        }
+                        else
+                        {
+                            battle.DebugSelectBall("普通方块A1");
+                        }
                     }
                 }
             }
@@ -200,7 +221,17 @@ public partial class Main : Node2D
             }
             else if (HasArg(args, "--editor"))
             {
-                ShowEditor();
+                EditorScreen editor = ShowEditor();
+                if (HasArg(args, "--rope"))
+                {
+                    // 截图验收：直接进入绳子编辑器（--connect 再顺手选中第一种绳子，截“连接中”状态；
+                    // --rope-pick 再假装点过第 1 个方块，检查绿色选中框和第 2 个方块的提示）。
+                    editor.DebugShowRopeMode(HasArg(args, "--connect"));
+                    if (HasArg(args, "--rope-pick"))
+                    {
+                        editor.DebugPickFirstRopeBall();
+                    }
+                }
             }
             else
             {
@@ -265,7 +296,7 @@ public partial class Main : Node2D
         ShowEditor();
     }
 
-    private void ShowEditor()
+    private EditorScreen ShowEditor()
     {
         _screens.DiscardPaused();
         EditorScreen editor = LoadScreen<EditorScreen>(CustomModeScene);
@@ -275,6 +306,7 @@ public partial class Main : Node2D
         editor.BackRequested += () => ShowBattle(_session.CreateBattleFromRoster(startImmediately: false), autoStart: false);
         editor.HomeRequested += ShowMainMenu;
         ShowScreen(editor);
+        return editor;
     }
 
     private BattleScreen ShowBattle(BattleWorld world, bool autoStart)
@@ -370,6 +402,12 @@ public partial class Main : Node2D
         }
 
         _shotFrames++;
+        if (_shotExpandSidebar && _shotFrames == 30 && _screens.Current is BattleScreen expandBattle)
+        {
+            // 截图验收：等侧栏画过一帧、记录下可点矩形后，模拟点一下第一个可展开条目。
+            expandBattle.DebugClickFirstSidebarDetail();
+        }
+
         if (_shotFrames < 60)
         {
             return;

@@ -172,6 +172,7 @@ public partial class ArenaScreen : Control
         _overlay.Visible = true;
         _selectedSide = null;
         _selected = null;
+        _sidebar.ResetAll();
         // 每场押注倒计时不同：旧版 config 是 8 / 10 / 11 秒。
         _betLimit = _session.ArenaBetSeconds(_round - 1);
         _betTimeLeft = _betLimit;
@@ -550,7 +551,7 @@ public partial class ArenaScreen : Control
                 if (picked is not null && !ReferenceEquals(picked, _selected))
                 {
                     _selected = picked;
-                    _sidebar.Reset();
+                    _sidebar.SelectBall();
                 }
             }
         }
@@ -568,7 +569,7 @@ public partial class ArenaScreen : Control
                 if (picked is not null && !ReferenceEquals(picked, _selected))
                 {
                     _selected = picked;
-                    _sidebar.Reset();
+                    _sidebar.SelectBall();
                 }
             }
         }
@@ -614,7 +615,8 @@ public partial class ArenaScreen : Control
     public override void _Draw()
     {
         DrawPanel();
-        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar.Value);
+        _sidebar.Mouse = GetLocalMousePosition();
+        _sidebar.ContentHeight = SidebarDrawer.Draw(this, _session, _world, _selected, _sidebar);
         _sidebar.Clamp();
     }
 
