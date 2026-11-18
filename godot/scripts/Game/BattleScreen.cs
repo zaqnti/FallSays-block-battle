@@ -483,7 +483,7 @@ public partial class BattleScreen : Control
             // 「创建方块」= 打开编辑器；编辑器面板里再选「创建方块」或「创建绳子」。
             CreateRequested?.Invoke();
         }
-        else if (point.Y < 600 && _started && _world is not null)
+        else if (point.Y < 600 && _world is not null)
         {
             // Python 原版：点空地不清空选中，方便观战时一直盯着同一个方块看。
             BallState? picked = PickBall(point);

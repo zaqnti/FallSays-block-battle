@@ -41,7 +41,7 @@ public static class SidebarDrawer
     private const float DetailLineHeight = 21f;
     private const float DetailSectionGap = 6f;
     private const float DetailItemGap = 4f;
-    private const string DetailHintText = "战斗开始后点击方块查看";
+    private const string DetailHintText = "点击方块查看属性";
     private const string DetailEmptyText = "无";
     private const string TitleString = "方块属性：";
     private const string RosterString = "存活方块：";
