@@ -126,6 +126,12 @@ public sealed class BattleRules
     /// <summary>速度回归强度（对应 config.py 的 SPEED_RETURN_RATE = 3.0）。</summary>
     public double SpeedReturnRate { get; init; } = 3.0;
 
+    /// <summary>
+    /// 无巡航速度单位（`CruisingSpeed &lt;= 0`）当前速度的线性衰减加速度（像素/秒²）。
+    /// 这些单位被撞飞后每秒减少这么多速度，直到 0；有巡航速度的单位仍按 SpeedReturnRate 回归。
+    /// </summary>
+    public double NoCruiseSpeedDecay { get; init; } = 300.0;
+
     // ---- P2-4a（绳索系统）接进来的规则 ----
 
     /// <summary>绳子类型 id → 绳子图鉴（对应 config.py 的 ROPE_DEFS）。</summary>

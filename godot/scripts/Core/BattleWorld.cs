@@ -12,7 +12,8 @@ namespace BallGame.Core;
 ///   1. 每个方块：按速度移动 → 撞墙反弹 → 首次贴墙时偏转正横/正竖方向；
 ///   2. 两两检查方块碰撞：重叠就推开 + 按质量弹性交换速度；本轮刚撞上的一对
 ///      再结算伤害（同队不扣血）、冰冻被撞的反弹、死亡清理；
-///   3. 战斗已开始时：把速度大小拉回巡航速度（方向不变）。
+///   3. 战斗已开始时：有巡航速度的方块把速度大小拉回巡航速度（方向不变）；
+///      无巡航速度的方块（图鉴 speed = 0）被撞飞后按固定减速度线性衰减到 0。
 /// 状态计时、技能触发、绳子、电极等子系统在后续切片接入。
 /// </summary>
 public sealed class BattleWorld
@@ -890,8 +891,9 @@ public sealed class BattleWorld
     }
 
     /// <summary>
-    /// 速度回归：把每个方块的速度大小拉向“巡航速度”（图鉴 speed + 冲刺速度 + 充能加成），
-    /// 方向保持不变。被冰冻/冰-减速的方块跳过（速度由状态机制管理）。
+    /// 速度结算：有巡航速度的方块把速度大小拉向“巡航速度”（图鉴 speed + 冲刺速度 + 充能加成），
+    /// 方向保持不变；无巡航速度的方块没有回归目标，被撞飞后按固定减速度线性衰减到 0。
+    /// 被冰冻/冰-减速的方块跳过（速度由状态机制管理）。
     /// </summary>
     private void ApplySpeedReturn(double dt)
     {
@@ -903,7 +905,7 @@ public sealed class BattleWorld
                 ball.SpeedBonusLeft = Math.Max(0.0, ball.SpeedBonusLeft - DecaySpeedBonus(ball) * dt);
             }
 
-            // 状态在管速度时不回归。
+            // 状态在管速度时不回归/不衰减。
             if (ball.Frozen || ball.IceSlowed)
             {
                 continue;
@@ -912,7 +914,26 @@ public sealed class BattleWorld
             double currentSpeed = ball.Speed;
             if (currentSpeed <= 0.001)
             {
-                continue; // 静止（比如开局前）没什么可回归的
+                continue; // 静止（比如开局前）没什么可结算的
+            }
+
+            // 无巡航速度：没有回归目标，速度按固定减速度线性减少，直到 0。
+            if (!ball.HasCruisingSpeed)
+            {
+                double decayedSpeed = currentSpeed - Rules.NoCruiseSpeedDecay * dt;
+                if (decayedSpeed <= 0.0)
+                {
+                    ball.Vx = 0.0;
+                    ball.Vy = 0.0;
+                }
+                else
+                {
+                    double decayScale = decayedSpeed / currentSpeed;
+                    ball.Vx *= decayScale;
+                    ball.Vy *= decayScale;
+                }
+
+                continue;
             }
 
             double cruisingSpeed = ball.CruisingSpeed + ball.SpeedBonusLeft;

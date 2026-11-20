@@ -30,6 +30,7 @@ public static class BattleRulesFactory
             ChargeBoostSpeedBonus = ReadStatusDouble(data, "charge_boost", "speed_bonus", 10.0),
             IceSlowAttackBonus = -ReadStatusDouble(data, "ice_slow", "attack_reduce_ratio", 0.2),
             SpeedReturnRate = ReadConstantDouble(data, "SPEED_RETURN_RATE", 3.0),
+            NoCruiseSpeedDecay = ReadConstantDouble(data, "NO_CRUISE_SPEED_DECAY", 300.0),
             Frozen = BuildFrozenRule(data),
             IceSlow = BuildIceSlowRule(data),
             Burn = BuildBurnRule(data),

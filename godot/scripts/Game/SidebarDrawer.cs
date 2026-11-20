@@ -426,16 +426,16 @@ public static class SidebarDrawer
                 AddLine("攻击：" + Number(attackFinal), DetailFontSize);
             }
 
-            // ---- 移速：当前实际速度（巡航速度有加成时标出来） ----
+            // ---- 速度：当前实际速度（有巡航速度加成时标出来） ----
             double currentSpeed = ball.Speed;
             double cruiseTotal = ball.CruisingSpeed + ball.SpeedBonusLeft
                 + (ball.ChargeBoosted ? session.Rules.ChargeBoostSpeedBonus : 0.0);
             double speedBonus = cruiseTotal - defSpeed;
-            AddLine("移速：" + Number(currentSpeed), DetailFontSize);
+            AddLine("速度：" + Number(currentSpeed), DetailFontSize);
             if (Math.Abs(speedBonus) > 0.005 || Math.Abs(currentSpeed - cruiseTotal) > 0.05)
             {
                 string extra = Math.Abs(speedBonus) > 0.005 ? "，+" + Number(speedBonus) : "";
-                AddLine("（巡航 " + Number(cruiseTotal) + extra + "）", DetailFontSize, indent: 6f);
+                AddLine("（巡航速度 " + Number(cruiseTotal) + extra + "）", DetailFontSize, indent: 6f);
             }
 
             // ---- 尺寸：当前值（比图鉴大/小时带正负号标出来） ----

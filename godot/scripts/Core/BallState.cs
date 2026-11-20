@@ -54,6 +54,13 @@ public sealed class BallState
     /// <summary>图鉴里的速度（像素/秒）：速度回归的目标值。</summary>
     public double CruisingSpeed { get; set; }
 
+    /// <summary>
+    /// 是否有巡航速度（图鉴 speed &gt; 0）。
+    /// 没有巡航速度的单位被撞飞后，当前速度按 BattleRules.NoCruiseSpeedDecay 线性衰减到 0；
+    /// 有巡航速度的单位仍按 SpeedReturnRate 回归到巡航速度。
+    /// </summary>
+    public bool HasCruisingSpeed => CruisingSpeed > 0.0;
+
     /// <summary>额外冲刺速度（像素/秒）：新分裂出的正极方块会带着它，随时间衰减到 0。</summary>
     public double SpeedBonusLeft { get; set; }
 

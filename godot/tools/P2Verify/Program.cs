@@ -30,6 +30,7 @@ internal static class Program
         RunSquareCollisionTests();
         RunCircleCollisionTests();
         RunSpeedReturnTests();
+        RunNoCruiseSpeedDecayTests();
         RunCollisionDamageTests();
         RunDodgeTests();
         RunShieldTests();
@@ -374,6 +375,67 @@ internal static class Program
         }
         double expectedCharge = 210.0 - (210.0 - 100.0) * Math.Pow(1.0 - 0.05, 60);
         CheckClose(chargeBall.Speed, expectedCharge, "充能加成时速度回归目标是 210");
+    }
+
+    // ------------------------------------------------------------------
+    // 6b. 无巡航速度：被撞飞后速度线性衰减到 0
+    // ------------------------------------------------------------------
+
+    private static void RunNoCruiseSpeedDecayTests()
+    {
+        // 无巡航速度（图鉴 speed = 0）的方块被撞到 200 速度：每步减 300/60 = 5，40 步归零。
+        var world = new BattleWorld { Started = true };
+        var ball = Square("no_cruise", 300, 300, speed: 0);
+        ball.Vx = 200;
+        ball.Vy = 0;
+        world.Balls.Add(ball);
+        for (int i = 0; i < 20; i++)
+        {
+            world.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(ball.Speed, 100, "无巡航速度单位 20 步后速度 200→100");
+        CheckClose(ball.Vy, 0, "无巡航速度衰减不改变方向（vy 仍为 0）");
+        for (int i = 0; i < 20; i++)
+        {
+            world.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(ball.Speed, 0, "无巡航速度单位 40 步后速度归零");
+        CheckClose(ball.Vx, 0, "速度归零后 vx 也归零");
+        CheckClose(ball.Vy, 0, "速度归零后 vy 也归零");
+
+        // 斜向：速度变小但方向比例不变（60:80 = 3:4）。
+        var diagWorld = new BattleWorld { Started = true };
+        var diagBall = Square("no_cruise_diag", 300, 300, speed: 0);
+        diagBall.Vx = 60;
+        diagBall.Vy = 80;
+        diagWorld.Balls.Add(diagBall);
+        for (int i = 0; i < 12; i++)
+        {
+            diagWorld.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(diagBall.Speed, 40, "无巡航速度单位斜向 12 步后速度 100→40");
+        CheckClose(diagBall.Vx / diagBall.Vy, 60.0 / 80.0, "无巡航速度衰减保持方向（vx:vy 不变）");
+
+        // 有巡航速度的方块仍按原回归规则，不受新衰减影响。
+        var normalWorld = new BattleWorld { Started = true };
+        var normalBall = Square("block_1", 200, 300);
+        normalBall.Vx = 100;
+        normalBall.Vy = 0;
+        normalWorld.Balls.Add(normalBall);
+        normalWorld.Step(BattleWorld.FixedDt);
+        CheckClose(normalBall.Speed, 105, "有巡航速度的单位仍按 5% 回归，不被速度衰减影响");
+
+        // 战斗没开始：无巡航速度的单位也不衰减。
+        var idleWorld = new BattleWorld { Started = false };
+        var idleBall = Square("no_cruise_idle", 300, 300, speed: 0);
+        idleBall.Vx = 100;
+        idleBall.Vy = 0;
+        idleWorld.Balls.Add(idleBall);
+        for (int i = 0; i < 30; i++)
+        {
+            idleWorld.Step(BattleWorld.FixedDt);
+        }
+        CheckClose(idleBall.Speed, 100, "战斗未开始时无巡航速度单位不衰减");
     }
 
     // ------------------------------------------------------------------
@@ -812,6 +874,7 @@ internal static class Program
         CheckClose(rules.ChargeBoostSpeedBonus, 10, "充能加成速度 = 10");
         CheckClose(rules.IceSlowAttackBonus, -0.2, "冰-减速攻击力加成 = -0.2");
         CheckClose(rules.SpeedReturnRate, 3, "速度回归速率 = 3.0");
+        CheckClose(rules.NoCruiseSpeedDecay, 300, "无巡航速度衰减 = 300 像素/秒²");
         CheckTrue(rules.ShieldBlocksAllEffects.Count == 0, "当前没有 shield_blocks_all 效果");
 
         // 默认规则必须和配置读出来的一致（防止两处数值分叉）。
@@ -822,6 +885,7 @@ internal static class Program
         CheckClose(defaults.ChargeBoostSpeedBonus, rules.ChargeBoostSpeedBonus, "默认规则与配置一致：充能速度");
         CheckClose(defaults.IceSlowAttackBonus, rules.IceSlowAttackBonus, "默认规则与配置一致：冰-减速");
         CheckClose(defaults.SpeedReturnRate, rules.SpeedReturnRate, "默认规则与配置一致：速度回归");
+        CheckClose(defaults.NoCruiseSpeedDecay, rules.NoCruiseSpeedDecay, "默认规则与配置一致：无巡航速度衰减");
         DodgeChargeRule defaultDodge = defaults.DodgeChargeSkills["dodge_charge"];
         CheckClose(defaultDodge.Chance, dodge.Chance, "默认规则与配置一致：闪避概率");
         CheckTrue(defaultDodge.MaxTimes == dodge.MaxTimes, "默认规则与配置一致：闪避次数");
