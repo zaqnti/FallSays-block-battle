@@ -272,6 +272,8 @@ public partial class BattleScreen : Control
             UpdateFloats(delta);
         }
 
+        // 暂停 / 胜负定格时，替身召唤动画也一起冻结（纯视觉，跟着战斗节奏走）。
+        _view.AnimationPaused = _paused || (_world is not null && _world.Victory is not null && _victoryElapsed >= VictoryDelay);
         UpdateHover();
         _view.Selected = _selected;
         _view.Refresh();

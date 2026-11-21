@@ -74,6 +74,55 @@ public partial class BattleView : Node2D
     /// <summary>逐像素处理用的基础贴图副本缓存（同一方块只取一次）。</summary>
     private readonly Dictionary<string, Image?> _variantImageCache = new();
 
+    // ---------- 替身召唤动画（纯视觉：只影响“怎么画”，不改任何战斗数据） ----------
+
+    /// <summary>一次替身召唤动画的时长（秒）：本体残影消失 + 替身从本体中间分出来。</summary>
+    private const float SubstituteAnimSeconds = 0.5f;
+
+    /// <summary>本体残影在前 65% 的时长里淡出（剩下的时间只画替身）。</summary>
+    private const float SubstituteBodyFadeSpan = 0.65f;
+
+    /// <summary>替身在前 35% 的时长里从小放大到正常大小。</summary>
+    private const float SubstituteStandGrowSpan = 0.35f;
+
+    /// <summary>替身刚“分出来”时的起始缩放（0.55 = 出生瞬间只有正常大小的 55%）。</summary>
+    private const float SubstituteStandStartScale = 0.55f;
+
+    /// <summary>正在播放的替身召唤动画（每次退场召唤各一条；播完自动移除）。</summary>
+    private readonly List<SubstituteSpawnAnimation> _substituteAnimations = new();
+
+    /// <summary>已经播过动画的替身状态，避免同一场替身召唤反复播动画。</summary>
+    private readonly HashSet<SubstitutionState> _knownSubstitutions = new();
+
+    /// <summary>方块贴图平均色缓存（给替身光环 / 粒子取冰蓝、火红这类元素色）。</summary>
+    private readonly Dictionary<string, Color> _averageColorCache = new();
+
+    /// <summary>
+    /// 暂停时冻结替身动画（战斗界面在暂停 / 胜负定格时、赌斗场在暂停时每帧设置）。
+    /// 编辑器预览没有战斗，保持默认 false。
+    /// </summary>
+    public bool AnimationPaused { get; set; }
+
+    /// <summary>一条替身召唤动画：本体残影 + 从本体中间分出来的替身。</summary>
+    private sealed class SubstituteSpawnAnimation
+    {
+        public BallState? Owner;
+        public Vector2 BodyCenter;
+        public float BodyWidth;
+        public float BodyHeight;
+        public Color FlashColor;
+        public readonly List<SubstituteStandSplit> Stands = new();
+        public float Elapsed;
+    }
+
+    /// <summary>一个替身“从本体中间分出来”的过程：起点 = 本体中心，终点 = 替身的真实位置。</summary>
+    private sealed class SubstituteStandSplit
+    {
+        public BallState Ball = null!;
+        public Vector2 StartCenter;
+        public Color HaloColor;
+    }
+
     public void Refresh()
     {
         QueueRedraw();
@@ -83,6 +132,41 @@ public partial class BattleView : Node2D
     {
         World = world;
         Selected = null;
+        // 换战场时清掉上一场的替身动画与“已播过”记录（贴图缓存可以继续复用）。
+        _substituteAnimations.Clear();
+        _knownSubstitutions.Clear();
+        QueueRedraw();
+    }
+
+    /// <summary>每帧推进替身召唤动画；动画播完自动移除，不留在场上。</summary>
+    public override void _Process(double delta)
+    {
+        BattleWorld? world = World;
+        if (world is null)
+        {
+            return;
+        }
+
+        SyncSubstituteAnimations(world);
+        if (AnimationPaused || _substituteAnimations.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = _substituteAnimations.Count - 1; i >= 0; i--)
+        {
+            SubstituteSpawnAnimation animation = _substituteAnimations[i];
+            animation.Elapsed += (float)delta;
+
+            // 替身在动画还没播完时就被打死（例如被电球秒掉）：不再画它的残影。
+            animation.Stands.RemoveAll(split => !world.Balls.Contains(split.Ball));
+
+            if (animation.Elapsed >= SubstituteAnimSeconds)
+            {
+                _substituteAnimations.RemoveAt(i);
+            }
+        }
+
         QueueRedraw();
     }
 
@@ -111,17 +195,25 @@ public partial class BattleView : Node2D
         // ③ 绳子（方块下面、火焰区上面；原版使用绳子贴图拉伸旋转）
         DrawRopes(world);
 
+        // ③.5 替身召唤的底层光晕（画在方块下面：本体位置闪光 + 替身身后的元素光晕）
+        DrawSubstituteGlow();
+
         // ④ 方块本体（贴图、冰冻覆盖、队伍边框）+ 选中黄框。
         // 原版选中框是在方块循环里、墙壁之前画的（只是显示层，不改变碰撞箱），
         // 所以方块贴着墙壁时选中框会被墙壁压住——这里保持同一层级。
+        // 本体残影（“自己的身体消失”）画在替身之前，避免挡住刚分出来的替身。
+        DrawSubstituteBodyGhosts();
         foreach (BallState ball in world.Balls)
         {
             DrawBallBody(ball);
-            if (Selected is not null && ReferenceEquals(Selected, ball) && ball.IsAlive)
+            if (Selected is not null && ReferenceEquals(Selected, ball) && ball.IsAlive && !TryGetSubstituteSplit(ball, out _, out _))
             {
                 DrawSelectionOutline(ball);
             }
         }
+
+        // ④.5 替身召唤的元素特效（扩散圆环 + 元素色小方块粒子；画在方块上面、墙壁下面）
+        DrawSubstituteSparks();
 
         // ⑤ 充能球 / 电球（原版画在方块上面一层、墙壁下面一层，三层同心圆且不透明）
         DrawChargeBalls(world);
@@ -288,17 +380,25 @@ public partial class BattleView : Node2D
     private void DrawBallBody(BallState ball)
     {
         var rect = new Rect2((float)ball.X, (float)ball.Y, (float)ball.HitboxWidth, (float)ball.HitboxHeight);
+        float alpha = 1f;
+
+        // 替身召唤动画期间：替身从本体中心滑向自己的真实位置，同时从小放大、逐渐显形。
+        if (TryGetSubstituteSplit(ball, out SubstituteStandSplit? standSplit, out SubstituteSpawnAnimation? standAnimation))
+        {
+            rect = GetStandDrawRect(standSplit!, standAnimation!);
+            alpha = Mathf.Clamp(standAnimation!.Elapsed / SubstituteAnimSeconds / 0.25f, 0f, 1f);
+        }
 
         // 贴图（没有贴图时用深色方块兜底）：状态 / 烈焰升级优先换“染色/变体”贴图，
         // 和原版一样是整张贴图换掉，而不是在上面盖一层半透明色。
         Texture2D? texture = GetBallTexture(ball);
         if (texture is not null)
         {
-            DrawTextureRect(texture, rect, false);
+            DrawTextureRect(texture, rect, false, new Color(1f, 1f, 1f, alpha));
         }
         else
         {
-            DrawRect(rect, Color.Color8(48, 48, 54));
+            DrawRect(rect, new Color(48f / 255f, 48f / 255f, 54f / 255f, alpha));
         }
 
         // 队伍色边框：只有 A/B/C/D 四个正常队伍画；隐藏电极阵营不画（原版规则）。
@@ -307,16 +407,251 @@ public partial class BattleView : Node2D
         if (ball.Team is "A" or "B" or "C" or "D")
         {
             Color teamColor = UiTheme.TeamColor(ball.Team);
-            teamColor.A = 170f / 255f;
+            teamColor.A = 170f / 255f * alpha;
             if (ball.IsCircle)
             {
                 // 圆形方块：半径减掉半个线宽，整条环都落在方块边缘以内。
-                float radius = (float)ball.HitboxWidth * 0.5f - TeamRingThickness * 0.5f;
-                DrawArc(new Vector2((float)ball.CenterX, (float)ball.CenterY), radius, 0f, Mathf.Tau, 48, teamColor, TeamRingThickness, true);
+                var center = new Vector2(rect.Position.X + rect.Size.X * 0.5f, rect.Position.Y + rect.Size.Y * 0.5f);
+                float radius = rect.Size.X * 0.5f - TeamRingThickness * 0.5f;
+                DrawArc(center, radius, 0f, Mathf.Tau, 48, teamColor, TeamRingThickness, true);
             }
             else
             {
                 DrawTeamRingInside(rect, teamColor);
+            }
+        }
+    }
+
+    // ---------- 替身召唤动画（纯视觉，不改战斗数据） ----------
+
+    /// <summary>
+    /// 判断这个方块是否正在播“从本体中间分出来”的动画；是则把所属动画一并取出。
+    /// 动画只是显示效果，不影响碰撞、伤害、生命值与作战记录。
+    /// </summary>
+    private bool TryGetSubstituteSplit(BallState ball, out SubstituteStandSplit? split, out SubstituteSpawnAnimation? animation)
+    {
+        foreach (SubstituteSpawnAnimation candidate in _substituteAnimations)
+        {
+            foreach (SubstituteStandSplit standSplit in candidate.Stands)
+            {
+                if (ReferenceEquals(standSplit.Ball, ball))
+                {
+                    split = standSplit;
+                    animation = candidate;
+                    return true;
+                }
+            }
+        }
+
+        split = null;
+        animation = null;
+        return false;
+    }
+
+    /// <summary>缓动：先快后慢，替身分出来的动作更自然（不会匀速平移）。</summary>
+    private static float EaseOutCubic(float t) => 1f - Mathf.Pow(1f - Mathf.Clamp(t, 0f, 1f), 3f);
+
+    /// <summary>替身从本体中心滑向真实位置时的绘制中心。</summary>
+    private static Vector2 GetStandDrawCenter(SubstituteStandSplit split, SubstituteSpawnAnimation animation)
+    {
+        float progress = Mathf.Clamp(animation.Elapsed / SubstituteAnimSeconds, 0f, 1f);
+        var actual = new Vector2((float)split.Ball.CenterX, (float)split.Ball.CenterY);
+        return split.StartCenter.Lerp(actual, EaseOutCubic(progress));
+    }
+
+    /// <summary>替身“分出来”过程的绘制矩形：位置从本体中心滑向真实位置，大小从小放大到正常。</summary>
+    private static Rect2 GetStandDrawRect(SubstituteStandSplit split, SubstituteSpawnAnimation animation)
+    {
+        float progress = Mathf.Clamp(animation.Elapsed / SubstituteAnimSeconds, 0f, 1f);
+        Vector2 center = GetStandDrawCenter(split, animation);
+        float grow = EaseOutCubic(Mathf.Clamp(progress / SubstituteStandGrowSpan, 0f, 1f));
+        float scale = Mathf.Lerp(SubstituteStandStartScale, 1f, grow);
+        float width = (float)split.Ball.HitboxWidth * scale;
+        float height = (float)split.Ball.HitboxHeight * scale;
+        return new Rect2(center.X - width * 0.5f, center.Y - height * 0.5f, width, height);
+    }
+
+    /// <summary>把“替身召唤”状态与正在播的动画同步：新出现的替身召唤各起一条动画。</summary>
+    private void SyncSubstituteAnimations(BattleWorld world)
+    {
+        foreach (SubstitutionState state in world.Substitutions)
+        {
+            if (!_knownSubstitutions.Add(state))
+            {
+                continue;
+            }
+
+            BallState owner = state.Owner;
+            var animation = new SubstituteSpawnAnimation
+            {
+                Owner = owner,
+                BodyCenter = new Vector2((float)owner.CenterX, (float)owner.CenterY),
+                BodyWidth = (float)owner.HitboxWidth,
+                BodyHeight = (float)owner.HitboxHeight,
+                FlashColor = GetAverageTextureColor(owner.Id),
+            };
+
+            foreach (BallState stand in state.Stands)
+            {
+                animation.Stands.Add(new SubstituteStandSplit
+                {
+                    Ball = stand,
+                    StartCenter = animation.BodyCenter,
+                    HaloColor = GetAverageTextureColor(stand.Id),
+                });
+            }
+
+            _substituteAnimations.Add(animation);
+        }
+    }
+
+    /// <summary>
+    /// 取一张方块贴图的平均色（跳过全透明像素），给替身光环 / 粒子取元素色：
+    /// 冰方块偏冰蓝、火焰方块偏火红，和冰与火之歌贴图左右两半的颜色对应。
+    /// </summary>
+    private Color GetAverageTextureColor(string blockId)
+    {
+        if (_averageColorCache.TryGetValue(blockId, out Color cached))
+        {
+            return cached;
+        }
+
+        Color result = Color.Color8(220, 220, 220);
+        Image? image = GetEditableImage(blockId);
+        if (image is not null && image.GetWidth() > 0 && image.GetHeight() > 0)
+        {
+            int stepX = Math.Max(1, image.GetWidth() / 16);
+            int stepY = Math.Max(1, image.GetHeight() / 16);
+            double r = 0, g = 0, b = 0, count = 0;
+            for (int y = 0; y < image.GetHeight(); y += stepY)
+            {
+                for (int x = 0; x < image.GetWidth(); x += stepX)
+                {
+                    Color pixel = image.GetPixel(x, y);
+                    if (pixel.A < 0.5f)
+                    {
+                        continue;
+                    }
+
+                    r += pixel.R;
+                    g += pixel.G;
+                    b += pixel.B;
+                    count++;
+                }
+            }
+
+            if (count > 0)
+            {
+                result = new Color((float)(r / count), (float)(g / count), (float)(b / count), 1f);
+            }
+        }
+
+        // 整体往白色提亮一些，光环和粒子在白色战场上更明显。
+        result = result.Lerp(Colors.White, 0.25f);
+        result.A = 1f;
+        _averageColorCache[blockId] = result;
+        return result;
+    }
+
+    /// <summary>本体位置的闪光 + 每个替身身后的元素光晕（画在方块下面，表现“从身体里发光分出来”）。</summary>
+    private void DrawSubstituteGlow()
+    {
+        foreach (SubstituteSpawnAnimation animation in _substituteAnimations)
+        {
+            float progress = Mathf.Clamp(animation.Elapsed / SubstituteAnimSeconds, 0f, 1f);
+            float fade = 1f - progress;
+            float bodyRadius = Mathf.Max(animation.BodyWidth, animation.BodyHeight) * 0.5f;
+
+            Color flash = animation.FlashColor;
+            flash.A = 0.30f * fade;
+            DrawCircle(animation.BodyCenter, bodyRadius * (1.0f + 0.9f * progress), flash);
+
+            foreach (SubstituteStandSplit split in animation.Stands)
+            {
+                Vector2 center = GetStandDrawCenter(split, animation);
+                float standRadius = Mathf.Max((float)split.Ball.HitboxWidth, (float)split.Ball.HitboxHeight) * 0.5f;
+                Color halo = split.HaloColor;
+                halo.A = 0.40f * fade;
+                DrawCircle(center, standRadius * (1.5f + 1.0f * progress), halo);
+            }
+        }
+    }
+
+    /// <summary>本体残影：从正常大小缩到 35%、透明度降到 0，表现“他自己的身体消失”。</summary>
+    private void DrawSubstituteBodyGhosts()
+    {
+        foreach (SubstituteSpawnAnimation animation in _substituteAnimations)
+        {
+            if (animation.Owner is null)
+            {
+                continue;
+            }
+
+            float progress = Mathf.Clamp(animation.Elapsed / SubstituteAnimSeconds, 0f, 1f);
+            float fade = Mathf.Clamp(progress / SubstituteBodyFadeSpan, 0f, 1f);
+            if (fade >= 1f)
+            {
+                continue;
+            }
+
+            float scale = Mathf.Lerp(1f, 0.35f, EaseOutCubic(fade));
+            float width = animation.BodyWidth * scale;
+            float height = animation.BodyHeight * scale;
+            var rect = new Rect2(animation.BodyCenter.X - width * 0.5f, animation.BodyCenter.Y - height * 0.5f, width, height);
+            float alpha = 1f - fade;
+
+            Texture2D? texture = GetBaseTexture(animation.Owner.Id);
+            if (texture is not null)
+            {
+                DrawTextureRect(texture, rect, false, new Color(1f, 1f, 1f, alpha));
+            }
+            else
+            {
+                DrawRect(rect, new Color(48f / 255f, 48f / 255f, 54f / 255f, alpha));
+            }
+        }
+    }
+
+    /// <summary>元素特效（画在方块上面）：本体位置扩散的元素色圆环、每个替身的同色小环、小方块粒子。</summary>
+    private void DrawSubstituteSparks()
+    {
+        foreach (SubstituteSpawnAnimation animation in _substituteAnimations)
+        {
+            float progress = Mathf.Clamp(animation.Elapsed / SubstituteAnimSeconds, 0f, 1f);
+            float fade = 1f - progress;
+            float bodyRadius = Mathf.Max(animation.BodyWidth, animation.BodyHeight) * 0.5f;
+
+            // 本体位置一圈向外扩散的元素色圆环：越扩越细、越淡。
+            Color ring = animation.FlashColor;
+            ring.A = 0.85f * fade;
+            DrawArc(animation.BodyCenter, bodyRadius * (0.6f + 1.2f * progress), 0f, Mathf.Tau, 48, ring, Mathf.Max(1f, 5f * fade), true);
+
+            foreach (SubstituteStandSplit split in animation.Stands)
+            {
+                Vector2 center = GetStandDrawCenter(split, animation);
+                float standRadius = Mathf.Max((float)split.Ball.HitboxWidth, (float)split.Ball.HitboxHeight) * 0.5f;
+                Color standRing = split.HaloColor;
+                standRing.A = 0.70f * fade;
+                DrawArc(center, standRadius * (1.0f + 1.1f * progress), 0f, Mathf.Tau, 40, standRing, Mathf.Max(1f, 3f * fade), true);
+            }
+
+            if (animation.Stands.Count == 0)
+            {
+                continue;
+            }
+
+            // 小方块粒子：每个替身分 4 粒，颜色取各自元素色，从本体中心向外飞散。
+            int particleCount = animation.Stands.Count * 4;
+            for (int i = 0; i < particleCount; i++)
+            {
+                Color color = animation.Stands[i % animation.Stands.Count].HaloColor;
+                color.A = 0.9f * fade;
+                float angle = i * (Mathf.Tau / particleCount) + 0.4f;
+                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float distance = bodyRadius * (0.35f + 1.5f * progress);
+                float size = Mathf.Max(2f, bodyRadius * 0.16f * Mathf.Max(0.2f, fade));
+                Vector2 position = animation.BodyCenter + direction * distance;
+                DrawRect(new Rect2(position - new Vector2(size, size) * 0.5f, new Vector2(size, size)), color);
             }
         }
     }
@@ -526,6 +861,12 @@ public partial class BattleView : Node2D
 
     private void DrawBallBars(BallState ball)
     {
+        // 替身召唤动画期间不画血条，等动画结束（方块已经落位）再显示。
+        if (TryGetSubstituteSplit(ball, out _, out _))
+        {
+            return;
+        }
+
         float barWidth = (float)ball.HitboxWidth;
         float barX = (float)ball.X;
         float barY = (float)ball.Y - 6f - 16f;
@@ -602,6 +943,12 @@ public partial class BattleView : Node2D
     /// </summary>
     private void DrawStatusIcons(BallState ball)
     {
+        // 替身召唤动画期间不画 buff 栏，动画结束后再显示。
+        if (TryGetSubstituteSplit(ball, out _, out _))
+        {
+            return;
+        }
+
         Func<string, string?>? iconProvider = StatusIconProvider;
         if (!BuffBarEnabled || iconProvider is null)
         {
@@ -711,6 +1058,12 @@ public partial class BattleView : Node2D
 
     private void DrawStatusNumbers(BallState ball)
     {
+        // 替身召唤动画期间不画状态数字，动画结束后再显示。
+        if (TryGetSubstituteSplit(ball, out _, out _))
+        {
+            return;
+        }
+
         if (ball.Statuses.TryGetValue("frozen", out StatusInstance? frozen))
         {
             // 左上角：冰冻剩余秒（两位小数，白色粗体）

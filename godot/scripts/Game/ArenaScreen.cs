@@ -453,6 +453,8 @@ public partial class ArenaScreen : Control
                 break;
         }
 
+        // 暂停时替身召唤动画也一起冻结（纯视觉，跟着战斗节奏走）。
+        _view.AnimationPaused = _paused;
         UpdateHover();
         _view.Refresh();
         _overlay.Refresh();

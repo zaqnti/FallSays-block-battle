@@ -2541,7 +2541,7 @@ internal static class Program
                 CheckClose(song.MaxHp, 250.0, "冰与火之歌：生命 250");
                 CheckClose(song.Attack, 75.0, "冰与火之歌：攻击 75");
                 CheckClose(song.Defense, 5.0, "冰与火之歌：防御 5");
-                CheckClose(song.Size, 80.0, "冰与火之歌：大小 80");
+                CheckClose(song.Size, 70.0, "冰与火之歌：大小 70");
                 CheckClose(song.Mass, 100.0, "冰与火之歌：质量 100");
                 CheckClose(song.Price, 150.0, "冰与火之歌：价格 150");
                 CheckTrue(song.EffectIds.Contains("substitute"), "冰与火之歌：带替身特殊效果");

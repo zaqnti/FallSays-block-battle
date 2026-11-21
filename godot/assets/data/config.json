@@ -367,7 +367,7 @@
   },
   "ice_fire_song": {
    "speed": 200.0,
-   "size": 80,
+   "size": 70,
    "mass": 100,
    "hitbox_type": "square",
    "texture": "units/ice_fire_song.png",
