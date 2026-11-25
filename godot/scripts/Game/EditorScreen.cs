@@ -19,6 +19,9 @@ public partial class EditorScreen : Control
     private const float TileLeft = 8f;
     private const float TileTop = 668f;
 
+    /// <summary>拖动战场方块时幽灵的不透明度：虚化到六成，和“图鉴格子拖拽幽灵”同一个观感。</summary>
+    private const float DraggedBallAlpha = 0.6f;
+
     public event Action? BackRequested;
     public event Action? HomeRequested;
     public event Action<BattleWorld>? StartBattleRequested;
@@ -307,6 +310,7 @@ public partial class EditorScreen : Control
     private void RebuildWorld()
     {
         _world = _session.CreateWorld();
+        _view.DraggedBall = null; // 重建世界时拖动状态一律清掉，避免留下一个不动的幽灵
         _ballEntries.Clear();
         _byName.Clear();
 
@@ -637,6 +641,30 @@ public partial class EditorScreen : Control
             }
         }
 
+        // 拖动战场上的方块时的半透明幽灵（虚化）：本体已经在战场层跳过不画，
+        // 这里按鼠标位置补画一张六成不透明的贴图，所以拖到墙上、拖进下方面板都看得见
+        // （拖进面板再松开 = 回收，和原版一样）。
+        if (_draggingBall && _dragBall is not null)
+        {
+            Vector2 ghostPos = GetLocalMousePosition() - _dragOffset;
+            var ghostRect = new Rect2(ghostPos.X, ghostPos.Y,
+                (float)_dragBall.HitboxWidth, (float)_dragBall.HitboxHeight);
+            Texture2D? ballTexture = null;
+            if (_ballEntries.TryGetValue(_dragBall, out RosterEntry? dragEntry))
+            {
+                ballTexture = UiTheme.LoadTexture(ResolveTexture(dragEntry.BlockId) ?? "");
+            }
+
+            if (ballTexture is not null)
+            {
+                overlay.DrawTextureRect(ballTexture, ghostRect, false, new Color(1f, 1f, 1f, DraggedBallAlpha));
+            }
+            else
+            {
+                overlay.DrawRect(ghostRect, new Color(0.3f, 0.3f, 0.35f, DraggedBallAlpha));
+            }
+        }
+
         // 绳子模式：已经选中第 1 个方块 → 原版用绿色描边框住它的碰撞箱（宽 3，不往外扩）。
         if (_ropeMode && _ropeFirstBall is not null)
         {
@@ -863,6 +891,7 @@ public partial class EditorScreen : Control
                     _draggingBall = true;
                     _dragBall = ball;
                     _dragOffset = point - new Vector2((float)ball.X, (float)ball.Y);
+                    _view.DraggedBall = ball; // 拖动时本体改画半透明幽灵（虚化），战场层不再画它
                     return;
                 }
             }
@@ -891,6 +920,7 @@ public partial class EditorScreen : Control
         if (_draggingBall && _dragBall is not null)
         {
             _draggingBall = false;
+            _view.DraggedBall = null;
             BallState ball = _dragBall;
             _dragBall = null;
             if (point.Y >= 600)

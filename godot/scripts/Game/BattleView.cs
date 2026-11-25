@@ -19,6 +19,17 @@ public partial class BattleView : Node2D
     // 方块阵营色边框的粗细：画在方块边缘内侧（原版 TEAM_RING_THICKNESS = 4）。
     private const float TeamRingThickness = 4f;
 
+    // ---------- 血条 / 护盾条尺寸（对应 Python 原版 config.py） ----------
+    // 原版：HP_BAR_HEIGHT=16、HP_BAR_GAP=6、HP_BAR_BORDER_WIDTH=1.5；
+    //       SHIELD_BAR_HEIGHT=6、SHIELD_BAR_GAP=2、SHIELD_BAR_BORDER_WIDTH=1.0。
+    // 两张条都是“先画填充、再描一圈黑边（不填充）”，空出来的部分直接露出战场底色。
+    private const float HpBarHeight = 16f;
+    private const float HpBarGap = 6f;
+    private const float HpBarBorderWidth = 1.5f;
+    private const float ShieldBarHeight = 6f;
+    private const float ShieldBarGap = 2f;
+    private const float ShieldBarBorderWidth = 1f;
+
     private static readonly Color IceTintColor = new(150f / 255f, 210f / 255f, 1f, 1f);
     private const float IceSlowTintRatio = 0.35f;
     private const float FrozenTintRatio = 0.7f;
@@ -58,6 +69,13 @@ public partial class BattleView : Node2D
 
     /// <summary>右侧详情当前查看的方块；用于在战场上画一圈黄色描边（原版 SIDEBAR_SELECTED_OUTLINE_*）。</summary>
     public BallState? Selected { get; set; }
+
+    /// <summary>
+    /// 正在被鼠标拖动的方块（自定义模式）：战场层整块跳过它（本体 / 血条 / buff / 状态数字都不画），
+    /// 改由 EditorScreen 的覆盖层在鼠标处画半透明幽灵——拖动时看起来是“虚化”的，
+    /// 并且拖到墙上、拖进下方面板也看得见（拖进面板松开 = 回收）。
+    /// </summary>
+    public BallState? DraggedBall { get; set; }
 
     /// <summary>方块 id → 贴图相对路径（由 GameSession 注入，例如 block_1 → units/block_1.png）。</summary>
     public Func<string, string?>? TextureProvider { get; set; }
@@ -205,6 +223,11 @@ public partial class BattleView : Node2D
         DrawSubstituteBodyGhosts();
         foreach (BallState ball in world.Balls)
         {
+            if (IsDraggedAway(ball))
+            {
+                continue; // 拖动中的方块由覆盖层画半透明幽灵，这里不再画本体
+            }
+
             DrawBallBody(ball);
             if (Selected is not null && ReferenceEquals(Selected, ball) && ball.IsAlive && !TryGetSubstituteSplit(ball, out _, out _))
             {
@@ -225,18 +248,33 @@ public partial class BattleView : Node2D
         // ⑦ buff 栏（原版画在墙壁之上的信息层；血条显示优先级更高，所以先画 buff 栏）
         foreach (BallState ball in world.Balls)
         {
+            if (IsDraggedAway(ball))
+            {
+                continue; // 拖动中的方块不画 buff 栏
+            }
+
             DrawStatusIcons(ball);
         }
 
         // ⑧ 血条 / 护盾条（原版显示优先级最高，画在 buff 栏上面）
         foreach (BallState ball in world.Balls)
         {
+            if (IsDraggedAway(ball))
+            {
+                continue; // 拖动中的方块不画血条（幽灵不跟血条走，免得看着像两个东西）
+            }
+
             DrawBallBars(ball);
         }
 
         // ⑨ 状态数字（冰冻剩余秒、被撞次数、充能次数）：原版画在窗口层、压在所有内容最上面
         foreach (BallState ball in world.Balls)
         {
+            if (IsDraggedAway(ball))
+            {
+                continue; // 拖动中的方块不画状态数字
+            }
+
             DrawStatusNumbers(ball);
         }
     }
@@ -859,6 +897,24 @@ public partial class BattleView : Node2D
         return image;
     }
 
+    /// <summary>
+    /// 只画矩形描边、不填充：四条边各画一条实心细矩形，描边全部落在矩形以内，
+    /// 口径和 Python 原版 pygame.draw.rect(..., width) 一样。血条 / 护盾条用它画黑框，
+    /// 这样空掉的血量部分露出的是战场底色，而不是一整块黑。
+    /// </summary>
+    private void DrawRectBorder(Rect2 rect, Color color, float thickness)
+    {
+        float t = Math.Max(1f, thickness);
+        float inner = Math.Max(0f, rect.Size.Y - 2f * t);
+        DrawRect(new Rect2(rect.Position.X, rect.Position.Y, rect.Size.X, t), color);
+        DrawRect(new Rect2(rect.Position.X, rect.End.Y - t, rect.Size.X, t), color);
+        DrawRect(new Rect2(rect.Position.X, rect.Position.Y + t, t, inner), color);
+        DrawRect(new Rect2(rect.End.X - t, rect.Position.Y + t, t, inner), color);
+    }
+
+    /// <summary>拖动中的方块：战场层整块不画（由 editor 覆盖层画半透明幽灵）。</summary>
+    private bool IsDraggedAway(BallState ball) => DraggedBall is not null && ReferenceEquals(DraggedBall, ball);
+
     private void DrawBallBars(BallState ball)
     {
         // 替身召唤动画期间不画血条，等动画结束（方块已经落位）再显示。
@@ -869,32 +925,47 @@ public partial class BattleView : Node2D
 
         float barWidth = (float)ball.HitboxWidth;
         float barX = (float)ball.X;
-        float barY = (float)ball.Y - 6f - 16f;
+        float barY = (float)ball.Y - HpBarGap - HpBarHeight;
 
         // 方块太靠上、头顶没地方放血条时，血条改画到方块下方（原版规则：bar_y < 0 才翻下去；
         // 血条画在墙壁之上，所以压到上墙是允许的）。
         bool flipped = barY < 0f;
         if (flipped)
         {
-            barY = (float)ball.Y + (float)ball.HitboxHeight + 6f;
+            barY = (float)ball.Y + (float)ball.HitboxHeight + HpBarGap;
         }
 
         float ratio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Hp / ball.MaxHp, 0.0, 1.0);
-        DrawRect(new Rect2(barX, barY, barWidth, 16f), Colors.Black);
-        DrawRect(new Rect2(barX + 1.5f, barY + 1.5f, Math.Max(0f, barWidth - 3f) * ratio, 13f), UiTheme.HpBarFill);
+
+        // 先画绿色填充：宽度 = 血条宽 × 当前生命比例，铺满整个血条高度。
+        // 生命越低右边空出来的越多，空的地方直接露出战场底色——这是 Python 原版的做法；
+        // 不要先铺一块黑色底再盖（黑底会把黑色生命数字糊住，玩家会看到“一条黑块”）。
+        if (ratio > 0f)
+        {
+            DrawRect(new Rect2(barX, barY, barWidth * ratio, HpBarHeight), UiTheme.HpBarFill);
+        }
+
+        // 再描一圈黑色边框包住整条（只描边、不填充，原版 HP_BAR_BORDER_WIDTH = 1.5）。
+        DrawRectBorder(new Rect2(barX, barY, barWidth, HpBarHeight), UiTheme.HpBarBorder, HpBarBorderWidth);
 
         // 生命数字：血条放得下就最多显示 2 位小数，放不下依次降到 1 位、整数，字号固定 13 加粗，
-        // 保证数字始终在黑色血条以内（不再显示 5 位小数，避免数字顶出血条、压在白色战场上看不清）。
+        // 保证数字始终落在整条血条的宽度以内（不再显示 5 位小数，避免数字顶出血条）。
         (string hpText, int hpFontSize) = FormatHpForBar(ball.Hp, barWidth);
-        UiTheme.DrawTextCentered(this, hpText, hpFontSize, UiTheme.HpText, barX + barWidth * 0.5f, barY + 8f, bold: true);
+        UiTheme.DrawTextCentered(this, hpText, hpFontSize, UiTheme.HpText,
+            barX + barWidth * 0.5f, barY + HpBarHeight * 0.5f, bold: true);
 
         // 护盾条画在血条外侧：血条在上方就画在血条上方；血条翻到下方就画在血条下面。
+        // 和血条同一口径：先蓝色填充、再描黑边，空出来的部分露战场底色。
         if (ball.Shield > 0)
         {
             float shieldRatio = ball.MaxHp <= 0 ? 0f : (float)Math.Clamp(ball.Shield / ball.MaxHp, 0.0, 1.0);
-            float shieldY = flipped ? barY + 16f + 2f : barY - 2f - 6f;
-            DrawRect(new Rect2(barX, shieldY, barWidth, 6f), Colors.Black);
-            DrawRect(new Rect2(barX + 1f, shieldY + 1f, Math.Max(0f, barWidth - 2f) * shieldRatio, 4f), UiTheme.ShieldBarFill);
+            float shieldY = flipped ? barY + HpBarHeight + ShieldBarGap : barY - ShieldBarGap - ShieldBarHeight;
+            if (shieldRatio > 0f)
+            {
+                DrawRect(new Rect2(barX, shieldY, barWidth * shieldRatio, ShieldBarHeight), UiTheme.ShieldBarFill);
+            }
+
+            DrawRectBorder(new Rect2(barX, shieldY, barWidth, ShieldBarHeight), UiTheme.ShieldBarBorder, ShieldBarBorderWidth);
         }
     }
 
@@ -919,7 +990,7 @@ public partial class BattleView : Node2D
             }
         }
 
-        // 兜底：整数仍放不下（方块太窄、生命值很长）才逐步缩小字号，绝不超出黑色血条。
+        // 兜底：整数仍放不下（方块太窄、生命值很长）才逐步缩小字号，绝不超出整条血条的宽度。
         string integerText = Math.Round(hp).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
         int fontSize = maxFontSize;
         while (fontSize > minFontSize && MeasureHpText(integerText, fontSize) > widthLimit)
