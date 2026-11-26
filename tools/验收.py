@@ -3,17 +3,21 @@
 用法：
     runtime\\python.exe tools\\验收.py
 
+前置：
+    脚本优先使用项目内 `工具链/` 里的 Godot 与 .NET（换电脑不用另装）；
+    找不到时才退回环境变量 GODOT_EXE / 系统 PATH 里的 dotnet（仅作兜底）。
+
 依次做 4 件事，任何一步失败都会打印“验收失败”并以退出码 1 结束：
     1. P2 战斗规则断言：godot/tools/P2Verify          → 期望打印 P2 VERIFY OK
-    2. 构建 Godot 游戏工程：dotnet build              → 期望退出码 0
+    2. 构建 Godot 游戏工程：dotnet build              → 期望退出码 0（用 -warnaserror 把警告也当失败）
     3. Godot 无头自测：--selftest                     → 期望打印 [SELFTEST] 且退出码 0
     4. 赌斗场自动演示：--arena-demo                   → 期望打印 [ARENA] 自动演示完成 且退出码 0
 
 说明：
-    · Godot 的可执行文件默认在 E:\\Godot\\...\\Godot_v4.7.2-stable_mono_win64_console.exe；
-      如果换电脑装在别处，可以用环境变量 GODOT_EXE 指定控制台版 exe 的完整路径。
+    · 工具链位置：工具链/godot/...（Godot 4.7.2 mono）、工具链/dotnet（.NET SDK 10）。
+      游戏工程目标框架是 net8.0，本机只装 .NET 10，所以脚本统一设置 DOTNET_ROLL_FORWARD=Major。
     · 第 4 步会真的读写金币文件，所以脚本会先备份、跑完再还原，不改变你原来的金币数。
-    · Python 版实现已按 P7 迁移计划删除；本脚本只需要 Windows 自带的 .NET SDK 与 Godot。
+    · Python 版实现已按 P7 迁移计划删除；本脚本只需要项目内的工具链。
 """
 
 import os
@@ -27,9 +31,9 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_GODOT = Path(
-    r"Godot 安装目录\Godot_v4.7.2-stable_mono_win64_console.exe"
-)
+TOOLCHAIN = ROOT / "工具链"
+LOCAL_DOTNET_DIR = TOOLCHAIN / "dotnet"
+LOCAL_DOTNET = LOCAL_DOTNET_DIR / "dotnet.exe"
 COINS_FILE = Path(os.path.expanduser("~")) / "Documents" / "BlockBattle" / "coins.txt"
 
 # 统计：每步 (名称, 是否通过, 备注)
@@ -43,14 +47,36 @@ def print_step(title: str) -> None:
     print("=" * 60)
 
 
-def run(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
+def build_env(dotnet: Path | None) -> dict[str, str]:
+    """准备子进程环境：优先把 GODOT/.NET 指到项目内的前置。"""
+    env = os.environ.copy()
+    # .NET 10 运行 net8.0 程序需要跨大版本前滚；Godot、P2Verify 都靠这个变量。
+    env["DOTNET_ROLL_FORWARD"] = "Major"
+    env["DOTNET_NOLOGO"] = "1"
+    env["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1"
+    # 让 dotnet 输出保持中文，构建结果的“0 个警告 / 0 个错误”更容易核对。
+    env["DOTNET_CLI_UI_LANGUAGE"] = "zh-CN"
+
+    if dotnet is not None and dotnet.parent == LOCAL_DOTNET_DIR:
+        env["DOTNET_ROOT"] = str(LOCAL_DOTNET_DIR)
+        env["PATH"] = str(LOCAL_DOTNET_DIR) + os.pathsep + env.get("PATH", "")
+        env["DOTNET_CLI_HOME"] = str(TOOLCHAIN / "dotnet-home")
+        env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    return env
+
+
+def run(args: list[str], env: dict[str, str], cwd: Path | None = None) -> tuple[int, str]:
     """运行命令并返回 (退出码, 合并后的输出文本)。"""
-    completed = subprocess.run(
-        args,
-        cwd=str(cwd or ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
+    try:
+        completed = subprocess.run(
+            args,
+            cwd=str(cwd or ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except FileNotFoundError:
+        return 127, f"找不到命令：{args[0]}"
     text = completed.stdout.decode("utf-8", errors="replace")
     return completed.returncode, text
 
@@ -60,35 +86,64 @@ def tail(text: str, lines: int = 20) -> str:
     return "\n".join(picked[-lines:])
 
 
-def step_p2() -> None:
+def find_dotnet() -> Path | None:
+    """优先用项目内的 .NET，找不到再退回系统 PATH。"""
+    if LOCAL_DOTNET.is_file():
+        return LOCAL_DOTNET
+    found = shutil.which("dotnet")
+    return Path(found) if found else None
+
+
+def find_godot() -> Path | None:
+    """优先用项目内的 Godot，找不到再看 GODOT_EXE（仅作兜底）。"""
+    godot_dir = TOOLCHAIN / "godot"
+    if godot_dir.is_dir():
+        for candidate in sorted(godot_dir.glob("*/*_console.exe")):
+            if candidate.is_file():
+                return candidate
+
+    env = os.environ.get("GODOT_EXE", "").strip()
+    if env and Path(env).is_file():
+        return Path(env)
+    return None
+
+
+def step_p2(dotnet: Path, env: dict[str, str]) -> None:
     print_step("第 1 步：P2 战斗规则断言（C# 规则测试）")
     code, out = run(
-        ["dotnet", "run", "--project", str(ROOT / "godot" / "tools" / "P2Verify" / "P2Verify.csproj")]
+        [
+            str(dotnet),
+            "run",
+            "--project",
+            str(ROOT / "godot" / "tools" / "P2Verify" / "P2Verify.csproj"),
+            "--nologo",
+        ],
+        env,
     )
     ok = code == 0 and "P2 VERIFY OK" in out
     RESULTS.append(("P2 战斗规则断言", ok, "P2 VERIFY OK" if ok else tail(out)))
     print(tail(out, 8))
 
 
-def step_build() -> None:
+def step_build(dotnet: Path, env: dict[str, str]) -> None:
     print_step("第 2 步：构建 Godot 游戏工程（C# 编译）")
-    code, out = run(["dotnet", "build", str(ROOT / "godot" / "BallGame.csproj")])
-    # 构建必须 0 错误且 0 警告（警告往往意味着参数写错/API 过时，不能放过）。
-    ok = code == 0 and "0 个错误" in out and "0 个警告" in out
+    # -warnaserror 把警告也当构建失败，等于强制“0 警告 0 错误”，且不受系统语言影响。
+    code, out = run(
+        [
+            str(dotnet),
+            "build",
+            str(ROOT / "godot" / "BallGame.csproj"),
+            "--nologo",
+            "-warnaserror",
+        ],
+        env,
+    )
+    ok = code == 0
     RESULTS.append(("构建 Godot 工程", ok, "0 警告 0 错误" if ok else tail(out)))
     print(tail(out, 8))
 
 
-def find_godot() -> Path | None:
-    env = os.environ.get("GODOT_EXE", "").strip()
-    if env and Path(env).is_file():
-        return Path(env)
-    if DEFAULT_GODOT.is_file():
-        return DEFAULT_GODOT
-    return None
-
-
-def step_selftest(godot: Path) -> None:
+def step_selftest(godot: Path, env: dict[str, str]) -> None:
     print_step("第 3 步：Godot 无头自测（默认阵容完整模拟一场）")
     code, out = run(
         [
@@ -98,7 +153,8 @@ def step_selftest(godot: Path) -> None:
             str(ROOT / "godot"),
             "--",
             "--selftest",
-        ]
+        ],
+        env,
     )
     ok = code == 0 and "[SELFTEST]" in out
     detail = "自测通过" if ok else tail(out)
@@ -108,7 +164,7 @@ def step_selftest(godot: Path) -> None:
             print(line.strip())
 
 
-def step_arena_demo(godot: Path) -> None:
+def step_arena_demo(godot: Path, env: dict[str, str]) -> None:
     print_step("第 4 步：赌斗场自动演示（自动押注 → 3 场 → 结算）")
     backup: Path | None = None
     if COINS_FILE.is_file():
@@ -124,7 +180,8 @@ def step_arena_demo(godot: Path) -> None:
                 str(ROOT / "godot"),
                 "--",
                 "--arena-demo",
-            ]
+            ],
+            env,
         )
         ok = code == 0 and "[ARENA] 自动演示完成" in out
         detail = "自动演示完成" if ok else tail(out)
@@ -141,18 +198,31 @@ def main() -> int:
     print("Godot C# 版一键验收开始。")
     print(f"项目目录：{ROOT}")
 
-    step_p2()
-    step_build()
+    dotnet = find_dotnet()
+    env = build_env(dotnet)
+    if dotnet is None:
+        missing = "找不到 .NET：工具链\\dotnet\\dotnet.exe 不存在，系统 PATH 里也没有 dotnet"
+        RESULTS.append(("P2 战斗规则断言", False, missing))
+        RESULTS.append(("构建 Godot 工程", False, missing))
+    else:
+        print(f"使用的 .NET：{dotnet}")
+        step_p2(dotnet, env)
+        step_build(dotnet, env)
 
     godot = find_godot()
     if godot is None:
         RESULTS.append(
-            ("Godot 无头自测", False, "找不到 Godot 控制台版 exe，请设置环境变量 GODOT_EXE")
+            (
+                "Godot 无头自测",
+                False,
+                "找不到 Godot 控制台版 exe：工具链\\godot\\ 下没有，环境变量 GODOT_EXE 也没有",
+            )
         )
         RESULTS.append(("赌斗场自动演示", False, "同上（缺少 Godot）"))
     else:
-        step_selftest(godot)
-        step_arena_demo(godot)
+        print(f"使用的 Godot：{godot}")
+        step_selftest(godot, env)
+        step_arena_demo(godot, env)
 
     print()
     print("=" * 60)
