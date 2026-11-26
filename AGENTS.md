@@ -6,7 +6,7 @@
 
 ## 0 项目速览
 
-- **Godot 4.7.2 .NET + C#** 的“方块战斗”自动对战模拟器：方块自动互撞，玩家只观战；玩家版双击 Godot 导出的单文件 `build\方块战斗.exe` 即可开玩（自带引擎与 .NET，不需要装 Godot）；开发版双击 `启动游戏.bat`（需本机装 Godot 4.7.2 .NET 版）或用 Godot 编辑器打开 `godot/project.godot` 后按 F5。
+- **Godot 4.7.2 .NET + C#** 的“方块战斗”自动对战模拟器：方块自动互撞，玩家只观战；玩家版双击 Godot 导出的单文件 `build\方块战斗.exe` 即可开玩（自带引擎与 .NET，不需要装 Godot）；开发版双击 `启动游戏.bat`（自动使用项目内 `工具链\`，换机不用另装 Godot/.NET）或用项目内 Godot 编辑器打开 `godot/project.godot` 后按 F5。
 - 原 Python/pygame 版已于 2026-11-07 迁移完成后删除；需要查看旧实现时切 git tag `python-version-final`。`机制约定/`、`日志规范.md` 是 Python 时代留下的设计文档，机制规则仍可参考，具体实现以 `godot/` 代码为准。
 - 窗口分三块：左上战斗场景、左下方面板、右侧全高侧边栏（参战名单栏）。侧边栏顶部标题栏固定，内容区按阵营分组显示方块名单，用滚轮或拖拽滚动；侧边栏只显示信息，不参与战斗。
 - 打开游戏先显示**游戏主界面**（铺满窗口）：主按钮“自定义模式”进入原来的编辑/对战界面；面板左上角“主界面”按钮随时回到主界面，当前阵容保留，再点“自定义模式”接着玩。
@@ -82,6 +82,7 @@
 | 赌斗场（初级场）、价格、随机阵容、三场、赌斗场入场、押注、奖励结算、初级保护 | `机制约定/赌斗场.md` |
 | 运行日志、作战记录（格式标准是 `日志规范.md`） | `机制约定/日志与记录.md` |
 | 打包发布、运行环境、selftest、无头测试 | `机制约定/发布与运行环境.md` |
+| 换机、重建项目内开发前置（Godot/.NET/NuGet/导出模板/git 在 `工具链/`） | `工具链/README.md` |
 | 某个数值怎么调 | `godot/assets/data/config.json` 对应数据；技能/参数别名看 `godot/assets/data/技能配置.txt` |
 | 战斗规则与数值计算在代码哪 | `godot/scripts/Core/`（`BattleWorld` / `DamageRules` / `StatusSystem` / `SkillEngine` / `RopeSystem` / `PoleSystem` / `ChargeSystem` / `ElectricBallSystem` / `FireZoneSystem`） |
 | 图鉴与文本配置怎么加载 | `godot/scripts/Domain/`（`ConfigData` / `GameDataLoader` / `BattleRulesFactory` / `SkillBuilder`） |
