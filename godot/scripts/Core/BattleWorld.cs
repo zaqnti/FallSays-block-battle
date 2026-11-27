@@ -103,6 +103,15 @@ public sealed class BattleWorld
     /// <summary>场上的地面火焰区（P2-4c 火焰区系统）。</summary>
     public List<FireZoneState> FireZones { get; } = new();
 
+    /// <summary>
+    /// 是否记录每一步的实际掉血事件。界面层打开后可从 <see cref="DamageEvents"/> 生成伤害飘字；
+    /// 默认关闭，P2 规则断言等纯逻辑测试不受影响。
+    /// </summary>
+    public bool CollectDamageEvents { get; set; }
+
+    /// <summary>本步内的实际掉血事件；每步开始时清空，界面在 Step 之后读取。</summary>
+    public List<DamageEvent> DamageEvents { get; } = new();
+
     /// <summary>按图鉴 id 在指定位置造一个新方块的工厂（电极分裂克隆体时用；由启动层绑定）。</summary>
     public Func<string, double, double, BallState>? BlockFactory { get; set; }
 
@@ -326,6 +335,9 @@ public sealed class BattleWorld
     /// <summary>推进一步物理（dt 一般传 FixedDt）。</summary>
     public void Step(double dt)
     {
+        // 界面层要读本步掉血事件；先清掉上一步的（默认关闭时这个列表始终为空）。
+        DamageEvents.Clear();
+
         // 1. 逐方块：状态计时（等待技能 / 冰冻 / 冰-减速 / 充能加成 / 烧伤）→ 移动 + 撞墙。
         foreach (var ball in Balls)
         {

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using BallGame.Core;
 using BallGame.Domain;
@@ -26,16 +25,6 @@ public partial class BattleScreen : Control
     private const string RecordDirectoryName = "作战记录";
     private const double RecordHintSeconds = 2.0;
 
-    // 伤害/回血飘字参数（对应 Python 原版 config.py 的 DAMAGE_* / HEAL_*）：
-    // 字号 = clamp(方块宽 × 0.3, 20, 50) → 再按「数值 ÷ 50」缩放 → 再夹回 20~50。
-    private const double FloatFontSizeFactor = 0.3;
-    private const double FloatFontSizeMin = 20.0;
-    private const double FloatFontSizeMax = 50.0;
-    private const double FloatFontSizeBase = 50.0;
-    private const double FloatOffsetMin = 25.0;
-    private const double FloatOffsetMax = 60.0;
-    private const double FloatOffsetOpacity = 50.0 / 255.0;
-
     public event Action? BackRequested;
     public event Action? CreateRequested;
 
@@ -56,7 +45,7 @@ public partial class BattleScreen : Control
     private double _victoryElapsed;
     private bool _victoryLogged;
     private BallState? _selected;
-    private readonly List<FloatingNumber> _floats = new();
+    private readonly FloatingNumberLayer _numbers = new();
     private readonly SidebarScroll _sidebar = new();
 
     private Rect2 _pauseRect;
@@ -78,18 +67,6 @@ public partial class BattleScreen : Control
     }
 
     private HoverTarget _hover;
-
-    private sealed class FloatingNumber
-    {
-        public string Text = "";
-        public Vector2 Position;
-        public Color Color;
-        public int FontSize = 30;
-        public double Age;
-        public BallState? Ball;
-        public float OffsetX;
-        public float OffsetY;
-    }
 
     public void Setup(GameSession session, bool autoStart = true, BattleWorld? world = null)
     {
@@ -116,6 +93,7 @@ public partial class BattleScreen : Control
         _overlay.Position = Vector2.Zero;
 
         _world = _initialWorld ?? _session.CreateBattleFromRoster(_autoStart);
+        _world.CollectDamageEvents = true;
         _view.SetWorld(_world);
         if (_autoStart && _world.Victory is null)
         {
@@ -190,7 +168,8 @@ public partial class BattleScreen : Control
         _victoryElapsed = 0;
         _victoryLogged = false;
         _selected = null;
-        _floats.Clear();
+        _numbers.Clear();
+        world.CollectDamageEvents = true;
         _sidebar.ResetAll();
         if (IsInstanceValid(_view))
         {
@@ -269,7 +248,7 @@ public partial class BattleScreen : Control
                 GameLog.Write($"比赛用时：{UiTheme.FormatTimer(_timer)}，场上还剩 {alive} 个方块");
             }
 
-            UpdateFloats(delta);
+            _numbers.Update(delta);
         }
 
         // 暂停 / 胜负定格时，替身召唤动画也一起冻结（纯视觉，跟着战斗节奏走）。
@@ -296,112 +275,33 @@ public partial class BattleScreen : Control
         world.Step(FixedDt);
         BattleRecorder.Tick(FixedDt);
 
+        // 掉血红字按“实际掉血事件”生成：同一步里先掉血、后回血净值为 0 时也不会被吞掉。
+        foreach (DamageEvent damage in world.DamageEvents)
+        {
+            double shown = Math.Min(damage.HpLost, Math.Max(0.0, damage.HpBefore));
+            if (shown > 0.0)
+            {
+                _numbers.Add(
+                    "-" + FloatingNumberLayer.FormatValue(shown),
+                    damage.Target,
+                    UiTheme.DamageTextColor,
+                    shown);
+            }
+        }
+
+        // 回血绿字仍按本步生命净增生成；有掉血事件时两者都会显示（红字不会被抵消）。
         foreach ((BallState ball, double hpBefore) in before)
         {
             double delta = ball.Hp - hpBefore;
-            if (delta <= -0.05)
+            if (delta >= 0.05)
             {
-                AddFloat("-" + FormatFloatValue(-delta), ball, UiTheme.DamageTextColor, -delta);
-            }
-            else if (delta >= 0.05)
-            {
-                AddFloat("+" + FormatFloatValue(delta), ball, UiTheme.HealTextColor, delta);
+                _numbers.Add("+" + FloatingNumberLayer.FormatValue(delta), ball, UiTheme.HealTextColor, delta);
             }
         }
 
         if (_selected is not null && !_selected.IsAlive)
         {
             _selected = null;
-        }
-    }
-
-    /// <summary>
-    /// 数字文本（原版规则）：先把数值四舍五入到 2 位小数去掉浮点尾巴；是整数就显示整数，
-    /// 是小数就显示实际小数位（例如 -20、-20.3）。
-    /// </summary>
-    private static string FormatFloatValue(double value)
-    {
-        double rounded = Math.Round(value, 2);
-        return rounded.ToString("0.##", CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>飘字不透明度（对应原版 DAMAGE_/HEAL_ 的 255 → 显示 1 秒 → 每秒减 510，总计 1.5 秒）。</summary>
-    private static float FloatAlpha(double age)
-        => age <= 1.0 ? 1f : Math.Max(0f, 1f - (float)(age - 1.0) * 2f);
-
-    /// <summary>
-    /// 新增一个伤害/回血飘字（原版 add_damage_number 的做法）：
-    /// 字号按「方块宽 × 0.3 → 数值 ÷ 50 缩放 → 夹 20~50」算；
-    /// 同一个方块上还有“很显眼”的旧数字（不透明度 ≥ 50/255）时，
-    /// 新数字随机向左 / 向右 / 向下偏移 25~60 像素，避免完全盖住旧数字。
-    /// </summary>
-    private void AddFloat(string text, BallState ball, Color color, double amount)
-    {
-        double baseSize = Math.Clamp(ball.HitboxWidth * FloatFontSizeFactor, FloatFontSizeMin, FloatFontSizeMax);
-        double scaled = baseSize * (amount / FloatFontSizeBase);
-        int fontSize = (int)Math.Round(Math.Clamp(scaled, FloatFontSizeMin, FloatFontSizeMax));
-
-        bool hasVisible = false;
-        foreach (FloatingNumber existing in _floats)
-        {
-            if (ReferenceEquals(existing.Ball, ball) && FloatAlpha(existing.Age) >= (float)FloatOffsetOpacity)
-            {
-                hasVisible = true;
-                break;
-            }
-        }
-
-        float offsetX = 0f;
-        float offsetY = 0f;
-        if (hasVisible)
-        {
-            // 随机挑方向：左、右、下（和原版 random.choice([(-1,0),(1,0),(0,1)]) 一致）。
-            int direction = Random.Shared.Next(3);
-            float distance = (float)(FloatOffsetMin + Random.Shared.NextDouble() * (FloatOffsetMax - FloatOffsetMin));
-            if (direction == 0)
-            {
-                offsetX = -distance;
-            }
-            else if (direction == 1)
-            {
-                offsetX = distance;
-            }
-            else
-            {
-                offsetY = distance;
-            }
-        }
-
-        _floats.Add(new FloatingNumber
-        {
-            Text = text,
-            Position = new Vector2((float)ball.CenterX + offsetX, (float)ball.CenterY + offsetY),
-            Color = color,
-            FontSize = fontSize,
-            Ball = ball,
-            OffsetX = offsetX,
-            OffsetY = offsetY,
-        });
-    }
-
-    private void UpdateFloats(double delta)
-    {
-        for (int i = _floats.Count - 1; i >= 0; i--)
-        {
-            FloatingNumber number = _floats[i];
-            number.Age += delta;
-            // 飘字贴着方块中心走：方块还活着时每帧跟着它移动，死亡后停在最后位置继续上升淡出。
-            if (number.Ball is not null && number.Ball.IsAlive)
-            {
-                number.Position = new Vector2(
-                    (float)number.Ball.CenterX + number.OffsetX,
-                    (float)number.Ball.CenterY + number.OffsetY);
-            }
-
-            if (FloatAlpha(number.Age) <= 0f)
-            {
-                _floats.RemoveAt(i);
-            }
         }
     }
 
@@ -675,13 +575,7 @@ public partial class BattleScreen : Control
         }
 
         // 伤害/回血飘字：原版带小数、字号随数值变化、加粗、文字中心对齐（不是左上角）。
-        foreach (FloatingNumber number in _floats)
-        {
-            float alpha = FloatAlpha(number.Age);
-            var color = new Color(number.Color.R, number.Color.G, number.Color.B, alpha);
-            float y = number.Position.Y - (float)(number.Age * 48.0);
-            UiTheme.DrawTextCentered(overlay, number.Text, number.FontSize, color, number.Position.X, y, bold: true);
-        }
+        _numbers.Draw(overlay);
 
         if (_world is null)
         {

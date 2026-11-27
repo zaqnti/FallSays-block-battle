@@ -19,6 +19,9 @@ public sealed class ChargeBallState
     /// <summary>当前走到了路径的第几段（Path[Hop] → Path[Hop+1]）。</summary>
     public int Hop { get; set; }
 
+    /// <summary>当前这一段内的进度（0 = 段起点，1 = 段终点）。用当前两端中心插值，球始终贴绳。</summary>
+    public double SegmentProgress { get; set; }
+
     /// <summary>球的当前中心坐标。</summary>
     public double X { get; set; }
 
@@ -260,6 +263,7 @@ public static class ChargeSystem
             To = to,
             Path = path,
             Hop = 0,
+            SegmentProgress = 0.0,
             X = from.CenterX,
             Y = from.CenterY,
         };
@@ -290,16 +294,40 @@ public static class ChargeSystem
                 return false;
             }
 
-            double dx = next.CenterX - ball.X;
-            double dy = next.CenterY - ball.Y;
+            // 每一段都按“当前两端中心”重新取线：目标被撞走时球仍贴着这条绳，
+            // 不会从球当前位置斜着追目标而离开绳子。
+            double fromX = current.CenterX;
+            double fromY = current.CenterY;
+            double toX = next.CenterX;
+            double toY = next.CenterY;
+            double dx = toX - fromX;
+            double dy = toY - fromY;
             double distance = Math.Sqrt(dx * dx + dy * dy);
-            if (distance <= remaining)
+            if (distance <= 1e-9)
             {
-                // 本步走完这段：直接跳到下一个节点。
-                ball.X = next.CenterX;
-                ball.Y = next.CenterY;
-                remaining -= distance;
+                // 两端中心重合：这段没有长度，直接进下一段。
                 ball.Hop += 1;
+                ball.SegmentProgress = 0.0;
+                if (ball.Hop >= ball.Path.Count - 1)
+                {
+                    ball.X = toX;
+                    ball.Y = toY;
+                    Arrive(world, ball);
+                    return false;
+                }
+
+                continue;
+            }
+
+            double travel = remaining / distance;
+            if (ball.SegmentProgress + travel >= 1.0)
+            {
+                // 本步走完这段：把多余的路程留给下一段。
+                remaining -= distance * (1.0 - ball.SegmentProgress);
+                ball.Hop += 1;
+                ball.SegmentProgress = 0.0;
+                ball.X = toX;
+                ball.Y = toY;
 
                 if (ball.Hop >= ball.Path.Count - 1)
                 {
@@ -309,8 +337,9 @@ public static class ChargeSystem
             }
             else
             {
-                ball.X += dx / distance * remaining;
-                ball.Y += dy / distance * remaining;
+                ball.SegmentProgress += travel;
+                ball.X = fromX + dx * ball.SegmentProgress;
+                ball.Y = fromY + dy * ball.SegmentProgress;
                 remaining = 0.0;
             }
         }

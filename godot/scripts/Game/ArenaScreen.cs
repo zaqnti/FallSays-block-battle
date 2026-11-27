@@ -76,6 +76,7 @@ public partial class ArenaScreen : Control
     private bool _protectionApplied;
     private string _settlementText = "";
     private BallState? _selected;
+    private readonly FloatingNumberLayer _numbers = new();
     private readonly SidebarScroll _sidebar = new();
 
     private Rect2 _backRect;
@@ -167,6 +168,8 @@ public partial class ArenaScreen : Control
     private void StartRound()
     {
         _world = BuildArenaWorld();
+        _world.CollectDamageEvents = true;
+        _numbers.Clear();
         _view.SetWorld(_world);
         _view.Visible = true;
         _overlay.Visible = true;
@@ -224,7 +227,46 @@ public partial class ArenaScreen : Control
                 continue;
             }
 
+            // 先按两端实际中心距筛一遍：随机阵容不保证两个方块在绳子最大长度以内，
+            // 而 RopeSystem.CreateRope 会把超长绳的 maxLength 拉到当前距离（零余量），
+            // 一开战两端稍微分开就会“刚连上就断”。这里留出安全余量，太远就干脆不连。
+            if (world.Rules.RopeDefs.TryGetValue(ropeId, out RopeDef? def))
+            {
+                double dx = balls[unitA].CenterX - balls[unitB].CenterX;
+                double dy = balls[unitA].CenterY - balls[unitB].CenterY;
+                double distance = Math.Sqrt(dx * dx + dy * dy);
+                double maxLength = def.DefaultLength * (1.0 + def.Toughness);
+                // 易断绳需要更大余量，否则贴着上限建出来第一步就会断。
+                double margin = def.WillBreak ? Math.Max(24.0, def.DefaultLength * 0.15) : 8.0;
+                if (distance + margin > maxLength)
+                {
+                    continue;
+                }
+            }
+
             world.CreateRope(ropeId, balls[unitA], balls[unitB]);
+        }
+    }
+
+    /// <summary>把本步的实际掉血事件转成红字（同一步回血抵消时也不会漏）。</summary>
+    private void CollectArenaDamageFloats()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        foreach (DamageEvent damage in _world.DamageEvents)
+        {
+            double shown = Math.Min(damage.HpLost, Math.Max(0.0, damage.HpBefore));
+            if (shown > 0.0)
+            {
+                _numbers.Add(
+                    "-" + FloatingNumberLayer.FormatValue(shown),
+                    damage.Target,
+                    UiTheme.DamageTextColor,
+                    shown);
+            }
         }
     }
 
@@ -426,6 +468,8 @@ public partial class ArenaScreen : Control
                     _driver.Advance(delta, speed, maxSteps, () =>
                     {
                         _world.Step(FixedDt);
+                        // 赌斗场以前只 Step，没有 HP 快照/飘字层；现在按实际掉血事件补红字。
+                        CollectArenaDamageFloats();
                         _roundTimer += FixedDt;
                         return _world.Victory is null && _roundTimer < RoundMaxSeconds;
                     });
@@ -455,6 +499,11 @@ public partial class ArenaScreen : Control
 
         // 暂停时替身召唤动画也一起冻结（纯视觉，跟着战斗节奏走）。
         _view.AnimationPaused = _paused;
+        if (!_paused)
+        {
+            _numbers.Update(delta);
+        }
+
         UpdateHover();
         _view.Refresh();
         _overlay.Refresh();
@@ -758,6 +807,8 @@ public partial class ArenaScreen : Control
         {
             return;
         }
+
+        _numbers.Draw(overlay);
 
         // 本场分出胜负后，在战场中央显示“xx 胜利了！”/“平局”大字（原版普通对局和赌斗场都显示）；
         // 赌斗场在 RoundResult / Finished 阶段继续留着上一场的画面和文字。

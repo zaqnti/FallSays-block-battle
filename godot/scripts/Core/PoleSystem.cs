@@ -22,10 +22,13 @@ public static class PoleSystem
     public static (BallState Positive, BallState Negative) SpawnElectrodePair(
         BattleWorld world,
         BallState electrode,
-        Func<string, double, double, BallState> factory)
+        Func<string, double, double, BallState> factory,
+        double? angleOverride = null)
     {
         PoleRules rules = world.Rules.Pole;
-        double angle = world.Random.NextDouble() * Math.PI * 2.0;
+        // 编辑器重建世界时传入上次记录的方向，保证同一对电极不会因重建而换位；
+        // Battle 里不传则仍然随机，保持原有战斗随机性。
+        double angle = angleOverride ?? world.Random.NextDouble() * Math.PI * 2.0;
         double radius = rules.ElectrodeRadius;
 
         BallState positive = factory(rules.PositiveBlockId, 0.0, 0.0);

@@ -19,6 +19,13 @@ public sealed class RosterEntry
     public double Y { get; set; }
     public string BlockId { get; set; } = "block_1";
     public string? Team { get; set; }
+
+    /// <summary>
+    /// 电极方块生成时使用的直径方向（弧度）。第一次生成后记录，拖动/重建时沿用，
+    /// 避免每次重建都随机换一条直径导致正负极“跳位置”。
+    /// 非电极方块为 null。
+    /// </summary>
+    public double? ElectrodeAngle { get; set; }
 }
 
 /// <summary>
@@ -415,7 +422,14 @@ public sealed class GameSession
     }
 
     /// <summary>按图鉴 id 造方块并加入世界；电极方块会按规则替换成正 / 负极一对。</summary>
-    public BallState SpawnBlock(BattleWorld world, string blockId, double x, double y, string? displayName = null, string? team = null)
+    public BallState SpawnBlock(
+        BattleWorld world,
+        string blockId,
+        double x,
+        double y,
+        string? displayName = null,
+        string? team = null,
+        double? electrodeAngle = null)
     {
         if (blockId == Rules.Pole.PositiveBlockId.Replace("block_positive", "block_electrode"))
         {
@@ -425,7 +439,8 @@ public sealed class GameSession
             (BallState positive, BallState negative) = PoleSystem.SpawnElectrodePair(
                 world,
                 electrode,
-                (id, px, py) => CreateBall(id, px, py));
+                (id, px, py) => CreateBall(id, px, py),
+                electrodeAngle);
             world.Balls.Remove(electrode);
             if (team is not null)
             {
@@ -469,7 +484,8 @@ public sealed class GameSession
         var byName = new Dictionary<string, BallState>(StringComparer.Ordinal);
         foreach (RosterEntry entry in Roster)
         {
-            BallState ball = SpawnBlock(world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team);
+            BallState ball = SpawnBlock(
+                world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team, entry.ElectrodeAngle);
             byName[entry.DisplayName] = ball;
         }
 
