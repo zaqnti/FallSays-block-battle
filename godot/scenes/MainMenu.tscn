@@ -89,6 +89,9 @@ corner_radius_top_right = 10
 corner_radius_bottom_right = 10
 corner_radius_bottom_left = 10
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_link"]
+bg_color = Color(0, 0, 0, 0)
+
 [sub_resource type="Theme" id="Theme_menu"]
 default_font = SubResource("SystemFont_normal")
 
@@ -198,6 +201,24 @@ theme_override_styles/normal = SubResource("StyleBoxFlat_gray_normal")
 theme_override_styles/hover = SubResource("StyleBoxFlat_gray_hover")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_gray_normal")
 text = "退出游戏"
+
+[node name="CreatorsButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 440.0
+offset_top = 756.0
+offset_right = 620.0
+offset_bottom = 796.0
+focus_mode = 0
+flat = true
+mouse_default_cursor_shape = 2
+theme_override_colors/font_color = Color(0.690196, 0.756863, 0.843137, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_link")
+theme_override_styles/hover = SubResource("StyleBoxFlat_link")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_link")
+text = "创作者"
 
 [node name="EscHint" type="Label" parent="."]
 layout_mode = 0

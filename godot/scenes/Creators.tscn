@@ -1,0 +1,224 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/Game/CreatorsScreen.cs" id="1_script"]
+
+[sub_resource type="SystemFont" id="SystemFont_normal"]
+font_names = PackedStringArray("Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun")
+
+[sub_resource type="SystemFont" id="SystemFont_bold"]
+font_names = PackedStringArray("Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "SimSun")
+font_weight = 700
+
+[sub_resource type="Gradient" id="Gradient_creators"]
+offsets = PackedFloat32Array(0, 1)
+colors = PackedColorArray(0.133333, 0.180392, 0.266667, 1, 0.360784, 0.462745, 0.611765, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_creators"]
+gradient = SubResource("Gradient_creators")
+width = 1060
+height = 900
+fill_from = Vector2(0, 0)
+fill_to = Vector2(0, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_link"]
+bg_color = Color(0, 0, 0, 0)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gray_normal"]
+bg_color = Color(0.27451, 0.321569, 0.392157, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.588235, 0.647059, 0.72549, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gray_hover"]
+bg_color = Color(0.384314, 0.447059, 0.541176, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.588235, 0.647059, 0.72549, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_detail_panel"]
+bg_color = Color(0.0862745, 0.117647, 0.172549, 0.98)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.709804, 0.619608, 0.419608, 0.9)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_right = 16
+corner_radius_bottom_left = 16
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 14
+
+[sub_resource type="Theme" id="Theme_creators"]
+default_font = SubResource("SystemFont_normal")
+
+[node name="Creators" type="Control"]
+layout_mode = 3
+anchors_preset = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+theme = SubResource("Theme_creators")
+script = ExtResource("1_script")
+
+[node name="Background" type="TextureRect" parent="."]
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+texture = SubResource("GradientTexture2D_creators")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Title" type="Label" parent="."]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 78.0
+offset_right = 1060.0
+offset_bottom = 158.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.45)
+theme_override_constants/shadow_offset_x = 3
+theme_override_constants/shadow_offset_y = 3
+theme_override_font_sizes/font_size = 64
+text = "创作者"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Subtitle" type="Label" parent="."]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 164.0
+offset_right = 1060.0
+offset_bottom = 192.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.803922, 0.862745, 0.941176, 1)
+theme_override_font_sizes/font_size = 22
+text = "感谢每一位参与游戏的人"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ContentScroll" type="ScrollContainer" parent="."]
+layout_mode = 0
+offset_left = 270.0
+offset_top = 220.0
+offset_right = 790.0
+offset_bottom = 744.0
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Content" type="VBoxContainer" parent="ContentScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="BackButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 440.0
+offset_top = 786.0
+offset_right = 620.0
+offset_bottom = 834.0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_hover_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_colors/font_pressed_color = Color(0.909804, 0.941176, 0.980392, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxFlat_gray_normal")
+theme_override_styles/hover = SubResource("StyleBoxFlat_gray_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_gray_normal")
+text = "返回主界面"
+
+[node name="EscHint" type="Label" parent="."]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 856.0
+offset_right = 1060.0
+offset_bottom = 882.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.666667, 0.729412, 0.815686, 1)
+theme_override_font_sizes/font_size = 18
+text = "按 ESC 返回主界面"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="DetailOverlay" type="Control" parent="."]
+visible = false
+z_index = 10
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 0
+
+[node name="Dim" type="ColorRect" parent="DetailOverlay"]
+layout_mode = 0
+offset_right = 1060.0
+offset_bottom = 900.0
+mouse_filter = 2
+color = Color(0.025, 0.045, 0.075, 0.68)
+
+[node name="DetailPanel" type="Panel" parent="DetailOverlay"]
+layout_mode = 0
+offset_left = 190.0
+offset_top = 230.0
+offset_right = 870.0
+offset_bottom = 670.0
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_detail_panel")
+
+[node name="Margin" type="MarginContainer" parent="DetailOverlay/DetailPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 22
+
+[node name="VBox" type="VBoxContainer" parent="DetailOverlay/DetailPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="DetailName" type="Label" parent="DetailOverlay/DetailPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94902, 0.819608, 0.545098, 1)
+theme_override_fonts/font = SubResource("SystemFont_bold")
+theme_override_font_sizes/font_size = 32
+vertical_alignment = 1
+
+[node name="DetailBody" type="RichTextLabel" parent="DetailOverlay/DetailPanel/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 0
+bbcode_enabled = false
+scroll_active = true
+selection_enabled = false
+theme_override_colors/default_color = Color(0.901961, 0.929412, 0.972549, 1)
+theme_override_constants/line_separation = 6
+theme_override_fonts/normal_font = SubResource("SystemFont_normal")
+theme_override_font_sizes/normal_font_size = 21
+
+[node name="DetailHint" type="Label" parent="DetailOverlay/DetailPanel/Margin/VBox"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.662745, 0.713725, 0.8, 1)
+theme_override_font_sizes/font_size = 16
+text = "点击面板外或按 ESC 关闭"
+horizontal_alignment = 1
+vertical_alignment = 1

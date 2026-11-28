@@ -4,7 +4,8 @@ using Godot;
 namespace BallGame.Game;
 
 /// <summary>
-/// 游戏主界面（对应 Python 原版 draw_main_menu）：铺满窗口的渐变背景 + 大标题 + 两个大按钮 + 退出按钮。
+/// 游戏主界面（对应 Python 原版 draw_main_menu）：铺满窗口的渐变背景 + 大标题 + 两个大按钮 + 退出按钮，
+/// 底部另有一个「创作者」文字入口。
 ///
 /// 界面外观（背景、标题、按钮、金币图标）全部放在 <c>scenes/MainMenu.tscn</c> 里，
 /// 这样在 Godot 编辑器里打开这个场景就能直接看到主界面；本脚本只做两件事：
@@ -18,6 +19,9 @@ public partial class MainMenu : Control
 
     /// <summary>点了「赌斗场」。</summary>
     public event Action? ArenaPressed;
+
+    /// <summary>点了底部的「创作者」。</summary>
+    public event Action? CreatorsPressed;
 
     /// <summary>点了「退出游戏」。</summary>
     public event Action? QuitPressed;
@@ -34,6 +38,7 @@ public partial class MainMenu : Control
     {
         GetNode<Button>("CustomModeButton").Pressed += () => CustomModePressed?.Invoke();
         GetNode<Button>("ArenaButton").Pressed += () => ArenaPressed?.Invoke();
+        GetNode<Button>("CreatorsButton").Pressed += () => CreatorsPressed?.Invoke();
         GetNode<Button>("QuitButton").Pressed += () => QuitPressed?.Invoke();
         RefreshCoins();
     }

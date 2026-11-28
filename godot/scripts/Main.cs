@@ -12,6 +12,7 @@ using Godot;
 ///
 /// 界面外观写在各自的 .tscn 场景文件里（编辑器打开 scenes/ 目录即可预览）：
 ///   · scenes/MainMenu.tscn    主界面（主菜单）
+///   · scenes/Creators.tscn    创作者页（四板块名单 + 详情弹窗）
 ///   · scenes/CustomMode.tscn  自定义模式（编辑阵型）
 ///   · scenes/ArenaEntry.tscn  赌斗场入场（选初级场）
 /// 战斗界面（BattleScreen）与赌斗场对战界面（ArenaScreen）仍是代码绘制，没有独立场景文件。
@@ -21,9 +22,10 @@ using Godot;
 ///   · --selftest              无头自测：按默认阵容模拟最多 21600 步（6 分钟物理时间），打印结果后退出 0/1；
 ///   · --arena-demo            赌斗场自动演示：自动进入初级场、自动押注、跑完 3 场结算后退出 0/1；
 ///   · --editor-demo           无头自测编辑器名单（增删改、默认绳子一致性）后退出 0/1；
-///   · --shot 路径 [--battle|--arena|--editor]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）；
+///   · --shot 路径 [--battle|--arena|--editor|--creators]  运行 60 帧后把当前画面存成 PNG 再退出（用于截图验收）；
 ///     --battle 加 --preview 截“未开始的对战预览”，加 --scroll / --status / --select 截对应场景；
 ///     --arena 截赌斗场入场页，加 --ready 截“点过初级场之后的平台页”，加 --bet 直接截第 1 场押注阶段；
+///     --creators 截创作者页；
 ///   · --seed 整数             给本次运行指定随机种子（可与上面任一模式组合，用于复现/固定截图）。
 /// </summary>
 public partial class Main : Node2D
@@ -233,6 +235,11 @@ public partial class Main : Node2D
                     }
                 }
             }
+            else if (HasArg(args, "--creators"))
+            {
+                // 截图验收：创作者页骨架（名单内容由 creators.json 决定）。
+                ShowCreators();
+            }
             else
             {
                 ShowMainMenu();
@@ -254,6 +261,8 @@ public partial class Main : Node2D
     /// 战斗界面和赌斗场对战界面仍是代码绘制，暂不在此列。
     /// </summary>
     private const string MainMenuScene = "res://scenes/MainMenu.tscn";
+
+    private const string CreatorsScene = "res://scenes/Creators.tscn";
 
     private const string ArenaEntryScene = "res://scenes/ArenaEntry.tscn";
 
@@ -281,8 +290,21 @@ public partial class Main : Node2D
         menu.Setup(_session);
         menu.CustomModePressed += ShowCustomMode;
         menu.ArenaPressed += () => ShowArenaEntry();
+        menu.CreatorsPressed += () => ShowCreators();
         menu.QuitPressed += QuitGame;
         ShowScreen(menu);
+    }
+
+    /// <summary>
+    /// 创作者页：四板块名单 + 点击名字弹详情。
+    /// 这里不调用 DiscardPaused：从主界面顺路看创作者页时，之前冻结的对局还要能恢复。
+    /// </summary>
+    private CreatorsScreen ShowCreators()
+    {
+        CreatorsScreen creators = LoadScreen<CreatorsScreen>(CreatorsScene);
+        creators.BackRequested += ShowMainMenu;
+        ShowScreen(creators);
+        return creators;
     }
 
     /// <summary>点“自定义模式”：有冻结着的战斗/编辑器就原样恢复，否则新开编辑器。</summary>
