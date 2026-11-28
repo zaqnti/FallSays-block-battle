@@ -1,4 +1,4 @@
-"""一键验收脚本（Godot C# 版）。
+"""技术检查脚本（Godot C# 版，L0–L2）。
 
 用法：
     runtime\\python.exe tools\\验收.py
@@ -7,7 +7,7 @@
     脚本优先使用项目内 `工具链/` 里的 Godot 与 .NET（换电脑不用另装）；
     找不到时才退回环境变量 GODOT_EXE / 系统 PATH 里的 dotnet（仅作兜底）。
 
-依次做 4 件事，任何一步失败都会打印“验收失败”并以退出码 1 结束：
+依次做 4 项技术检查（只覆盖 L0–L2，不代替玩家流程），任何一步失败都会打印“技术检查失败”并以退出码 1 结束：
     1. P2 战斗规则断言：godot/tools/P2Verify          → 期望打印 P2 VERIFY OK
     2. 构建 Godot 游戏工程：dotnet build              → 期望退出码 0（用 -warnaserror 把警告也当失败）
     3. Godot 无头自测：--selftest                     → 期望打印 [SELFTEST] 且退出码 0
@@ -195,7 +195,7 @@ def step_arena_demo(godot: Path, env: dict[str, str]) -> None:
 
 
 def main() -> int:
-    print("Godot C# 版一键验收开始。")
+    print("Godot C# 版技术检查开始（L0–L2）。")
     print(f"项目目录：{ROOT}")
 
     dotnet = find_dotnet()
@@ -226,7 +226,7 @@ def main() -> int:
 
     print()
     print("=" * 60)
-    print("验收结果汇总")
+    print("技术检查结果汇总（L0–L2）")
     print("=" * 60)
     all_ok = True
     for name, ok, detail in RESULTS:
@@ -236,10 +236,11 @@ def main() -> int:
 
     print()
     if all_ok:
-        print("验收全部通过：Godot C# 版可以玩，战斗规则与自动演示均正常。")
+        print("技术门槛通过（L0–L2）：Godot C# 版可以构建、跑规则断言与自动演示。")
+        print("玩家可见改动仍须按 开发流程设计.md 走完 G2，未走完只能写“待验收”。")
         return 0
 
-    print("验收失败：请把上面失败那一步的输出发给制作者排查。")
+    print("技术检查失败：请把上面失败那一步的输出发给制作者排查。")
     return 1
 
 
