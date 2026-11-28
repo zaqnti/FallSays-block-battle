@@ -9,9 +9,9 @@
 - 用法：在仓库根目录运行 `dotnet run --project godot/tools/P2Verify/P2Verify.csproj`，看到 `P2 VERIFY OK：N 条断言全部通过` 即通过；有失败会打印失败条目并以退出码 1 结束。
 - 覆盖 P2 全部战斗规则：运动/撞墙/碰撞、伤害与数值乘区、状态与通用技能、绳索、电极/充能球、电球/火焰区、胜负判定，以及从 `godot/assets/data/config.json` 构建规则的一致性检查。
 
-## 一键验收
+## 技术检查（L0–L2）
 
-仓库根目录 `tools/验收.py` 依次跑：P2Verify → `dotnet build` → Godot 无头 `--selftest` → Godot 无头 `--arena-demo`，全部通过即打印「验收全部通过」。
+仓库根目录 `tools/验收.py` 依次跑：P2Verify → `dotnet build` → Godot 无头 `--selftest` → Godot 无头 `--arena-demo`；全部通过只打印「技术门槛通过（L0–L2）」，不等于玩家可见完成。
 
 ## 数据文件
 

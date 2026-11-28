@@ -50,7 +50,7 @@
 
 ## 4 代码铁律（违反就会出事）
 
-1. 改完必须能构建并验收：`dotnet build godot\BallGame.csproj` 0 错误，再跑 `runtime\python.exe tools\验收.py`（P2 规则断言 → 构建 → 无头自测 → 赌斗场演示）全通过才算完成。
+1. 改完必须过技术门槛：`dotnet build godot\BallGame.csproj` 0 错误，再跑 `runtime\python.exe tools\验收.py` 四步（P2 规则断言 → 构建 → 无头自测 → 赌斗场演示）全通过。四步只覆盖 L0–L2 技术检查，不等于完成；玩家可见改动必须按 `开发流程设计.md` 的 G2 走完玩家流程，并留下 L3/L4 证据，未走完只能写“待验收”。
 2. 技能/特殊效果必须**字段驱动**：C# 用 `BallState.HasSkill` / `HasEffect` 判定，参数读 `BattleRules.Skills` / `BattleRules.Effects`（由 `BattleRulesFactory` 从 `config.json` 构建）；禁止按方块 id 写死分支。内置技能在 `BattleRules.BuiltinSkillIds` 登记；通用技能写在 `godot/assets/data/技能配置.txt`，按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被 `SkillEngine` 调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在 `SkillEngine` / `StatusSystem` 实现并登记，否则启动报中文错。
 3. 每个状态、每个主动技能都必须写 `polarity`（`bad` / `good` / `delay`），漏写或拼错启动即报中文错（缺省按 `bad` 处理）。
 4. 唯一入口：掉血走 `DamageSystem.ApplyDamageToBall`；建/删绳子走 `RopeSystem.CreateRope` / `RemoveRope`；改阵营走 `PoleSystem.ApplyTeamToElectrodePair` / `RopeSystem.SetTeam`；充能球走 `ChargeSystem`；电球走 `ElectricBallSystem`；地面火焰区走 `FireZoneSystem`；日志走 `GameLog.Write`。不要在各处重写一份。
@@ -87,7 +87,8 @@
 | 战斗规则与数值计算在代码哪 | `godot/scripts/Core/`（`BattleWorld` / `DamageRules` / `StatusSystem` / `SkillEngine` / `RopeSystem` / `PoleSystem` / `ChargeSystem` / `ElectricBallSystem` / `FireZoneSystem`） |
 | 图鉴与文本配置怎么加载 | `godot/scripts/Domain/`（`ConfigData` / `GameDataLoader` / `BattleRulesFactory` / `SkillBuilder`） |
 | 界面、渲染、按钮与布局 | `godot/scripts/Game/`（`UiTheme` / `MainMenu` / `BattleScreen` / `BattleView` / `SidebarDrawer` / `EditorScreen` / `ArenaScreen` / `GameSession`） |
-| 规则断言与一键验收 | `godot/tools/P2Verify/`（446 条断言）；`tools/验收.py`（4 步） |
+| 规则断言与技术检查 | `godot/tools/P2Verify/`（446 条断言）；`tools/验收.py`（4 步，L0–L2） |
+| 开发流程、证据等级、BUGS 台账、G0–G3 闸门、10 分钟 smoke | `开发流程设计.md`；`BUGS.md` |
 | 玩家怎么玩、效果与规则（含数值） | `help.md` |
 | 改数值、开发版启动（制作者用，不随玩家包分发） | `游戏设置说明.md` |
 | 以前的改动、踩过的坑 | `往期更新日志/`（只作参考，不作规则） |
