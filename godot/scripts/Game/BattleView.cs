@@ -871,30 +871,35 @@ public partial class BattleView : Node2D
         return texture;
     }
 
-    /// <summary>取一张可逐像素读写的基础贴图副本（带缓存，供染色 / 烈焰变体使用）。</summary>
+    /// <summary>
+    /// 取一张可逐像素读写的基础贴图副本（缓存的是未改动的原图）。
+    /// 每次调用都复制一份再返回：烈焰变体 / 冰色变体都会直接改像素，
+    /// 如果共用同一张缓存图，先画到高级烈焰的方块会把原图改亮，
+    /// 之后生成的 1、2 级变体就会从“已经变亮”的图开始，导致各级外观趋同。
+    /// </summary>
     private Image? GetEditableImage(string blockId)
     {
-        if (_variantImageCache.TryGetValue(blockId, out Image? cached))
+        if (!_variantImageCache.TryGetValue(blockId, out Image? cached))
         {
-            return cached;
-        }
-
-        string? path = TextureProvider?.Invoke(blockId);
-        Texture2D? texture = path is not null ? UiTheme.LoadTexture(path) : null;
-        Image? image = texture?.GetImage();
-        if (image is not null)
-        {
-            image = (Image)image.Duplicate();
-            if (image.IsCompressed())
+            string? path = TextureProvider?.Invoke(blockId);
+            Texture2D? texture = path is not null ? UiTheme.LoadTexture(path) : null;
+            Image? loaded = texture?.GetImage();
+            if (loaded is not null)
             {
-                image.Decompress();
+                loaded = (Image)loaded.Duplicate();
+                if (loaded.IsCompressed())
+                {
+                    loaded.Decompress();
+                }
+
+                loaded.Convert(Image.Format.Rgba8);
             }
 
-            image.Convert(Image.Format.Rgba8);
+            _variantImageCache[blockId] = loaded;
+            cached = loaded;
         }
 
-        _variantImageCache[blockId] = image;
-        return image;
+        return cached is null ? null : (Image)cached.Duplicate();
     }
 
     /// <summary>
