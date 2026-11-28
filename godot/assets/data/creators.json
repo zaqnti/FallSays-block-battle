@@ -2,11 +2,25 @@
  "sections": [
   {
    "title": "游戏设计",
-   "creators": []
+   "creators": [
+    {
+     "name": "FallSays",
+     "description": "秋言是来自浙江湖州的一名高中生，这是他在课余时间创作的小游戏。"
+    }
+   ]
   },
   {
    "title": "游戏代码",
-   "creators": []
+   "creators": [
+    {
+     "name": "DeepSeek",
+     "description": "FallSays 使用 DeepSeek-V4.1-Flash 对游戏代码进行了构筑。据 DeepSeek 官方介绍，DeepSeek-V4.1-Flash 是 DeepSeek 全新模型结构系列中尺寸最小的模型，采用 552B 参数的 MoE 与 Causal-Encoder-Decoder 非对称结构，具备原生多模态视觉理解能力，以更低成本提供更强的智能。"
+    },
+    {
+     "name": "Qwen3",
+     "description": "FallSays 本地部署 Qwen3-Embedding-0.6B 对游戏开发过程进行优化。Qwen3-Embedding 是通义千问团队推出的文本嵌入模型系列，专为文本表征、检索与排序任务设计，支持多语言和代码检索；0.6B 版本适合在本地轻量运行，用于检索开发资料与历史记录。"
+    }
+   ]
   },
   {
    "title": "创意提供",
