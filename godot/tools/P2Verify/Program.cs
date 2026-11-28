@@ -52,6 +52,7 @@ internal static class Program
         RunVictoryTests();
         RunPoleConfigTests();
         RunGoldenTraceTests();
+        RunForceTests();
         RunContactRuleOrderTests();
         RunWallContactTests();
         RunFireZoneContactTests();
@@ -2099,6 +2100,10 @@ internal static class Program
     // ------------------------------------------------------------------
     // 27. 黄金轨迹：固定阵容 + 固定随机，900 步后的状态摘要必须不变
     //     （抽接触层/运动判断前后都跑这条；任何结算顺序或数值变化都会让它失败）
+    //     2026-11-28 力机制重构：速度更新从旧弹性公式改为「先算 Δv 再加」的真改链，
+    //     整数输入逐位相同（见 RunForceTests 的严格相等断言），但黄金轨迹里存在
+    //     偏转/衰减产生的非整数速度，两种写法最多差 1 ulp，摘要由 4B0BF268AB7CD0D1
+    //     变为 1AC918BD166DB1DF；用户已拍板接受数学误差（逻辑等效、整数逐位一致）。
     // ------------------------------------------------------------------
 
     private static void RunGoldenTraceTests()
@@ -2120,8 +2125,110 @@ internal static class Program
         BattleWorld world = BuildGoldenWorld(rules);
         string digest = GoldenDigest(world, 900);
         CheckTrue(
-            digest == "4B0BF268AB7CD0D1",
+            digest == "1AC918BD166DB1DF",
             $"黄金轨迹摘要不变（实际 {digest}；接触/运动层重构后必须与原值一致）");
+    }
+
+    /// <summary>
+    /// 力（force）：碰撞 / 撞墙时双方受到的力 = 冲量 ÷ ForceScale（200）。
+    /// 标定锚点：普通方块（质量 100、速度 200）撞上静止的普通方块，双方受力大小 = 100。
+    /// 同时验证“真改计算链”与旧弹性公式数学恒等：整数输入且整除时速度逐位相同。
+    /// </summary>
+    private static void RunForceTests()
+    {
+        // ① 基准：普通方块撞静止的普通方块 → 双方受力 ±100，速度严格交换。
+        BattleWorld baseWorld = new BattleWorld();
+        BallState baseA = Square("block_1", 100, 300);
+        baseA.Vx = 200;
+        BallState baseB = Square("block_1", 148, 300);
+        baseB.Vx = 0;
+        baseWorld.Balls.Add(baseA);
+        baseWorld.Balls.Add(baseB);
+        baseWorld.Step(BattleWorld.FixedDt);
+        CheckClose(baseA.LastForceX, -100, "基准：撞方受力 -100（与自身速度变化同向）");
+        CheckClose(baseB.LastForceX, 100, "基准：被撞方受力 +100");
+        CheckClose(baseA.LastForceMagnitude, 100, "基准：撞方受力大小 = 100（标定锚点）");
+        CheckClose(baseB.LastForceMagnitude, 100, "基准：被撞方受力大小 = 100");
+        CheckTrue(baseA.Vx == 0.0 && baseB.Vx == 200.0, "基准：等质量速度交换，碰撞结果与旧公式逐位相同");
+
+        // ② 重撞轻：900 撞静止 100 → 双方受力 ±180，速度严格 160 / 360。
+        BattleWorld massWorld = new BattleWorld();
+        BallState heavy = Square("block_1", 100, 300, mass: 900);
+        heavy.Vx = 200;
+        BallState light = Square("block_1", 148, 300, mass: 100);
+        light.Vx = 0;
+        massWorld.Balls.Add(heavy);
+        massWorld.Balls.Add(light);
+        massWorld.Step(BattleWorld.FixedDt);
+        CheckClose(heavy.LastForceX, -180, "重撞轻：重方块受力 -180（质量大受力更大）");
+        CheckClose(light.LastForceX, 180, "重撞轻：轻方块受力 +180（双方等大反向）");
+        CheckTrue(heavy.Vx == 160.0 && light.Vx == 360.0, "重撞轻：速度 160/360 与旧公式逐位相同");
+
+        // ③ 快撞：速度 300 撞静止 → 双方受力 ±150（速度大受力更大）。
+        BattleWorld fastWorld = new BattleWorld();
+        BallState fast = Square("block_1", 100, 300);
+        fast.Vx = 300;
+        BallState still = Square("block_1", 148, 300);
+        still.Vx = 0;
+        fastWorld.Balls.Add(fast);
+        fastWorld.Balls.Add(still);
+        fastWorld.Step(BattleWorld.FixedDt);
+        CheckClose(fast.LastForceX, -150, "快撞：速度 300 的撞方受力 -150");
+        CheckClose(still.LastForceX, 150, "快撞：被撞方受力 +150");
+
+        // ④ 对撞：200 撞 -200 → 相对速度最大，双方受力大小 200。
+        BattleWorld headWorld = new BattleWorld();
+        BallState headA = Square("block_1", 100, 300);
+        headA.Vx = 200;
+        BallState headB = Square("block_1", 148, 300);
+        headB.Vx = -200;
+        headWorld.Balls.Add(headA);
+        headWorld.Balls.Add(headB);
+        headWorld.Step(BattleWorld.FixedDt);
+        CheckClose(headA.LastForceMagnitude, 200, "对撞：双方受力大小 200");
+        CheckTrue(Math.Abs(headA.LastForceX + headB.LastForceX) < 1e-9, "对撞：双方受力等大反向");
+
+        // ⑤ 追尾：200 追 150 → 相对速度小，双方受力大小 25。
+        BattleWorld chaseWorld = new BattleWorld();
+        BallState chaser = Square("block_1", 100, 300);
+        chaser.Vx = 200;
+        BallState chased = Square("block_1", 148, 300);
+        chased.Vx = 150;
+        chaseWorld.Balls.Add(chaser);
+        chaseWorld.Balls.Add(chased);
+        chaseWorld.Step(BattleWorld.FixedDt);
+        CheckClose(chaser.LastForceMagnitude, 25, "追尾：双方受力大小 25");
+        CheckTrue(chaser.Vx == 150.0 && chased.Vx == 200.0, "追尾：速度 150/200 与旧公式逐位相同");
+
+        // ⑥ 撞墙：普通方块以 200 撞左墙 → 墙给方块的力 = 200（Δv = -2v），方向 +x 往场内。
+        BattleWorld wallWorld = new BattleWorld();
+        BallState wallBall = Square("block_1", 16.5, 300);
+        wallBall.Vx = -200;
+        wallBall.Vy = 60;
+        wallWorld.Balls.Add(wallBall);
+        wallWorld.Step(BattleWorld.FixedDt);
+        CheckClose(wallBall.LastForceX, 200, "撞墙：速度 200 的普通方块撞墙受力 200（+x 往场内推）");
+        CheckClose(wallBall.LastForceY, 0, "撞墙：未撞上下墙时 y 方向不受力");
+
+        // ⑦ 每步清零：无接触的下一物理步，受力记录回到 0。
+        baseWorld.Step(BattleWorld.FixedDt);
+        CheckTrue(baseA.LastForceX == 0.0 && baseA.LastForceY == 0.0, "每步清零：不再接触后受力回到 0（A）");
+        CheckTrue(baseB.LastForceX == 0.0 && baseB.LastForceY == 0.0, "每步清零：不再接触后受力回到 0（B）");
+
+        // ⑧ 圆碰：斜撞，力沿圆心连线方向，双方大小相等、分量相反。
+        BattleWorld circleWorld = new BattleWorld();
+        BallState circA = Circle("block_1", 100, 290);
+        circA.Vx = 120;
+        circA.Vy = 60;
+        BallState circB = Circle("block_1", 140, 310);
+        circB.Vx = 0;
+        circB.Vy = 0;
+        circleWorld.Balls.Add(circA);
+        circleWorld.Balls.Add(circB);
+        circleWorld.Step(BattleWorld.FixedDt);
+        CheckClose(circA.LastForceMagnitude, circB.LastForceMagnitude, "圆碰：双方受力大小相等");
+        CheckClose(circA.LastForceX + circB.LastForceX, 0, "圆碰：双方受力 x 分量相反");
+        CheckClose(circA.LastForceY + circB.LastForceY, 0, "圆碰：双方受力 y 分量相反");
     }
 
     /// <summary>

@@ -338,6 +338,13 @@ public sealed class BattleWorld
         // 界面层要读本步掉血事件；先清掉上一步的（默认关闭时这个列表始终为空）。
         DamageEvents.Clear();
 
+        // 每个物理步开始清零受力记录：LastForce 只反映本步最近一次碰撞 / 撞墙的力。
+        foreach (BallState ball in Balls)
+        {
+            ball.LastForceX = 0.0;
+            ball.LastForceY = 0.0;
+        }
+
         // 1. 逐方块：状态计时（等待技能 / 冰冻 / 冰-减速 / 充能加成 / 烧伤）→ 移动 + 撞墙。
         foreach (var ball in Balls)
         {

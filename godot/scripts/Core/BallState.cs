@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -50,6 +51,18 @@ public sealed class BallState
 
     /// <summary>垂直速度（像素/秒）。</summary>
     public double Vy { get; set; }
+
+    /// <summary>
+    /// 最近一次碰撞 / 撞墙受到的力（标定量：冲量 ÷ ContactSystem.ForceScale）的 x 分量。
+    /// 双方同时受力、等大反向；每个物理步开始时清零，只反映本步最近一次接触。
+    /// </summary>
+    public double LastForceX { get; set; }
+
+    /// <summary>最近一次碰撞 / 撞墙受到的力（标定量）的 y 分量。</summary>
+    public double LastForceY { get; set; }
+
+    /// <summary>最近一次受到的力的大小（标定量）；技能/描述读取用。</summary>
+    public double LastForceMagnitude => Math.Sqrt(LastForceX * LastForceX + LastForceY * LastForceY);
 
     /// <summary>图鉴里的速度（像素/秒）：速度回归的目标值。</summary>
     public double CruisingSpeed { get; set; }

@@ -88,8 +88,10 @@ public interface IMotionPolicy
 }
 
 /// <summary>
-/// 标准碰撞运动：完全复刻旧版 <c>ResolveSquareSquare</c> / <c>ResolveCircleCircle</c> 的写法，
-/// 连浮点运算顺序都不改，保证同一种子下轨迹逐位相同。
+/// 标准碰撞运动：碰撞 → 施加力（双方同时受力、等大反向）→ 速度因力而变化。
+/// 速度更新写成分步形式（新速度 = 原速度 + 速度变化，速度变化 = 冲量 ÷ 质量），
+/// 与旧版弹性公式数学恒等；整数输入且整除时逐位相同。力的标定见
+/// <see cref="ContactSystem.ForceScale"/>。
 /// </summary>
 public sealed class StandardCollisionPolicy : IMotionPolicy
 {
@@ -137,8 +139,22 @@ public sealed class StandardCollisionPolicy : IMotionPolicy
 
             double va = a.Vx;
             double vb = b.Vx;
-            a.Vx = ((massA - massB) * va + 2.0 * massB * vb) / (massA + massB);
-            b.Vx = ((massB - massA) * vb + 2.0 * massA * va) / (massA + massB);
+            double massSum = massA + massB;
+
+            // 碰撞 → 施加力（第三定律：双方同时受力、等大反向）。
+            // A 的速度变化 = 冲量 ÷ 质量 = 2·mB·(vB−vA)/(mA+mB)，
+            // 与旧弹性公式数学恒等：va + Δv = ((mA−mB)·va + 2·mB·vb)/(mA+mB)。
+            // 整数输入且整除时两次计算逐位相同；非整除最多差一个浮点位。
+            double deltaVa = 2.0 * massB * (vb - va) / massSum;
+            double deltaVb = 2.0 * massA * (va - vb) / massSum;
+
+            // 运动状态因为这个力而变化。
+            a.Vx = va + deltaVa;
+            b.Vx = vb + deltaVb;
+
+            // 记录双方受到的力（标定量 = 冲量 ÷ ForceScale；正 = 向 +x 推，双方等大反向）。
+            a.LastForceX = deltaVa * massA / ContactSystem.ForceScale;
+            b.LastForceX = deltaVb * massB / ContactSystem.ForceScale;
         }
         else
         {
@@ -156,8 +172,15 @@ public sealed class StandardCollisionPolicy : IMotionPolicy
 
             double va = a.Vy;
             double vb = b.Vy;
-            a.Vy = ((massA - massB) * va + 2.0 * massB * vb) / (massA + massB);
-            b.Vy = ((massB - massA) * vb + 2.0 * massA * va) / (massA + massB);
+            double massSum = massA + massB;
+
+            // 同上（y 轴）：碰撞 → 施加力 → 速度因力而变化。
+            double deltaVa = 2.0 * massB * (vb - va) / massSum;
+            double deltaVb = 2.0 * massA * (va - vb) / massSum;
+            a.Vy = va + deltaVa;
+            b.Vy = vb + deltaVb;
+            a.LastForceY = deltaVa * massA / ContactSystem.ForceScale;
+            b.LastForceY = deltaVb * massB / ContactSystem.ForceScale;
         }
     }
 
@@ -177,13 +200,25 @@ public sealed class StandardCollisionPolicy : IMotionPolicy
         double massB = b.Mass;
         double aNormal = a.Vx * nx + a.Vy * ny;
         double bNormal = b.Vx * nx + b.Vy * ny;
-        double aNormalNew = ((massA - massB) * aNormal + 2.0 * massB * bNormal) / (massA + massB);
-        double bNormalNew = ((massB - massA) * bNormal + 2.0 * massA * aNormal) / (massA + massB);
+        double massSum = massA + massB;
 
-        a.Vx += (aNormalNew - aNormal) * nx;
-        a.Vy += (aNormalNew - aNormal) * ny;
-        b.Vx += (bNormalNew - bNormal) * nx;
-        b.Vy += (bNormalNew - bNormal) * ny;
+        // 碰撞 → 施加力：法向速度变化 = 冲量 ÷ 质量，与旧弹性公式数学恒等。
+        double deltaANormal = 2.0 * massB * (bNormal - aNormal) / massSum;
+        double deltaBNormal = 2.0 * massA * (aNormal - bNormal) / massSum;
+
+        // 运动状态因为这个力而变化（力沿圆心连线方向）。
+        a.Vx += deltaANormal * nx;
+        a.Vy += deltaANormal * ny;
+        b.Vx += deltaBNormal * nx;
+        b.Vy += deltaBNormal * ny;
+
+        // 记录双方受到的力（标定量；双方等大反向、方向沿法线）。
+        double forceA = deltaANormal * massA / ContactSystem.ForceScale;
+        double forceB = deltaBNormal * massB / ContactSystem.ForceScale;
+        a.LastForceX = forceA * nx;
+        a.LastForceY = forceA * ny;
+        b.LastForceX = forceB * nx;
+        b.LastForceY = forceB * ny;
     }
 }
 
@@ -192,6 +227,13 @@ public sealed class StandardCollisionPolicy : IMotionPolicy
 /// </summary>
 public static class ContactSystem
 {
+    /// <summary>
+    /// 力的标定常数：力（标定量）= 冲量 ÷ ForceScale。
+    /// 取普通方块的巡航速度 200，使「质量 100、速度 200 的普通方块撞上静止的
+    /// 普通方块时，双方受到的力的大小 = 100」。力只是碰撞的读数，不参与速度计算。
+    /// </summary>
+    public const double ForceScale = 200.0;
+
     public static ContactEvent Detect(BallState a, BallState b)
     {
         var contact = new ContactEvent

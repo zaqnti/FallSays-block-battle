@@ -67,32 +67,43 @@ public interface IWallMotionPolicy
 /// </summary>
 public sealed class StandardWallBouncePolicy : IWallMotionPolicy
 {
-    /// <summary>钉位置 + 速度取反（按墙的轴向处理）。</summary>
+    /// <summary>钉位置 + 速度取反（按墙的轴向处理）；同时记录墙施加的力。</summary>
     public void Apply(BallState ball, in WallContactEvent contact)
     {
         WallSide sides = contact.Sides;
         RectF area = contact.Area;
+        double mass = ball.Mass;
 
         if ((sides & WallSide.Left) != 0)
         {
             ball.X = area.Left;
-            ball.Vx = -ball.Vx;
+            double vx = ball.Vx;
+            ball.Vx = -vx;
+            // 墙施加的力：速度变化 = −2·vx → 冲量 = −2·m·vx → 力 = 冲量 ÷ ForceScale。
+            // 撞左墙时 vx < 0，力为正（+x，把方块往场内侧推）；墙视为无限质量、固定不动。
+            ball.LastForceX = -2.0 * mass * vx / ContactSystem.ForceScale;
         }
         else if ((sides & WallSide.Right) != 0)
         {
             ball.X = area.Right - ball.HitboxWidth;
-            ball.Vx = -ball.Vx;
+            double vx = ball.Vx;
+            ball.Vx = -vx;
+            ball.LastForceX = -2.0 * mass * vx / ContactSystem.ForceScale;
         }
 
         if ((sides & WallSide.Top) != 0)
         {
             ball.Y = area.Top;
-            ball.Vy = -ball.Vy;
+            double vy = ball.Vy;
+            ball.Vy = -vy;
+            ball.LastForceY = -2.0 * mass * vy / ContactSystem.ForceScale;
         }
         else if ((sides & WallSide.Bottom) != 0)
         {
             ball.Y = area.Bottom - ball.HitboxHeight;
-            ball.Vy = -ball.Vy;
+            double vy = ball.Vy;
+            ball.Vy = -vy;
+            ball.LastForceY = -2.0 * mass * vy / ContactSystem.ForceScale;
         }
     }
 }
