@@ -51,7 +51,7 @@
 
 ## 4 代码铁律（违反就会出事）
 
-1. 改完必须过技术门槛：`dotnet build godot\BallGame.csproj` 0 错误，再跑 `runtime\python.exe tools\验收.py` 四步（P2 规则断言 → 构建 → 无头自测 → 赌斗场演示）全通过。四步只覆盖 L0–L2 技术检查，不等于完成；玩家可见改动必须按 `开发流程设计.md` 的 G2 走完玩家流程，并留下 L3/L4 证据，未走完只能写“待验收”。
+1. 改完必须过技术门槛：`dotnet build godot\BallGame.csproj` 0 错误，再跑 `runtime\python.exe tools\验收.py` 四步（P2 规则断言 → 构建 → 无头自测 → 赌斗场演示）全通过。四步只覆盖 L0–L2 技术检查，不等于完成；玩家可见改动必须按 `开发流程设计.md` 的 G2 走完玩家流程，并留下 L3/L4 证据，未走完只能写“待验收”。未覆盖 / 待验收 / `CHECK_LOG` 的“未检查”内容必须登记到 `待完成任务.md` 或 `BUGS.md` 并写编号，不允许只留在日志或对话里。
 2. 技能/特殊效果必须**字段驱动**：C# 用 `BallState.HasSkill` / `HasEffect` 判定，参数读 `BattleRules.Skills` / `BattleRules.Effects`（由 `BattleRulesFactory` 从 `config.json` 构建）；禁止按方块 id 写死分支。内置技能在 `BattleRules.BuiltinSkillIds` 登记；通用技能写在 `godot/assets/data/技能配置.txt`，按格式写齐 `触发条件` / `效果` / 可选 `特殊效果` 就能被 `SkillEngine` 调用，技能名本身不需要写代码。新增**触发条件 / 效果 / 特殊效果类型**必须先在 `SkillEngine` / `StatusSystem` 实现并登记，否则启动报中文错。
 3. 每个状态、每个主动技能都必须写 `polarity`（`bad` / `good` / `delay`），漏写或拼错启动即报中文错（缺省按 `bad` 处理）。
 4. 唯一入口：掉血走 `DamageSystem.ApplyDamageToBall`；建/删绳子走 `RopeSystem.CreateRope` / `RemoveRope`；改阵营走 `PoleSystem.ApplyTeamToElectrodePair` / `RopeSystem.SetTeam`；充能球走 `ChargeSystem`；电球走 `ElectricBallSystem`；地面火焰区走 `FireZoneSystem`；日志走 `GameLog.Write`。不要在各处重写一份。
