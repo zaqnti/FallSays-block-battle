@@ -33,8 +33,8 @@ public partial class ArenaScreen : Control
     public event Action? EntryRequested;
     public event Action? DemoFinished;
 
-    /// <summary>按 ESC 退出游戏（Python 原版在赌斗场对战/押注阶段按 ESC 会直接退出）。</summary>
-    public event Action? QuitRequested;
+    /// <summary>确认中途退出，或结算后按 ESC：回到游戏主界面（不再直接关闭游戏）。</summary>
+    public event Action? ExitRequested;
 
     /// <summary>自动演示（验收用）：自动押注、加速战斗、自动推进三场。</summary>
     public bool AutoPlay { get; set; }
@@ -67,6 +67,9 @@ public partial class ArenaScreen : Control
     private string? _selectedSide;
     private int _accumulated;
     private readonly List<string?> _roundWinners = new();
+    private readonly List<string?> _roundBets = new();
+    private int _leftLossStreak;
+    private int _rightLossStreak;
     private double _betTimeLeft = DefaultBetSeconds;
     private double _betLimit = DefaultBetSeconds;
     private double _roundTimer;
@@ -79,22 +82,32 @@ public partial class ArenaScreen : Control
     private readonly FloatingNumberLayer _numbers = new();
     private readonly SidebarScroll _sidebar = new();
 
+    private bool _exitDialogOpen;
+    private bool _exitDialogWasPaused;
+
     private Rect2 _backRect;
     private Rect2 _pauseRect;
+    private Rect2 _exitRect;
     private Rect2 _restartRect;
     private Rect2 _betARect;
     private Rect2 _betBRect;
     private Rect2 _startFightRect;
+    private Rect2 _exitDialogRect;
+    private Rect2 _exitCancelRect;
+    private Rect2 _exitConfirmRect;
 
     private enum HoverTarget
     {
         None,
         Back,
         Pause,
+        Exit,
         Restart,
         BetA,
         BetB,
         StartFight,
+        ExitCancel,
+        ExitConfirm,
     }
 
     private HoverTarget _hover;
@@ -132,10 +145,16 @@ public partial class ArenaScreen : Control
     {
         _backRect = new Rect2(16, 616, 96, 44);
         _pauseRect = new Rect2(124, 616, 96, 44);
+        _exitRect = new Rect2(228, 616, 84, 44);
         _restartRect = new Rect2(315, 616, 170, 44);
         _betARect = new Rect2(50, 780 - 32, 220, 64);
         _betBRect = new Rect2(800 - 50 - 220, 780 - 32, 220, 64);
         _startFightRect = new Rect2(400 - 130, 300 - 40, 260, 80);
+
+        // 退出确认框：在 800 宽的主界面区域居中（战场 + 面板），不压住右侧名单栏的视觉重心。
+        _exitDialogRect = new Rect2(160, 310, 480, 280);
+        _exitCancelRect = new Rect2(230, 470, 140, 50);
+        _exitConfirmRect = new Rect2(430, 470, 140, 50);
     }
 
     private string? ResolveTexture(string id)
@@ -158,8 +177,13 @@ public partial class ArenaScreen : Control
         _round = 1;
         _accumulated = 0;
         _roundWinners.Clear();
+        _roundBets.Clear();
+        _leftLossStreak = 0;
+        _rightLossStreak = 0;
         _protectionApplied = false;
         _settlementText = "";
+        _exitDialogOpen = false;
+        _exitDialogWasPaused = false;
         _runSeed = Seed ?? Random.Shared.Next();
         GameLog.Write($"[赌斗场] 开始：随机种子 {_runSeed}");
         StartRound();
@@ -193,9 +217,38 @@ public partial class ArenaScreen : Control
         int roundSeed = unchecked(_runSeed + (_round - 1) * 1009);
         BattleWorld world = _session.CreateWorld(roundSeed);
         var random = new System.Random(roundSeed);
-        // 每场随机预算不同，按价格把预算花完（第 3 场可能买到靶子），两侧各自在 30% 区域内摆开。
-        ArenaSideLayout left = _session.RollArenaSide(random, _round - 1, leftSide: true);
-        ArenaSideLayout right = _session.RollArenaSide(random, _round - 1, leftSide: false);
+        int roundIndex = _round - 1;
+
+        // 先按价格预算各挑一套普通阵容；靶子不占价格，是否额外生成由彩蛋规则单独决定。
+        List<string> leftPicked = _session.PickArenaLineup(random, roundIndex, out _, out _);
+        List<string> rightPicked = _session.PickArenaLineup(random, roundIndex, out _, out _);
+
+        // 连败按“每场实际胜方”统计：A 输 = B 胜，B 输 = A 胜；平局会打断连败。
+        int leftLosses = _roundWinners.Count(winner => winner == "B");
+        int rightLosses = _roundWinners.Count(winner => winner == "A");
+        var targets = _session.RollArenaTargets(
+            random,
+            roundIndex,
+            leftPicked,
+            rightPicked,
+            leftLosses,
+            rightLosses,
+            _leftLossStreak,
+            _rightLossStreak);
+
+        // 连败彩蛋命中后清零，需要重新连输 3 场才会再次累计概率。
+        if (targets.LeftStreak)
+        {
+            _leftLossStreak = 0;
+        }
+
+        if (targets.RightStreak)
+        {
+            _rightLossStreak = 0;
+        }
+
+        ArenaSideLayout left = _session.BuildArenaLayout(random, true, leftPicked, targets.Left ? 1 : 0);
+        ArenaSideLayout right = _session.BuildArenaLayout(random, false, rightPicked, targets.Right ? 1 : 0);
         List<BallState> leftBalls = SpawnArenaSide(world, left, "A", "A方");
         List<BallState> rightBalls = SpawnArenaSide(world, right, "B", "B方");
         CreateArenaRopes(world, left, leftBalls);
@@ -302,6 +355,25 @@ public partial class ArenaScreen : Control
 
         string? winner = DetermineWinner(_world);
         _roundWinners.Add(winner);
+        _roundBets.Add(_selectedSide);
+
+        // 连败计数：赢/输会重置或累加；平局两边都清零（平局不算“输了”）。
+        if (winner == "A")
+        {
+            _leftLossStreak = 0;
+            _rightLossStreak++;
+        }
+        else if (winner == "B")
+        {
+            _rightLossStreak = 0;
+            _leftLossStreak++;
+        }
+        else
+        {
+            _leftLossStreak = 0;
+            _rightLossStreak = 0;
+        }
+
         if (_selectedSide is not null && winner is not null && winner == _selectedSide)
         {
             _accumulated += BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
@@ -364,7 +436,7 @@ public partial class ArenaScreen : Control
         StartRound();
     }
 
-    private void FinishArena()
+    private void FinishArena(bool exitedEarly = false)
     {
         _phase = Phase.Finished;
         int coinsBefore = _session.Coins;
@@ -419,15 +491,94 @@ public partial class ArenaScreen : Control
             _settlementText += "（金币文件保存失败）";
         }
 
-        GameLog.Write($"[赌斗场] 三场结算：累计 {delta:+0;-0;0} 金币，金币 {coinsBefore} → {balance}" + (_protectionApplied ? "（初级保护生效）" : ""));
+        if (exitedEarly)
+        {
+            GameLog.Write($"[赌斗场] 中途退出：已参与场次全部按押错结算，累计 {delta:+0;-0;0} 金币，金币 {coinsBefore} → {balance}" + (_protectionApplied ? "（初级保护生效）" : ""));
+        }
+        else
+        {
+            GameLog.Write($"[赌斗场] 三场结算：累计 {delta:+0;-0;0} 金币，金币 {coinsBefore} → {balance}" + (_protectionApplied ? "（初级保护生效）" : ""));
+        }
+
         _phaseElapsed = 0;
         QueueRedraw();
 
-        if (AutoPlay)
+        if (AutoPlay && !exitedEarly)
         {
             GD.Print($"[ARENA] 自动演示完成：3 场累计 {delta:+0;-0;0} 金币，当前金币 {balance}");
             DemoFinished?.Invoke();
         }
+    }
+
+    /// <summary>当前场次的押注筹码（与面板显示、EndRound 结算使用同一口径）。</summary>
+    private int CurrentBet => BetCoins[Math.Clamp(_round - 1, 0, BetCoins.Length - 1)];
+
+    /// <summary>打开退出确认框：暂停当前阶段（押注倒计时、战斗、场间等待都冻结）。</summary>
+    private void OpenExitDialog()
+    {
+        if (_exitDialogOpen || _phase == Phase.Finished)
+        {
+            return;
+        }
+
+        _exitDialogOpen = true;
+        _exitDialogWasPaused = _paused;
+        _paused = true;
+        _hover = HoverTarget.None;
+        QueueRedraw();
+    }
+
+    /// <summary>关闭退出确认框；取消时恢复打开前的暂停状态。</summary>
+    private void CloseExitDialog(bool restorePause)
+    {
+        _exitDialogOpen = false;
+        if (restorePause)
+        {
+            _paused = _exitDialogWasPaused;
+        }
+
+        UpdateHover();
+        QueueRedraw();
+    }
+
+    /// <summary>
+    /// 确认退出：把已经参与过的场次全部改判为押错（之前赢的也翻成输），
+    /// 押注阶段当前场即使未选边也按押错扣；战斗阶段只有已选边才扣；仍走 FinishArena 的初级保护。
+    /// </summary>
+    private void ExitArena()
+    {
+        if (!_exitDialogOpen)
+        {
+            return;
+        }
+
+        // 退出确认后不再恢复暂停，直接结算并离开。
+        CloseExitDialog(restorePause: false);
+
+        int penalty = 0;
+        for (int i = 0; i < _roundBets.Count; i++)
+        {
+            if (_roundBets[i] is not null)
+            {
+                penalty += BetCoins[Math.Clamp(i, 0, BetCoins.Length - 1)];
+            }
+        }
+
+        // 当前场：押注阶段即使还没选边，用户也拍板“这一场判定押错”；
+        // 战斗阶段只有已经选过边才扣（未选边本来就没下注）。
+        if (_phase == Phase.PreBattle)
+        {
+            penalty += CurrentBet;
+        }
+        else if (_phase == Phase.Battle && _selectedSide is not null)
+        {
+            penalty += CurrentBet;
+        }
+
+        // 旧累计值作废：退出时所有已参与场次都按失败重算，不能保留之前赢的奖金。
+        _accumulated = -penalty;
+        FinishArena(exitedEarly: true);
+        ExitRequested?.Invoke();
     }
 
     // ------------------------------------------------------------------
@@ -436,6 +587,17 @@ public partial class ArenaScreen : Control
 
     public override void _Process(double delta)
     {
+        // 退出确认框打开时冻结所有阶段计时（押注红线、战斗、场间等待），只刷新画面。
+        if (_exitDialogOpen)
+        {
+            _view.AnimationPaused = true;
+            UpdateHover();
+            _view.Refresh();
+            _overlay.Refresh();
+            QueueRedraw();
+            return;
+        }
+
         switch (_phase)
         {
             case Phase.PreBattle:
@@ -522,6 +684,23 @@ public partial class ArenaScreen : Control
     {
         Vector2 mouse = GetLocalMousePosition();
         HoverTarget hover = HoverTarget.None;
+
+        // 模态框打开时，只允许悬停「取消」「退出」，背后的按钮全部失效。
+        if (_exitDialogOpen)
+        {
+            if (_exitCancelRect.HasPoint(mouse))
+            {
+                hover = HoverTarget.ExitCancel;
+            }
+            else if (_exitConfirmRect.HasPoint(mouse))
+            {
+                hover = HoverTarget.ExitConfirm;
+            }
+
+            _hover = hover;
+            return;
+        }
+
         switch (_phase)
         {
             case Phase.Finished:
@@ -536,7 +715,11 @@ public partial class ArenaScreen : Control
 
                 break;
             default:
-                if (_pauseRect.HasPoint(mouse) && _phase == Phase.Battle)
+                if (_phase != Phase.Finished && _exitRect.HasPoint(mouse))
+                {
+                    hover = HoverTarget.Exit;
+                }
+                else if (_pauseRect.HasPoint(mouse) && _phase == Phase.Battle)
                 {
                     hover = HoverTarget.Pause;
                 }
@@ -561,6 +744,29 @@ public partial class ArenaScreen : Control
 
     public override void _GuiInput(InputEvent @event)
     {
+        // 退出确认框是模态的：点击只处理框内两个按钮，点框外/侧边栏都不响应。
+        if (_exitDialogOpen)
+        {
+            if (@event is not InputEventMouseButton dialogButton
+                || dialogButton.ButtonIndex != MouseButton.Left
+                || !dialogButton.Pressed)
+            {
+                return;
+            }
+
+            Vector2 dialogPoint = dialogButton.Position;
+            if (_exitCancelRect.HasPoint(dialogPoint))
+            {
+                CloseExitDialog(restorePause: true);
+            }
+            else if (_exitConfirmRect.HasPoint(dialogPoint))
+            {
+                ExitArena();
+            }
+
+            return;
+        }
+
         // 侧边栏滚轮滚动 + 按住滚动条拖动（三屏共用的逻辑在 SidebarScroll 里）
         if (_sidebar.HandleInput(@event))
         {
@@ -587,6 +793,13 @@ public partial class ArenaScreen : Control
                 }
 
                 return;
+        }
+
+        // 中途退出：任意未结束阶段都可以点，先暂停再弹确认框。
+        if (_exitRect.HasPoint(point))
+        {
+            OpenExitDialog();
+            return;
         }
 
         if (_phase == Phase.PreBattle)
@@ -694,11 +907,17 @@ public partial class ArenaScreen : Control
             DrawRect(new Rect2(0, 600, 800 * ratio, 8), UiTheme.BetLineColor);
         }
 
-        // 返回 / 暂停 / 重开
+        // 返回 / 暂停 / 重开 / 中途退出
         bool finished = _phase == Phase.Finished;
         UiTheme.DrawButton(this, _backRect, "返回", UiTheme.ArenaBackButton, _hover == HoverTarget.Back, enabled: finished);
         // 暂停只在真正开打后可用：押注阶段红线必须继续走（与 Python 原版一致，BUG-02）。
         UiTheme.DrawButton(this, _pauseRect, _paused ? "继续" : "暂停", UiTheme.PauseButton, _hover == HoverTarget.Pause, enabled: _phase == Phase.Battle, active: _paused);
+        if (!finished)
+        {
+            // 中途退出按钮：结算阶段不再显示（此时只能“返回”或“再来一次”）。
+            UiTheme.DrawButton(this, _exitRect, "退出", UiTheme.ResetButton, _hover == HoverTarget.Exit, enabled: !_exitDialogOpen);
+        }
+
         if (finished)
         {
             UiTheme.DrawButton(this, _restartRect, "再来一次", UiTheme.RecordButton, _hover == HoverTarget.Restart);
@@ -720,6 +939,19 @@ public partial class ArenaScreen : Control
         else if (_phase == Phase.Battle)
         {
             UiTheme.DrawText(this, $"第{_round}/{RoundCount}场", 30, Color.Color8(70, 55, 95), 400, 704, centered: true);
+        }
+
+        // 本场押注方：押注/战斗/场间结果阶段固定显示，避免玩家忘记自己押了哪边。
+        if (!finished)
+        {
+            string betSideText = _selectedSide switch
+            {
+                "A" => "本场押注：A队",
+                "B" => "本场押注：B队",
+                _ => "本场押注：未选择",
+            };
+            Color betSideColor = _selectedSide is null ? Color.Color8(120, 110, 130) : UiTheme.TeamColor(_selectedSide);
+            UiTheme.DrawText(this, betSideText, 20, betSideColor, 400, 682, centered: true);
         }
 
         // 押注阶段：筹码与两家按钮
@@ -770,27 +1002,29 @@ public partial class ArenaScreen : Control
             UiTheme.DrawText(this, nextHint, 20, Color.Color8(110, 100, 125), 400, 800, centered: true);
         }
 
-        // 三场结算
+        // 三场结算：只显示玩家自己的输赢场数（不展示 A/B 方谁赢、也不显示平局数量）。
         if (_phase == Phase.Finished)
         {
-            // 统计要按“每场实际胜方”算（A/B/平局各几场），不能用最后一场押哪边去套全部三场（BUG-07）。
-            int winsA = _roundWinners.Count(winner => winner == "A");
-            int winsB = _roundWinners.Count(winner => winner == "B");
-            int draws = _roundWinners.Count(winner => winner is null);
-            string summary;
-            if (winsA == winsB)
+            int playerWins = 0;
+            int playerLosses = 0;
+            for (int i = 0; i < _roundWinners.Count && i < _roundBets.Count; i++)
             {
-                summary = "赌斗结果：平局";
-            }
-            else if (winsA > winsB)
-            {
-                summary = $"赌斗结果：A方 {winsA} 胜 {winsB} 负 {draws} 平";
-            }
-            else
-            {
-                summary = $"赌斗结果：B方 {winsB} 胜 {winsA} 负 {draws} 平";
+                if (_roundBets[i] is null || _roundWinners[i] is null)
+                {
+                    continue;
+                }
+
+                if (_roundBets[i] == _roundWinners[i])
+                {
+                    playerWins++;
+                }
+                else
+                {
+                    playerLosses++;
+                }
             }
 
+            string summary = $"你的战绩：{playerWins} 胜 {playerLosses} 负";
             UiTheme.DrawText(this, summary, 24, Color.Color8(60, 60, 60), 400, 704, centered: true);
 
             // 结算明细（+X / -X / 0，初级保护两种口径，保存失败后缀）——由 FinishArena 生成，界面只负责显示。
@@ -817,6 +1051,13 @@ public partial class ArenaScreen : Control
         }
 
         _numbers.Draw(overlay);
+
+        // 退出确认框是模态的：画完飘字后立刻画遮罩和对话框，并挡住后面的胜利大字/开始按钮。
+        if (_exitDialogOpen)
+        {
+            DrawExitDialog(overlay);
+            return;
+        }
 
         // 本场分出胜负后，在战场中央显示“xx 胜利了！”/“平局”大字（原版普通对局和赌斗场都显示）；
         // 赌斗场在 RoundResult / Finished 阶段继续留着上一场的画面和文字。
@@ -862,6 +1103,17 @@ public partial class ArenaScreen : Control
         UiTheme.DrawTextInRect(overlay, "开始对赌", UiTheme.StartFightButton.FontSize, UiTheme.StartFightButton.Text, _startFightRect);
     }
 
+    /// <summary>画退出确认框：全屏遮罩 + 居中对话框 + 取消/退出两个按钮。</summary>
+    private void DrawExitDialog(DrawOverlay overlay)
+    {
+        overlay.DrawRect(new Rect2(0, 0, (float)GameSession.WindowWidth, (float)GameSession.WindowHeight), new Color(0, 0, 0, 0.45f));
+        UiTheme.DrawRoundedRect(overlay, _exitDialogRect, Colors.White, Color.Color8(150, 90, 90), 2, 16);
+        UiTheme.DrawText(overlay, "退出会失去你的押金", 26, Color.Color8(180, 40, 40), 400, 382, centered: true);
+        UiTheme.DrawText(overlay, "已参与的场次会全部按押错结算", 18, Color.Color8(90, 80, 95), 400, 420, centered: true);
+        UiTheme.DrawButton(overlay, _exitCancelRect, "取消", UiTheme.GrayButton, _hover == HoverTarget.ExitCancel);
+        UiTheme.DrawButton(overlay, _exitConfirmRect, "退出", UiTheme.ResetButton, _hover == HoverTarget.ExitConfirm);
+    }
+
     public override void _UnhandledKeyInput(InputEvent @event)
     {
         if (@event is not InputEventKey key || !key.Pressed || key.Keycode != Key.Escape)
@@ -869,7 +1121,19 @@ public partial class ArenaScreen : Control
             return;
         }
 
-        // 对战 / 押注 / 结算画面按 ESC：和原版一样直接退出游戏（不结算）。
-        QuitRequested?.Invoke();
+        // 对话框打开时 ESC = 取消；结算后 ESC 直接回主界面；其余阶段 ESC 弹押金确认框。
+        if (_exitDialogOpen)
+        {
+            CloseExitDialog(restorePause: true);
+            return;
+        }
+
+        if (_phase == Phase.Finished)
+        {
+            ExitRequested?.Invoke();
+            return;
+        }
+
+        OpenExitDialog();
     }
 }

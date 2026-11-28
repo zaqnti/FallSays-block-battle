@@ -365,8 +365,8 @@ public partial class Main : Node2D
         arena.Setup(_session);
         // 结算后点「返回」：回到赌斗场入场页（不是主界面）。
         arena.EntryRequested += () => ShowArenaEntry(autoPlay, seed);
-        // 赌斗场对战中按 ESC：和 Python 原版一样直接退出游戏（不结算）。
-        arena.QuitRequested += QuitGame;
+        // 中途退出（或结算后按 ESC）：回游戏主界面；退出前的押金结算已在 ArenaScreen 里完成。
+        arena.ExitRequested += ShowMainMenu;
         if (autoPlay)
         {
             arena.DemoFinished += () => GetTree().Quit(0);

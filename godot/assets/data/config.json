@@ -4,7 +4,7 @@
   "generator": "手改（原 Python 导出脚本已删除）",
   "note": "本文件是 Godot 版唯一数据来源（方块/技能/效果/状态/战斗数值/赌斗场数据/日志与存档参数）；界面文字、颜色、字体、尺寸、按钮布局等 UI 设置不在本文件，写在 C# 代码里。",
   "counts": {
-   "constants": 88,
+   "constants": 93,
    "blocks": 9,
    "skills": 15,
    "effects": 4,
@@ -179,7 +179,6 @@
    "block_electrode",
    "block_positive",
    "block_negative",
-   "bazi",
    "ice_fire_song"
   ],
   "ARENA_PRICE_RANGES": [
@@ -208,6 +207,10 @@
   "ARENA_SIDE_REGION_RATIO": 0.3,
   "ARENA_SIDE_PADDING": 8,
   "ARENA_GENERATE_TRIES": 6,
+  "ARENA_TARGET_BLOCK_ID": "bazi",
+  "ARENA_TARGET_MAX_PRICE_CHANCE": 0.1,
+  "ARENA_TARGET_STREAK_CHANCE": 0.001,
+  "ARENA_TARGET_STREAK_MIN_LOSSES": 3,
   "ARENA_LONELY_POSITIVE_PRICE_FACTOR": 0.3,
   "ARENA_POLE_CONNECTION_BONUS": 25,
   "ARENA_TEAM_NAME_PREFIX": {
@@ -285,7 +288,7 @@
    "hp": 300000000,
    "attack": 0,
    "defense": 0,
-   "price": 600,
+   "price": 99999999,
    "技能": "",
    "特殊效果": "",
    "tag": "training"
