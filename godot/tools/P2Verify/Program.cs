@@ -60,6 +60,7 @@ internal static class Program
         RunElectricContactTests();
         RunBattleEventTests();
         RunSubstituteTests();
+        RunHpChangeEventTests();
 
         Console.WriteLine();
         if (_failures.Count == 0)
@@ -2999,6 +3000,91 @@ internal static class Program
             "替身增幅：只作用于替身，不回流本体");
         CheckTrue(amplifyWorld.Balls[1].Attack == 0.0 && amplifyWorld.Balls[1].Defense == 0.0,
             "替身增幅：基础值为 0 时放大后仍是 0（不凭空加数值）");
+    }
+
+    /// <summary>
+    /// 生命值变化事件（飘字数据源）规则断言：
+    /// ① 同一步 10 次伤害 = 10 条负数事件（不是净差 1 条）；
+    /// ② 回血记一条正数事件，显示值 = 实际增加量（被生命上限截断后的小值）；
+    /// ③ 满血回血、只改生命上限不记事件；
+    /// ④ 替身复活记一条正数复活事件；
+    /// ⑤ 没打开收集开关时（纯逻辑测试 / 黄金轨迹）不记任何事件。
+    /// </summary>
+    private static void RunHpChangeEventTests()
+    {
+        var context = new DamageContext
+        {
+            Kind = DamageKind.Attack,
+            Type = DamageType.Normal,
+            Source = DamageSource.Block,
+        };
+
+        // ① 同一步 10 次伤害 → 10 条事件，每条带这一次的变化值。
+        var world = new BattleWorld();
+        var target = Square("block_1", 100.0, 100.0);
+        world.Balls.Add(target);
+        world.CollectHpChangeEvents = true;
+        for (int i = 0; i < 10; i++)
+        {
+            DamageSystem.ApplyDamageToBall(world, target, 5.0, context);
+        }
+
+        CheckTrue(world.HpChangeEvents.Count == 10, "生命事件：同一步 10 次伤害 = 10 条事件");
+        CheckClose(world.HpChangeEvents.Sum(e => e.Delta), -50.0, "生命事件：10 条伤害事件合计 -50");
+        CheckTrue(world.HpChangeEvents.All(e => e.Delta < 0.0 && e.Kind == HpChangeKind.Damage),
+            "生命事件：伤害事件是负数、类型=伤害");
+
+        // ② 回血事件只记实际变化量（90/100 回 30 只加得进 10）。
+        var healWorld = new BattleWorld();
+        var healer = Square("block_1", 100.0, 100.0);
+        healer.Hp = 90.0;
+        healer.MaxHp = 100.0;
+        healWorld.Balls.Add(healer);
+        healWorld.CollectHpChangeEvents = true;
+        double healed = HpChangeSystem.Heal(healWorld, healer, 30.0);
+        CheckClose(healed, 10.0, "生命事件：回血被生命上限截断时返回实际 +10");
+        CheckTrue(healWorld.HpChangeEvents.Count == 1
+                  && healWorld.HpChangeEvents[0].Delta == 10.0
+                  && healWorld.HpChangeEvents[0].Kind == HpChangeKind.Heal,
+            "生命事件：回血记一条正数事件（+10）");
+
+        // ③ 满血回血、只改生命上限都不算“效果造成的生命值变化”。
+        HpChangeSystem.Heal(healWorld, healer, 50.0);
+        CheckTrue(healWorld.HpChangeEvents.Count == 1, "生命事件：满血回血不记事件");
+        healer.MaxHp += 50.0;
+        CheckTrue(healWorld.HpChangeEvents.Count == 1, "生命事件：只改生命上限不记事件");
+
+        // ④ 伤害大于剩余生命时，飘字值最多是结算前的生命值（不显示 9999）。
+        var overkillWorld = new BattleWorld();
+        var doomed = Square("block_1", 100.0, 100.0);
+        doomed.Hp = 7.0;
+        overkillWorld.Balls.Add(doomed);
+        overkillWorld.CollectHpChangeEvents = true;
+        DamageSystem.ApplyDamageToBall(overkillWorld, doomed, 9999.0, context);
+        CheckTrue(overkillWorld.HpChangeEvents.Count == 1
+                  && overkillWorld.HpChangeEvents[0].Delta == -7.0,
+            "生命事件：致死伤害的飘字值最多显示剩余生命（-7）");
+
+        // ⑤ 替身复活记一条正数复活事件（走真实 SubstituteSystem，不是直接改 Hp）。
+        BattleWorld subWorld = NewSubstituteWorld(out BallState owner);
+        subWorld.CollectHpChangeEvents = true;
+        owner.Hp = 0.0;
+        SubstituteSystem.TryRetire(subWorld, owner);
+        subWorld.HpChangeEvents.Clear();
+        SubstituteSystem.Update(subWorld, 30.0);
+        CheckTrue(subWorld.HpChangeEvents.Count == 1
+                  && subWorld.HpChangeEvents[0].Target == owner
+                  && subWorld.HpChangeEvents[0].Kind == HpChangeKind.Revive
+                  && subWorld.HpChangeEvents[0].Delta > 0.0,
+            "生命事件：替身复活记一条正数复活事件");
+        CheckClose(subWorld.HpChangeEvents[0].Delta, 250.0, "生命事件：复活事件变化值 = 250");
+
+        // ⑥ 默认不收集：纯逻辑测试 / 黄金轨迹不受飘字事件影响。
+        var silentWorld = new BattleWorld();
+        var silentTarget = Square("block_1", 100.0, 100.0);
+        silentWorld.Balls.Add(silentTarget);
+        DamageSystem.ApplyDamageToBall(silentWorld, silentTarget, 30.0, context);
+        CheckTrue(silentWorld.HpChangeEvents.Count == 0, "生命事件：默认关闭收集时不记事件");
     }
 
     /// <summary>造一个“冰与火之歌 + 替身规则”的最小世界，供替身测试复用。</summary>

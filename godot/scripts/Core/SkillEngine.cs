@@ -148,7 +148,7 @@ public static class SkillEngine
                     return;
                 }
 
-                targetBall.Hp = Math.Min(targetBall.MaxHp, targetBall.Hp + amount);
+                HpChangeSystem.Heal(world, targetBall, amount);
                 return;
             }
 

@@ -168,7 +168,7 @@ public partial class ArenaScreen : Control
     private void StartRound()
     {
         _world = BuildArenaWorld();
-        _world.CollectDamageEvents = true;
+        _world.CollectHpChangeEvents = true;
         _numbers.Clear();
         _view.SetWorld(_world);
         _view.Visible = true;
@@ -248,24 +248,32 @@ public partial class ArenaScreen : Control
         }
     }
 
-    /// <summary>把本步的实际掉血事件转成红字（同一步回血抵消时也不会漏）。</summary>
-    private void CollectArenaDamageFloats()
+    /// <summary>把本步的生命值变化事件转成飘字：掉血红字、回血/复活绿字，逐条显示。</summary>
+    private void CollectArenaHpChangeFloats()
     {
         if (_world is null)
         {
             return;
         }
 
-        foreach (DamageEvent damage in _world.DamageEvents)
+        foreach (HpChangeEvent change in _world.HpChangeEvents)
         {
-            double shown = Math.Min(damage.HpLost, Math.Max(0.0, damage.HpBefore));
-            if (shown > 0.0)
+            if (change.Delta < 0.0)
             {
+                double shown = -change.Delta;
                 _numbers.Add(
                     "-" + FloatingNumberLayer.FormatValue(shown),
-                    damage.Target,
+                    change.Target,
                     UiTheme.DamageTextColor,
                     shown);
+            }
+            else if (change.Delta > 0.0)
+            {
+                _numbers.Add(
+                    "+" + FloatingNumberLayer.FormatValue(change.Delta),
+                    change.Target,
+                    UiTheme.HealTextColor,
+                    change.Delta);
             }
         }
     }
@@ -468,8 +476,8 @@ public partial class ArenaScreen : Control
                     _driver.Advance(delta, speed, maxSteps, () =>
                     {
                         _world.Step(FixedDt);
-                        // 赌斗场以前只 Step，没有 HP 快照/飘字层；现在按实际掉血事件补红字。
-                        CollectArenaDamageFloats();
+                        // 赌斗场以前只 Step，没有 HP 快照/飘字层；现在按生命值变化事件补飘字。
+                        CollectArenaHpChangeFloats();
                         _roundTimer += FixedDt;
                         return _world.Victory is null && _roundTimer < RoundMaxSeconds;
                     });

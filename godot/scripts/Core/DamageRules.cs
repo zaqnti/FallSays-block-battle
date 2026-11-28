@@ -448,21 +448,6 @@ public sealed class DamageContext
     public double ExtraDamage { get; init; }
 }
 
-/// <summary>
-/// 一次实际掉血事件（只记 HpLost &gt; 0）。给界面层生成伤害飘字用：
-/// 即使同一步里又被回血抵消，界面仍能按事件显示红字。
-/// </summary>
-public sealed class DamageEvent
-{
-    public required BallState Target { get; init; }
-
-    public required double HpLost { get; init; }
-
-    public required double HpBefore { get; init; }
-
-    public DamageContext Context { get; init; } = new();
-}
-
 /// <summary>伤害结算结果：这次实际扣了多少血、是否被闪避、护盾吸收了多少。</summary>
 public sealed class DamageResult
 {
@@ -652,15 +637,10 @@ public static class DamageSystem
         DamageContext context)
     {
         DamageResult result = DamagePipeline.Resolve(world, target, damage, context);
-        if (world.CollectDamageEvents && result.HpLost > 0.0)
+        if (result.HpLost > 0.0)
         {
-            world.DamageEvents.Add(new DamageEvent
-            {
-                Target = target,
-                HpLost = result.HpLost,
-                HpBefore = result.HpBefore,
-                Context = context,
-            });
+            // 每次实际掉血都记一条生命变化事件：同一步 10 次伤害 = 10 条事件、10 个红字。
+            HpChangeSystem.RecordDamage(world, target, result.HpLost, result.HpBefore);
         }
 
         return result;

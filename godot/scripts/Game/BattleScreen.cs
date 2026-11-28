@@ -93,7 +93,7 @@ public partial class BattleScreen : Control
         _overlay.Position = Vector2.Zero;
 
         _world = _initialWorld ?? _session.CreateBattleFromRoster(_autoStart);
-        _world.CollectDamageEvents = true;
+        _world.CollectHpChangeEvents = true;
         _view.SetWorld(_world);
         if (_autoStart && _world.Victory is null)
         {
@@ -169,7 +169,7 @@ public partial class BattleScreen : Control
         _victoryLogged = false;
         _selected = null;
         _numbers.Clear();
-        world.CollectDamageEvents = true;
+        world.CollectHpChangeEvents = true;
         _sidebar.ResetAll();
         if (IsInstanceValid(_view))
         {
@@ -263,39 +263,30 @@ public partial class BattleScreen : Control
     private void SnapshotAndStep()
     {
         BattleWorld world = _world!;
-        var before = new Dictionary<BallState, double>();
-        foreach (BallState ball in world.Balls)
-        {
-            if (ball.IsAlive)
-            {
-                before[ball] = ball.Hp;
-            }
-        }
 
         world.Step(FixedDt);
         BattleRecorder.Tick(FixedDt);
 
-        // 掉血红字按“实际掉血事件”生成：同一步里先掉血、后回血净值为 0 时也不会被吞掉。
-        foreach (DamageEvent damage in world.DamageEvents)
+        // 每个生命值变化事件单独一个数字：同一步 10 次伤害 = 10 条事件 = 10 个红字；
+        // 掉血后再回血也各记各的，不会像“净差”那样互相抵消。
+        foreach (HpChangeEvent change in world.HpChangeEvents)
         {
-            double shown = Math.Min(damage.HpLost, Math.Max(0.0, damage.HpBefore));
-            if (shown > 0.0)
+            if (change.Delta < 0.0)
             {
+                double shown = -change.Delta;
                 _numbers.Add(
                     "-" + FloatingNumberLayer.FormatValue(shown),
-                    damage.Target,
+                    change.Target,
                     UiTheme.DamageTextColor,
                     shown);
             }
-        }
-
-        // 回血绿字仍按本步生命净增生成；有掉血事件时两者都会显示（红字不会被抵消）。
-        foreach ((BallState ball, double hpBefore) in before)
-        {
-            double delta = ball.Hp - hpBefore;
-            if (delta >= 0.05)
+            else if (change.Delta > 0.0)
             {
-                _numbers.Add("+" + FloatingNumberLayer.FormatValue(delta), ball, UiTheme.HealTextColor, delta);
+                _numbers.Add(
+                    "+" + FloatingNumberLayer.FormatValue(change.Delta),
+                    change.Target,
+                    UiTheme.HealTextColor,
+                    change.Delta);
             }
         }
 

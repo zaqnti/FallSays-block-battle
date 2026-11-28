@@ -201,7 +201,7 @@ public static class StatusSystem
         if (pendingChargeHeal && ball.Hp < ball.MaxHp && ball.IsNegative)
         {
             // 负极冻住期间收到的“充满回血”，解冻那一刻补做一次。
-            ball.Hp = Math.Min(ball.MaxHp, ball.Hp + world.Rules.Pole.NegativeFullHeal);
+            HpChangeSystem.Heal(world, ball, world.Rules.Pole.NegativeFullHeal);
         }
 
         while (ball.PendingFullCount > 0)
@@ -509,7 +509,7 @@ public static class StatusSystem
             }
             else
             {
-                ball.Hp = Math.Min(ball.MaxHp, ball.Hp + ball.BurnHealHp);
+                HpChangeSystem.Heal(world, ball, ball.BurnHealHp);
                 BattleRecorder.Event($"{ball.Name} 因烧伤回复 {BattleRecorder.Number(ball.BurnHealHp)} 生命（现在 {BattleRecorder.Number(ball.Hp)}/{BattleRecorder.Number(ball.MaxHp)}）");
             }
         }
@@ -594,7 +594,7 @@ public static class StatusSystem
         {
             // 第 2 次：生命上限 / 当前生命 / 基础攻击力提升。
             ball.MaxHp += level.MaxHpBonus;
-            ball.Hp = Math.Min(ball.MaxHp, ball.Hp + level.HpBonus);
+            HpChangeSystem.Heal(world, ball, level.HpBonus);
             ball.Attack += level.AttackBonus;
         }
         else
@@ -618,7 +618,7 @@ public static class StatusSystem
 
         if (ball.PendingHealHp > 0.0 && ball.Hp < ball.MaxHp)
         {
-            ball.Hp = Math.Min(ball.MaxHp, ball.Hp + ball.PendingHealHp);
+            HpChangeSystem.Heal(world, ball, ball.PendingHealHp);
         }
 
         ball.PendingHealHp = 0.0;

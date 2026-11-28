@@ -347,7 +347,7 @@ public static class SubstituteSystem
 
         BallState owner = state.Owner;
         double hp = Math.Max(1.0, Math.Round(owner.MaxHp * state.Rule.ReviveHpRatio));
-        owner.Hp = hp;
+        HpChangeSystem.Revive(world, owner, hp);
 
         // 复活按“重新上场”处理：清掉退场前残留的临时状态，避免带着冰冻 / 护盾复活。
         owner.Shield = 0.0;

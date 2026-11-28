@@ -451,7 +451,7 @@ public static class ChargeSystem
             return;
         }
 
-        ball.Hp = Math.Min(ball.MaxHp, ball.Hp + rules.NegativeFullHeal);
+        HpChangeSystem.Heal(world, ball, rules.NegativeFullHeal);
         BattleEventBus.Emit(BattleEvent.ChargeFullHeal(ball, world));
     }
 
@@ -466,7 +466,7 @@ public static class ChargeSystem
                 continue;
             }
 
-            member.Hp = Math.Min(member.MaxHp, member.Hp + rules.PositiveFullHeal);
+            HpChangeSystem.Heal(world, member, rules.PositiveFullHeal);
             BattleEventBus.Emit(BattleEvent.PositiveFullHeal(member, world));
         }
     }
