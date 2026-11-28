@@ -22,6 +22,10 @@ public sealed class FloatingNumberLayer
     private const double OffsetMax = 60.0;
     private const double OffsetOpacity = 50.0 / 255.0;
 
+    // 描边：文字最边缘套 1 像素白色描边，同色数字（比如两个红字）叠在一起时靠白边区分开。
+    private const int OutlineSize = 1;
+    private static readonly Color OutlineColor = new(1f, 1f, 1f);
+
     private readonly List<FloatingNumber> _numbers = new();
 
     /// <summary>清空当前所有飘字（换世界 / 重开一局时用）。</summary>
@@ -117,8 +121,18 @@ public sealed class FloatingNumberLayer
         {
             float alpha = FloatAlpha(number.Age);
             var color = new Color(number.Color.R, number.Color.G, number.Color.B, alpha);
+            var outline = new Color(OutlineColor.R, OutlineColor.G, OutlineColor.B, alpha);
             float y = number.Position.Y - (float)(number.Age * 48.0);
-            UiTheme.DrawTextCentered(overlay, number.Text, number.FontSize, color, number.Position.X, y, bold: true);
+            UiTheme.DrawTextCentered(
+                overlay,
+                number.Text,
+                number.FontSize,
+                color,
+                number.Position.X,
+                y,
+                bold: true,
+                outlineColor: outline,
+                outlineSize: OutlineSize);
         }
     }
 
