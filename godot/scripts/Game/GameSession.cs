@@ -26,6 +26,13 @@ public sealed class RosterEntry
     /// 非电极方块为 null。
     /// </summary>
     public double? ElectrodeAngle { get; set; }
+
+    /// <summary>
+    /// 正负极到电极中心的距离（像素）。默认等于 ELECTRODE_RADIUS；
+    /// 编辑器中单独拖动某一极后，按两极实际距离记录，重建时才能让另一极保持不动。
+    /// 非电极方块为 null。
+    /// </summary>
+    public double? ElectrodeRadius { get; set; }
 }
 
 /// <summary>
@@ -429,7 +436,8 @@ public sealed class GameSession
         double y,
         string? displayName = null,
         string? team = null,
-        double? electrodeAngle = null)
+        double? electrodeAngle = null,
+        double? electrodeRadius = null)
     {
         if (blockId == Rules.Pole.PositiveBlockId.Replace("block_positive", "block_electrode"))
         {
@@ -440,7 +448,8 @@ public sealed class GameSession
                 world,
                 electrode,
                 (id, px, py) => CreateBall(id, px, py),
-                electrodeAngle);
+                electrodeAngle,
+                electrodeRadius);
             world.Balls.Remove(electrode);
             if (team is not null)
             {
@@ -485,7 +494,8 @@ public sealed class GameSession
         foreach (RosterEntry entry in Roster)
         {
             BallState ball = SpawnBlock(
-                world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team, entry.ElectrodeAngle);
+                world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team,
+                entry.ElectrodeAngle, entry.ElectrodeRadius);
             byName[entry.DisplayName] = ball;
         }
 

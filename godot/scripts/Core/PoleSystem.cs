@@ -23,13 +23,16 @@ public static class PoleSystem
         BattleWorld world,
         BallState electrode,
         Func<string, double, double, BallState> factory,
-        double? angleOverride = null)
+        double? angleOverride = null,
+        double? radiusOverride = null)
     {
         PoleRules rules = world.Rules.Pole;
-        // 编辑器重建世界时传入上次记录的方向，保证同一对电极不会因重建而换位；
+        // 编辑器重建世界时传入上次记录的方向/半径，保证同一对电极不会因重建而换位；
         // Battle 里不传则仍然随机，保持原有战斗随机性。
         double angle = angleOverride ?? world.Random.NextDouble() * Math.PI * 2.0;
-        double radius = rules.ElectrodeRadius;
+        double radius = radiusOverride is double customRadius
+            ? Math.Max(1.0, customRadius)
+            : rules.ElectrodeRadius;
 
         BallState positive = factory(rules.PositiveBlockId, 0.0, 0.0);
         BallState negative = factory(rules.NegativeBlockId, 0.0, 0.0);
@@ -372,7 +375,7 @@ public static class PoleSystem
 
     /// <summary>
     /// 长大一次（对应 try_positive_growth）：尺寸 +2；长满 5 次后恢复初始尺寸并分裂出克隆体。
-    /// 只由“正极定时产出一轮”触发，连锁产出不算。
+    /// 只在“正极定时产出一轮、且这一轮真的生成了至少一颗充能球”后触发；连锁产出不算。
     /// </summary>
     public static void TryPositiveGrowth(BattleWorld world, BallState mother)
     {

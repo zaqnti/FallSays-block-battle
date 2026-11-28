@@ -318,7 +318,8 @@ public partial class EditorScreen : Control
         {
             int before = _world.Balls.Count;
             BallState spawned = _session.SpawnBlock(
-                _world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team, entry.ElectrodeAngle);
+                _world, entry.BlockId, entry.X, entry.Y, entry.DisplayName, entry.Team,
+                entry.ElectrodeAngle, entry.ElectrodeRadius);
             for (int i = before; i < _world.Balls.Count; i++)
             {
                 BallState ball = _world.Balls[i];
@@ -333,9 +334,10 @@ public partial class EditorScreen : Control
                 {
                     BallState positive = ball.IsPositive ? ball : ball.ElectrodePartner;
                     BallState negative = positive.ElectrodePartner!;
-                    entry.ElectrodeAngle = Math.Atan2(
-                        positive.CenterY - negative.CenterY,
-                        positive.CenterX - negative.CenterX);
+                    double pairDx = positive.CenterX - negative.CenterX;
+                    double pairDy = positive.CenterY - negative.CenterY;
+                    entry.ElectrodeAngle = Math.Atan2(pairDy, pairDx);
+                    entry.ElectrodeRadius = Math.Sqrt(pairDx * pairDx + pairDy * pairDy) / 2.0;
                 }
             }
         }
@@ -400,51 +402,32 @@ public partial class EditorScreen : Control
         double x = Math.Clamp(position.X - _dragOffset.X, WallThickness, 800 - WallThickness - ball.HitboxWidth);
         double y = Math.Clamp(position.Y - _dragOffset.Y, WallThickness, 600 - WallThickness - ball.HitboxHeight);
 
-        // 拖动电极的任意一极时，整对正负极一起平移：保持原来的直径方向和半径，
-        // 不重建世界，所以不会再随机换位置。
+        // 只移动被鼠标按住的那一极，另一极留在原地；同时把这对电极的新中心/半径/方向
+        // 写回名单行，下一次重建世界时两极端点仍能回到现在的位置。
+        entry.X = x;
+        entry.Y = y;
+        ball.X = x;
+        ball.Y = y;
+
         if (ball.ElectrodePartner is BallState partner && _world.Balls.Contains(partner))
         {
-            double dx = x - ball.X;
-            double dy = y - ball.Y;
-            double radius = Math.Sqrt(
-                Math.Pow(ball.CenterX - partner.CenterX, 2) + Math.Pow(ball.CenterY - partner.CenterY, 2)) / 2.0;
-            double halfW = radius + Math.Max(ball.HitboxWidth, partner.HitboxWidth) / 2.0;
-            double halfH = radius + Math.Max(ball.HitboxHeight, partner.HitboxHeight) / 2.0;
-            double centerX = Math.Clamp(
-                (ball.CenterX + partner.CenterX) / 2.0 + dx,
-                WallThickness + halfW,
-                800 - WallThickness - halfW);
-            double centerY = Math.Clamp(
-                (ball.CenterY + partner.CenterY) / 2.0 + dy,
-                WallThickness + halfH,
-                600 - WallThickness - halfH);
-            double offsetX = (ball.CenterX - partner.CenterX) / 2.0;
-            double offsetY = (ball.CenterY - partner.CenterY) / 2.0;
-
-            ball.X = centerX + offsetX - ball.HitboxWidth / 2.0;
-            ball.Y = centerY + offsetY - ball.HitboxHeight / 2.0;
-            partner.X = centerX - offsetX - partner.HitboxWidth / 2.0;
-            partner.Y = centerY - offsetY - partner.HitboxHeight / 2.0;
+            BallState positive = ball.IsPositive ? ball : partner;
+            BallState negative = positive.ElectrodePartner!;
+            double pairDx = positive.CenterX - negative.CenterX;
+            double pairDy = positive.CenterY - negative.CenterY;
+            double centerX = (positive.CenterX + negative.CenterX) / 2.0;
+            double centerY = (positive.CenterY + negative.CenterY) / 2.0;
 
             // 名单行记录的是“电极本体”的左上角；本体尺寸（50）和正负极（30）不同，
-            // 必须用图鉴里的本体尺寸换算，否则下次重建整对会偏移 (50-30)/2 = 10 像素。
+            // 必须用图鉴里的本体尺寸换算，否则重建时整对会偏移 (50-30)/2 = 10 像素。
             double entrySize = _session.Data.Blocks.TryGetValue(entry.BlockId, out BlockDef? electrodeDef)
                 ? electrodeDef.Size
                 : ball.HitboxWidth;
             entry.X = centerX - entrySize / 2.0;
             entry.Y = centerY - entrySize / 2.0;
-            BallState positive = ball.IsPositive ? ball : partner;
-            BallState negative = positive.ElectrodePartner!;
-            entry.ElectrodeAngle = Math.Atan2(
-                positive.CenterY - negative.CenterY,
-                positive.CenterX - negative.CenterX);
-            return;
+            entry.ElectrodeAngle = Math.Atan2(pairDy, pairDx);
+            entry.ElectrodeRadius = Math.Sqrt(pairDx * pairDx + pairDy * pairDy) / 2.0;
         }
-
-        entry.X = x;
-        entry.Y = y;
-        ball.X = x;
-        ball.Y = y;
     }
 
     public override void _Process(double delta)

@@ -131,10 +131,11 @@ public static class ChargeSystem
             while (ball.ChargeTimer >= rules.ChargeBallInterval)
             {
                 ball.ChargeTimer -= rules.ChargeBallInterval;
-                ProduceRound(world, ball, exclude: null);
+                int produced = ProduceRound(world, ball, exclude: null);
 
-                // “长大”只由定时产出触发，连锁产出不算。
-                if (ball.HasSkill("grow_positive"))
+                // “长大”只由定时产出触发，连锁产出不算；而且这一轮必须真的生成了球，
+                // 没有可发球的负极/正极时不能凭空长大、分裂。
+                if (produced > 0 && ball.HasSkill("grow_positive"))
                 {
                     PoleSystem.TryPositiveGrowth(world, ball);
                 }
@@ -164,10 +165,12 @@ public static class ChargeSystem
     ///   蓝球：每条另一端是场上负极的导线各发一颗（点对点、立刻出发）；
     ///   黄球：给导线距离 ≤ 3 的其它正极排一颗（延迟 0.6 秒）；
     ///   额外蓝球：25% 概率再从导线距离 ≥ 2 的负极里挑一颗（多段路径）。
+    /// 返回这一轮实际生成/排队的球数；0 表示没有目标，不能触发“长大”。
     /// </summary>
-    public static void ProduceRound(BattleWorld world, BallState positive, BallState? exclude)
+    public static int ProduceRound(BattleWorld world, BallState positive, BallState? exclude)
     {
         PoleRules rules = world.Rules.Pole;
+        int produced = 0;
 
         // 蓝球：直接相连（导线距离 1）的负极。
         foreach (KeyValuePair<BallState, int> pair in positive.WireDistances.ToList())
@@ -179,6 +182,7 @@ public static class ChargeSystem
             }
 
             LaunchChargeBall(world, positive, pair.Key, new List<BallState> { positive, pair.Key });
+            produced += 1;
         }
 
         // 黄球：附近的正极（导线距离 ≤ 3），沿最短导线路径飞，延迟 0.6 秒出发。
@@ -211,13 +215,14 @@ public static class ChargeSystem
                     Path = path,
                     DelayLeft = rules.YellowDelay,
                 });
+                produced += 1;
             }
         }
 
         // 额外蓝球：25% 概率，从导线距离 ≥ 2 的负极里挑（跳过两端还在冷却的）。
         if (world.Random.NextDouble() >= rules.IndirectChance)
         {
-            return;
+            return produced;
         }
 
         var indirectCandidates = new List<(BallState Target, List<BallState> Path)>();
@@ -240,7 +245,7 @@ public static class ChargeSystem
 
         if (indirectCandidates.Count == 0)
         {
-            return;
+            return produced;
         }
 
         (BallState indirectTarget, List<BallState> indirectPath) =
@@ -248,6 +253,7 @@ public static class ChargeSystem
         LaunchChargeBall(world, positive, indirectTarget, indirectPath);
         indirectTarget.ChargeTargetCooldown = rules.IndirectCooldown;
         positive.ChargeRecvCooldown = rules.IndirectCooldown;
+        return produced + 1;
     }
 
     /// <summary>发射一颗充能球：起点在发球者中心，沿路径飞行。</summary>
