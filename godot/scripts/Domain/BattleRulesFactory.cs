@@ -18,8 +18,15 @@ namespace BallGame.Domain;
 /// </summary>
 public static class BattleRulesFactory
 {
-    /// <summary>从加载好的配置数据生成战斗规则。</summary>
-    public static BattleRules FromConfig(ConfigData data)
+    /// <summary>
+    /// 从加载好的配置数据生成战斗规则。
+    /// parameterAliases：技能配置.txt 里的 parameter 别名表（别名 → { type, params }），
+    /// 运行时由 SkillValueResolver 按名字求值（数值变量 / 角度变量 / 目标选择）。
+    /// 不传时表示没有别名（例如测试里手写规则），行为与以前一致。
+    /// </summary>
+    public static BattleRules FromConfig(
+        ConfigData data,
+        IReadOnlyDictionary<string, object?>? parameterAliases = null)
     {
         var rules = new BattleRules
         {
@@ -50,6 +57,7 @@ public static class BattleRulesFactory
 
         BuildStatusRules(data, rules);
         BuildSkillRules(data, rules);
+        BuildParameterAliases(parameterAliases, rules);
         BuildTagTables(data, rules);
         BuildFlameUpgradeLevels(data, rules);
         BuildEffectNumbers(data, rules);
@@ -198,6 +206,46 @@ public static class BattleRulesFactory
             {
                 rules.SkillPolarities[pair.Key] = polarity;
             }
+        }
+    }
+
+    /// <summary>
+    /// 把技能配置.txt 的 parameter 别名表转成 Core 层规则：
+    /// 别名名 → ParameterAliasRule { Type, Params }，运行时由 SkillValueResolver 求值。
+    /// 表结构来自 SkillBuilder.ParseSkills 的第二个返回值。
+    /// </summary>
+    private static void BuildParameterAliases(
+        IReadOnlyDictionary<string, object?>? parameterAliases,
+        BattleRules rules)
+    {
+        if (parameterAliases is null)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, object?> pair in parameterAliases)
+        {
+            if (pair.Value is not Dictionary<string, object?> spec)
+            {
+                continue;
+            }
+
+            string? type = spec.GetValueOrDefault("type") as string;
+            if (type is null)
+            {
+                continue;
+            }
+
+            var rule = new ParameterAliasRule { Type = type };
+            if (spec.GetValueOrDefault("params") is Dictionary<string, object?> parameters)
+            {
+                foreach (KeyValuePair<string, object?> item in parameters)
+                {
+                    rule.Params[item.Key] = item.Value;
+                }
+            }
+
+            rules.ParameterAliases[pair.Key] = rule;
         }
     }
 

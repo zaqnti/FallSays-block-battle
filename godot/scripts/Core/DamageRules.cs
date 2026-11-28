@@ -213,6 +213,12 @@ public sealed class BattleRules
     /// <summary>技能 id → 技能定义（含内置技能与技能配置.txt 里的通用技能）。</summary>
     public Dictionary<string, SkillRule> Skills { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 技能配置.txt 的参数别名：别名 → 类型 + 规范化参数。
+    /// 运行时由 SkillValueResolver 求值（数字 / 角度 / 目标）；没写别名时为空表。
+    /// </summary>
+    public Dictionary<string, ParameterAliasRule> ParameterAliases { get; } = new(StringComparer.Ordinal);
+
     /// <summary>内置技能 id 集合：这些技能有专门实现，不参与通用引擎。</summary>
     public HashSet<string> BuiltinSkillIds { get; } = new(StringComparer.Ordinal);
 

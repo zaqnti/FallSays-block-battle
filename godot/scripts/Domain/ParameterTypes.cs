@@ -76,10 +76,11 @@ public sealed record ValidateParameterResult(
 /// </summary>
 public static class ParameterTypes
 {
-    // ---------- 四种参数类型的正式 id ----------
+    // ---------- 五种参数类型的正式 id ----------
     public const string TargetSelector = "target_selector";
     public const string DistanceTo = "distance_to";
     public const string NumberSource = "number_source";
+    public const string AngleSource = "angle_source";
     public const string DamageSet = "damage_set";
 
     /// <summary>参数类型别名：配置文件里写中文类型名也可以。</summary>
@@ -95,6 +96,10 @@ public static class ParameterTypes
         ["value_source"] = NumberSource,
         ["数值来源"] = NumberSource,
         ["数值"] = NumberSource,
+        ["angle_source"] = AngleSource,
+        ["方向来源"] = AngleSource,
+        ["角度来源"] = AngleSource,
+        ["角度"] = AngleSource,
         ["damage_set"] = DamageSet,
         ["伤害集合"] = DamageSet,
         ["伤害补集"] = DamageSet,
@@ -272,12 +277,53 @@ public static class ParameterTypes
                     continue;
 
                 case "target_ref":
-                    // 目标引用：可以写 self / target（自己 / 当前目标），也可以写另一个参数别名。
+                {
+                    // 复合参数写法：用花括号把整个目标定义包起来，内容和 parameter 别名定义同构：
+                    //   target: { type: target_selector, { mode: nearest, team: enemy } }
+                    if (rawValue is IDictionary<string, object?> inlineDefinition)
+                    {
+                        object? inlineType = inlineDefinition.TryGetValue("type", out object? typeValue)
+                            ? typeValue
+                            : inlineDefinition.TryGetValue("类型", out object? typeValueChinese)
+                                ? typeValueChinese
+                                : null;
+                        object? inlineParams = inlineDefinition.TryGetValue("params", out object? paramsValue)
+                            ? paramsValue
+                            : inlineDefinition.TryGetValue("参数", out object? paramsValueChinese)
+                                ? paramsValueChinese
+                                : null;
+                        ValidateParameterResult inner = ValidateParameter(inlineType, inlineParams);
+                        if (inner.Errors.Count > 0)
+                        {
+                            foreach (string message in inner.Errors)
+                            {
+                                errors.Add($"参数类型“{spec.DisplayName}”的字段“{fieldName}”：{message}");
+                            }
+
+                            continue;
+                        }
+
+                        if (inner.CanonicalType != TargetSelector)
+                        {
+                            errors.Add($"参数类型“{spec.DisplayName}”的字段“{fieldName}”的复合参数必须是 target_selector 类型。");
+                            continue;
+                        }
+
+                        canonical[fieldName] = new Dictionary<string, object?>
+                        {
+                            ["type"] = inner.CanonicalType,
+                            ["params"] = inner.Parameters,
+                        };
+                        continue;
+                    }
+
+                    // 直接写目标引用：可以写 self / target（自己 / 当前目标），也可以写另一个参数别名。
                     // 别名是否存在、是不是 target_selector 类型，要等整份文件都读完再查，
                     // 所以这里先原样存下来，由 skill_loader 做第二遍校验。
                     if (rawValue is not string targetText || targetText.Trim().Length == 0)
                     {
-                        errors.Add($"参数类型“{spec.DisplayName}”的字段“{fieldName}”必须填目标参数别名或 self/target。");
+                        errors.Add($"参数类型“{spec.DisplayName}”的字段“{fieldName}”必须填目标参数别名、self/target，"
+                                   + "或用花括号写复合参数 { type: target_selector, { ... } }。");
                         continue;
                     }
 
@@ -285,6 +331,7 @@ public static class ParameterTypes
                         ? reference
                         : targetText;
                     continue;
+                }
 
                 default:
                 {
@@ -409,7 +456,8 @@ public static class ParameterTypes
             [NumberSource] = new ParameterTypeSpec
             {
                 DisplayName = "数值来源",
-                Description = "取某个方块身上的一个数字：初始/当前最大生命值、攻击力/当前攻击力。",
+                Description = "取某个方块身上的一个数字：初始/当前最大生命值、当前生命值、当前速度、"
+                              + "初始/当前攻击力、当前防御、基础大小（撞 0 速度普通方块时施加的力）。",
                 Fields = new Dictionary<string, ParameterFieldSpec>
                 {
                     ["value"] = new ParameterFieldSpec
@@ -421,10 +469,20 @@ public static class ParameterTypes
                             ["初始最大生命值"] = "initial_max_hp",
                             ["current_max_hp"] = "current_max_hp",
                             ["当前最大生命值"] = "current_max_hp",
+                            ["current_hp"] = "current_hp",
+                            ["当前生命值"] = "current_hp",
+                            ["当前生命"] = "current_hp",
+                            ["current_speed"] = "current_speed",
+                            ["当前速度"] = "current_speed",
                             ["attack"] = "attack", ["攻击力"] = "attack",
                             ["初始攻击力"] = "attack", ["攻击"] = "attack",
                             ["current_attack"] = "current_attack",
                             ["当前攻击力"] = "current_attack",
+                            ["current_defense"] = "current_defense",
+                            ["当前防御"] = "current_defense",
+                            ["basis_force"] = "basis_force",
+                            ["基础大小"] = "basis_force",
+                            ["基础力"] = "basis_force",
                         },
                         Default = "current_max_hp",
                     },
@@ -433,6 +491,37 @@ public static class ParameterTypes
                         Aliases = new[] { "target", "目标", "对象" },
                         Kind = "target_ref",
                         Default = TargetReferenceSelf,
+                    },
+                },
+            },
+            [AngleSource] = new ParameterTypeSpec
+            {
+                DisplayName = "角度来源",
+                Description = "算出一个方向（角度，单位度，0 = 正右、90 = 正下）：移动方向 / 反移动方向 / "
+                              + "指向某个目标 / 正上正下正左正右。",
+                Fields = new Dictionary<string, ParameterFieldSpec>
+                {
+                    ["angle"] = new ParameterFieldSpec
+                    {
+                        Aliases = new[] { "angle", "角度", "方向" },
+                        Choices = new Dictionary<string, string>
+                        {
+                            ["move_dir"] = "move_dir", ["移动方向"] = "move_dir",
+                            ["move_dir_opposite"] = "move_dir_opposite",
+                            ["反移动方向"] = "move_dir_opposite",
+                            ["toward"] = "toward", ["指向"] = "toward", ["指向目标"] = "toward",
+                            ["up"] = "up", ["正上"] = "up",
+                            ["down"] = "down", ["正下"] = "down",
+                            ["left"] = "left", ["正左"] = "left",
+                            ["right"] = "right", ["正右"] = "right",
+                        },
+                        Default = "move_dir",
+                    },
+                    ["target"] = new ParameterFieldSpec
+                    {
+                        Aliases = new[] { "target", "目标", "对象" },
+                        Kind = "target_ref",
+                        Default = TargetReferenceTarget,
                     },
                 },
             },

@@ -73,6 +73,19 @@ public sealed class EffectRule
 }
 
 /// <summary>
+/// 技能配置.txt 里 parameter 定义的一个参数别名（启动校验、规范化之后的结果）。
+///   Type   = 参数类型（target_selector / distance_to / number_source / angle_source）；
+///   Params = 规范化参数（英文 id 字段 + 内部写法值）。
+/// 运行时由 SkillValueResolver 把别名算成具体数字 / 角度 / 方块。
+/// </summary>
+public sealed class ParameterAliasRule
+{
+    public string Type { get; init; } = "";
+
+    public Dictionary<string, object?> Params { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>
 /// 烈焰升级的某一级要求与效果（对应 config.py 的 FLAME_UPGRADE 列表）。
 /// 第 1 级：速度提升 + 立即失去生命；第 2 级：生命上限 / 当前生命 / 攻击力提升；
 /// 第 3 级：碰撞伤害减免 + 烧伤回血。

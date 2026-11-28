@@ -119,7 +119,8 @@ public static class SkillEngine
     }
 
     /// <summary>
-    /// 执行通用技能的一个效果。支持：回复 / 伤害 / 冰冻 / 烧伤 / 种火 / 施加状态。
+    /// 执行通用技能的一个效果。支持：回复 / 伤害 / 冰冻 / 烧伤 / 种火 / 施加状态 / 施加力。
+    /// 数字参数与「目标」参数都可以是技能配置.txt 的参数别名，由 SkillValueResolver 求值。
     /// 对应 Python 的 run_generic_effect。
     /// </summary>
     public static void RunGenericEffect(
@@ -134,13 +135,14 @@ public static class SkillEngine
         {
             case "回复":
             {
-                BallState? targetBall = ChoiceTarget(ball, effect, target, "自己");
+                BallState? targetBall = ChoiceTarget(world, ball, effect, target, "自己");
                 if (targetBall is null || !targetBall.IsAlive || targetBall.Hp <= 0.0)
                 {
                     return;
                 }
 
-                double amount = Math.Max(0.0, SkillParams.Number(effect.Parameters, "回复量", 5.0));
+                double amount = Math.Max(0.0, SkillValueResolver.ResolveNumber(
+                    world, ball, targetBall, effect.Parameters, "回复量", 5.0));
                 if (amount <= 0.0)
                 {
                     return;
@@ -152,13 +154,14 @@ public static class SkillEngine
 
             case "伤害":
             {
-                BallState? targetBall = ChoiceTarget(ball, effect, target, "目标");
+                BallState? targetBall = ChoiceTarget(world, ball, effect, target, "目标");
                 if (targetBall is null || !targetBall.IsAlive)
                 {
                     return;
                 }
 
-                double amount = Math.Max(0.0, SkillParams.Number(effect.Parameters, "伤害", 5.0));
+                double amount = Math.Max(0.0, SkillValueResolver.ResolveNumber(
+                    world, ball, targetBall, effect.Parameters, "伤害", 5.0));
                 DamageSystem.ApplyDamageToBall(
                     world,
                     targetBall,
@@ -176,7 +179,7 @@ public static class SkillEngine
 
             case "冰冻":
             {
-                BallState? targetBall = ChoiceTarget(ball, effect, target, "目标");
+                BallState? targetBall = ChoiceTarget(world, ball, effect, target, "目标");
                 if (targetBall is null || !targetBall.IsAlive)
                 {
                     return;
@@ -186,14 +189,14 @@ public static class SkillEngine
                     world,
                     targetBall,
                     ball,
-                    SkillParams.Number(effect.Parameters, "减速秒数", 5.0),
-                    SkillParams.Number(effect.Parameters, "冰冻秒数", 3.0));
+                    SkillValueResolver.ResolveNumber(world, ball, targetBall, effect.Parameters, "减速秒数", 5.0),
+                    SkillValueResolver.ResolveNumber(world, ball, targetBall, effect.Parameters, "冰冻秒数", 3.0));
                 return;
             }
 
             case "烧伤":
             {
-                BallState? targetBall = ChoiceTarget(ball, effect, target, "目标");
+                BallState? targetBall = ChoiceTarget(world, ball, effect, target, "目标");
                 if (targetBall is null || !targetBall.IsAlive)
                 {
                     return;
@@ -202,8 +205,8 @@ public static class SkillEngine
                 StatusSystem.ApplyBurn(
                     world,
                     targetBall,
-                    SkillParams.Number(effect.Parameters, "目标等级", 2.0),
-                    SkillParams.Number(effect.Parameters, "目标层数", 2.0));
+                    SkillValueResolver.ResolveNumber(world, ball, targetBall, effect.Parameters, "目标等级", 2.0),
+                    SkillValueResolver.ResolveNumber(world, ball, targetBall, effect.Parameters, "目标层数", 2.0));
                 return;
             }
 
@@ -238,25 +241,62 @@ public static class SkillEngine
                     return;
                 }
 
-                BallState? targetBall = target is not null && target.IsAlive ? target : ball;
+                BallState? declared = SkillValueResolver.ResolveEffectTarget(
+                    world, ball, target, effect.Parameters, "目标");
+                BallState? targetBall = declared is not null && declared.IsAlive ? declared : ball;
                 StatusSystem.SetStatus(
                     world.Rules,
                     targetBall,
                     statusId,
-                    SkillParams.Number(effect.Parameters, "秒数", 3.0));
+                    SkillValueResolver.ResolveNumber(world, ball, targetBall, effect.Parameters, "秒数", 3.0));
+                return;
+            }
+
+            case "施加力":
+            {
+                // 对目标沿某个方向施加一个力：力 / 方向都可以是参数别名（变量），
+                // 力 → 冲量 → 速度变化，真实改变运动状态（不是只写日志）。
+                BallState? targetBall = ChoiceTarget(world, ball, effect, target, "目标");
+                if (targetBall is null || !targetBall.IsAlive)
+                {
+                    return;
+                }
+
+                double force = SkillValueResolver.ResolveNumber(
+                    world, ball, targetBall, effect.Parameters, "力", 100.0);
+                double angle = SkillValueResolver.ResolveAngleDegrees(
+                    world, ball, targetBall, effect.Parameters, "方向", 0.0);
+                if (double.IsNaN(force) || double.IsNaN(angle))
+                {
+                    return;
+                }
+
+                double radians = angle * Math.PI / 180.0;
+                double deltaV = force * ContactSystem.ForceScale / Math.Max(targetBall.Mass, 1e-9);
+                targetBall.Vx += deltaV * Math.Cos(radians);
+                targetBall.Vy += deltaV * Math.Sin(radians);
+                // 力同时记一笔，和碰撞 / 撞墙 / 偏转的力口径一致（标定量）。
+                targetBall.LastForceX += force * Math.Cos(radians);
+                targetBall.LastForceY += force * Math.Sin(radians);
                 return;
             }
         }
     }
 
     /// <summary>
-    /// 效果的目标选择：没写目标 → 施术者自己；写“目标” → 传入的 target；其它写法
-    /// （例如参数别名 self_target）也回退到施术者自己。对应 Python 的 _generic_choice_target。
+    /// 效果的目标选择：没写目标 → 施术者自己；写“目标” → 传入的 target；
+    /// 写参数别名 / 复合参数 target_selector → 按规则选一个方块；选不到回退施术者自己。
+    /// 对应 Python 的 _generic_choice_target。
     /// </summary>
-    private static BallState? ChoiceTarget(BallState ball, EffectRule effect, BallState? target, string defaultChoice)
+    private static BallState? ChoiceTarget(
+        BattleWorld world,
+        BallState ball,
+        EffectRule effect,
+        BallState? target,
+        string defaultChoice)
     {
-        string? choice = SkillParams.Text(effect.Parameters, "目标") ?? defaultChoice;
-        return choice == "目标" && target is not null ? target : ball;
+        return SkillValueResolver.ResolveEffectTarget(
+            world, ball, target, effect.Parameters, defaultChoice);
     }
 
     // ------------------------------------------------------------------

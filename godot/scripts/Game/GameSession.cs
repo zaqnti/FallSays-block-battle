@@ -115,7 +115,7 @@ public sealed class GameSession
             throw new InvalidOperationException(builder.ToString().TrimEnd());
         }
 
-        session.Rules = BattleRulesFactory.FromConfig(session.Data);
+        session.Rules = BattleRulesFactory.FromConfig(session.Data, session.DataResult.ParameterAliases);
         session.LoadBlockDisplayNames();
         session.SetupDefaultRoster();
         session.LoadCoins();
@@ -415,6 +415,7 @@ public sealed class GameSession
             Team = team,
             Hp = def.MaxHp,
             MaxHp = def.MaxHp,
+            InitialMaxHp = def.MaxHp,
             Attack = def.Attack,
             Defense = def.Defense,
         };

@@ -81,6 +81,12 @@ public sealed class BallState
 
     public double MaxHp { get; set; } = 1;
 
+    /// <summary>
+    /// 创建时的最大生命值（图鉴 max_hp）：number_source 的 initial_max_hp 读这个值。
+    /// MaxHp 会被烈焰升级 / 阵营增幅等加成改动，这里永远保留创建时的数值。
+    /// </summary>
+    public double InitialMaxHp { get; set; } = 1;
+
     public double Attack { get; set; }
 
     public double Defense { get; set; }

@@ -394,6 +394,13 @@ public static class SkillBuilder
                 object? value = specParams.TryGetValue(fieldName, out object? fieldValue)
                     ? fieldValue
                     : null;
+                // 复合参数（花括号写完整描述，例如 { type: target_selector, { ... } }）
+                // 已在 ValidateParameter 里递归校验过类型，这里不再按别名字符串检查。
+                if (value is Dictionary<string, object?>)
+                {
+                    continue;
+                }
+
                 string? aliasText = TextOf(value);
                 if (aliasText == ParameterTypes.TargetReferenceSelf
                     || aliasText == ParameterTypes.TargetReferenceTarget)
@@ -434,23 +441,34 @@ public static class SkillBuilder
                 }
 
                 Dictionary<string, object?> effectParams = AsDict(effect.GetValueOrDefault("参数"));
-                string? target = TextOf(effectParams.GetValueOrDefault("目标"));
-                if (target is not null && !SkillConfig.TargetValues.ContainsKey(target))
+                object? targetValue = effectParams.GetValueOrDefault("目标");
+                // 复合参数 target_selector 已在 ValidateParameter 里校验过，跳过别名字符串检查。
+                if (targetValue is not Dictionary<string, object?>)
                 {
-                    if (!parameters.ContainsKey(target))
+                    string? target = TextOf(targetValue);
+                    if (target is not null && !SkillConfig.TargetValues.ContainsKey(target))
                     {
-                        errors.Add($"技能“{pair.Key}”的效果目标“{target}”既不是自己/目标/非队友/队友/已冰冻，"
-                            + "也不是 parameter 别名。");
-                    }
-                    else if (GetParameterType(parameters, target) != ParameterTypes.TargetSelector)
-                    {
-                        errors.Add($"技能“{pair.Key}”的效果目标别名“{target}”不是 target_selector 类型。");
+                        if (!parameters.ContainsKey(target))
+                        {
+                            errors.Add($"技能“{pair.Key}”的效果目标“{target}”既不是自己/目标/非队友/队友/已冰冻，"
+                                + "也不是 parameter 别名。");
+                        }
+                        else if (GetParameterType(parameters, target) != ParameterTypes.TargetSelector)
+                        {
+                            errors.Add($"技能“{pair.Key}”的效果目标别名“{target}”不是 target_selector 类型。");
+                        }
                     }
                 }
 
                 foreach (KeyValuePair<string, object?> parameter in effectParams)
                 {
                     if (!SkillConfig.NumericEffectParamKeys.Contains(parameter.Key))
+                    {
+                        continue;
+                    }
+
+                    // 复合参数（花括号写完整描述）已在 ValidateParameter 里校验。
+                    if (parameter.Value is Dictionary<string, object?>)
                     {
                         continue;
                     }

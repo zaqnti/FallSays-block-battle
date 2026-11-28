@@ -53,6 +53,7 @@ internal static class Program
         RunPoleConfigTests();
         RunGoldenTraceTests();
         RunForceTests();
+        RunApplyForceEffectTests();
         RunContactRuleOrderTests();
         RunWallContactTests();
         RunFireZoneContactTests();
@@ -829,6 +830,11 @@ internal static class Program
         CheckClose(frozenBall.Hp, 565, "冻住的方块被撞多掉 5 点（30+5=35）");
         // 冻住的方块攻击力为 0（当前攻击力规则），所以撞击方这次不掉血。
         CheckClose(hitter.Hp, 600, "冻住的方块攻击力为 0，撞击方不掉血");
+        // 冰冻撞飞也要记力（口径同碰撞）：撞击方的速度没再变（Δv 0），
+        // 冻住方从 -120（弹性交换后）被撞飞到 -72，额外 Δv +48 → 额外力 +24，
+        // 叠加碰撞力 -120 → 合力 -96。
+        CheckClose(hitter.LastForceX, 120, "冰冻撞飞：撞击方碰撞力 120 仍记录");
+        CheckClose(frozenBall.LastForceX, -96, "冰冻撞飞：冻住方合力 = 碰撞 -120 + 撞飞 +24");
     }
 
     // ------------------------------------------------------------------
@@ -1332,7 +1338,7 @@ internal static class Program
             configPath,
             Path.Combine(dataDir, "技能配置.txt"),
             Path.Combine(dataDir, "技能说明配置.txt"));
-        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data);
+        BattleRules rules = BattleRulesFactory.FromConfig(gameData.Data, gameData.ParameterAliases);
         BattleRules defaults = BattleRules.CreateDefault();
 
         CheckTrue(rules.StatusPolarities.Count == 4, "配置里读出 4 个状态");
@@ -1354,6 +1360,25 @@ internal static class Program
             rules.Skills["apply_freeze"].Triggers.Count == 1 &&
             rules.Skills["apply_freeze"].Triggers[0].Type == "碰撞",
             "内置 apply_freeze 的触发条件是碰撞");
+
+        // 参数别名（变量）表：技能配置.txt 里的 parameter 别名要真的转进运行时规则，
+        // 否则技能里写 amount: current_speed 之类会悄悄回退默认值。
+        CheckTrue(rules.ParameterAliases.Count > 0, "配置里读出参数别名表（运行时变量）");
+        CheckTrue(
+            rules.ParameterAliases.TryGetValue("current_speed", out ParameterAliasRule? speedAlias)
+            && speedAlias is not null && speedAlias.Type == "number_source"
+            && speedAlias.Params.GetValueOrDefault("value") as string == "current_speed",
+            "别名 current_speed 是 number_source → current_speed");
+        CheckTrue(
+            rules.ParameterAliases.TryGetValue("basis_force", out ParameterAliasRule? basisAlias)
+            && basisAlias is not null && basisAlias.Type == "number_source"
+            && basisAlias.Params.GetValueOrDefault("value") as string == "basis_force",
+            "别名 basis_force 是 number_source → basis_force");
+        CheckTrue(
+            rules.ParameterAliases.TryGetValue("toward_nearest_enemy", out ParameterAliasRule? towardAlias)
+            && towardAlias is not null && towardAlias.Type == "angle_source"
+            && towardAlias.Params.GetValueOrDefault("angle") as string == "toward",
+            "别名 toward_nearest_enemy 是 angle_source → toward");
         CheckClose(
             rules.Frozen.ThawDamageBase,
             defaults.Frozen.ThawDamageBase,
@@ -2236,6 +2261,156 @@ internal static class Program
         CheckClose(circA.LastForceMagnitude, circB.LastForceMagnitude, "圆碰：双方受力大小相等");
         CheckClose(circA.LastForceX + circB.LastForceX, 0, "圆碰：双方受力 x 分量相反");
         CheckClose(circA.LastForceY + circB.LastForceY, 0, "圆碰：双方受力 y 分量相反");
+    }
+
+    /// <summary>
+    /// “施加力”效果 + 参数别名（变量）的运行时求值：
+    /// 力 / 方向既可以写数字，也可以写 number_source / angle_source 参数别名，
+    /// 执行后必须真的改变方块速度（不是只写日志）。
+    /// </summary>
+    private static void RunApplyForceEffectTests()
+    {
+        // ① 基准：力 100、方向 0°（正右）、质量 100 → Δv = 100 × 200 ÷ 100 = 200。
+        BattleWorld world = new BattleWorld();
+        BallState caster = Square("block_1", 100, 300);
+        BallState victim = Square("block_1", 300, 300);
+        world.Balls.Add(caster);
+        world.Balls.Add(victim);
+
+        ApplyForce(world, caster, victim, force: 100.0, angle: 0.0);
+        CheckClose(victim.Vx, 200.0, "施加力：力 100 施加给质量 100 的方块 → 速度 +200");
+        CheckClose(victim.Vy, 0.0, "施加力：方向 0°（正右）不改 y 方向速度");
+        CheckClose(victim.LastForceX, 100.0, "施加力：LastForceX 记录力 100");
+        CheckClose(victim.LastForceY, 0.0, "施加力：LastForceY 为 0");
+        CheckClose(caster.Vx, 0.0, "施加力：目标是别人时施术者自己不动");
+
+        // ② 方向可以直接写枚举值：down（正下 90°）/ up（正上 -90°）/ left（正左 180°）。
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "down");
+        CheckClose(victim.Vy, 200.0, "施加力：方向写枚举值 down → 速度 +200 向 y 正方向");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "up");
+        CheckClose(victim.Vy, -200.0, "施加力：方向写枚举值 up → 速度 -200 向 y 负方向");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "left");
+        CheckClose(victim.Vx, -200.0, "施加力：方向写枚举值 left → 速度 -200 向 x 负方向");
+
+        // ③ 数字变量（number_source）：当前速度 / 当前生命 / 当前防御 / 基础大小。
+        world.Rules.ParameterAliases["当前速度"] = NumberAlias("current_speed");
+        world.Rules.ParameterAliases["当前生命"] = NumberAlias("current_hp");
+        world.Rules.ParameterAliases["当前防御"] = NumberAlias("current_defense");
+        world.Rules.ParameterAliases["基础大小"] = NumberAlias("basis_force");
+
+        caster.Vx = 200.0;
+        caster.Vy = 0.0;
+        caster.Hp = 333.0;
+        caster.Defense = 12.0;
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "当前速度", angle: 0.0);
+        CheckClose(victim.Vx, 400.0, "施加力：力写「当前速度」→ 速度 200 → Δv 400");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "当前生命", angle: 0.0);
+        CheckClose(victim.Vx, 666.0, "施加力：力写「当前生命」→ 生命 333 → Δv 666");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "当前防御", angle: 0.0);
+        CheckClose(victim.Vx, 24.0, "施加力：力写「当前防御」→ 防御 12 → Δv 24");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "基础大小", angle: 0.0);
+        CheckClose(victim.Vx, 200.0, "施加力：力写「基础大小」→ 速度 200、质量 100 → 力 100 → Δv 200");
+
+        // ④ 角度变量（angle_source）：move_dir / move_dir_opposite / toward。
+        world.Rules.ParameterAliases["移动方向"] = AngleAlias("move_dir");
+        world.Rules.ParameterAliases["反移动方向"] = AngleAlias("move_dir_opposite");
+        world.Rules.ParameterAliases["指向目标"] = AngleAlias("toward", "target");
+        caster.Vx = 200.0;
+        caster.Vy = 0.0;
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "移动方向");
+        CheckClose(victim.Vx, 200.0, "施加力：方向写「移动方向」→ 施术者向右 → 目标受力向右");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "反移动方向");
+        CheckClose(victim.Vx, -200.0, "施加力：方向写「反移动方向」→ 目标受力向左");
+        caster.X = 300.0;
+        caster.Y = 500.0;
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: "指向目标");
+        CheckClose(victim.Vy, -200.0, "施加力：方向写「指向目标」→ 目标在施术者正上方 → 受力向上（Vy -200）");
+        caster.X = 100.0;
+        caster.Y = 300.0;
+
+        // ⑤ 目标变量（target_selector）：目标参数写「最近敌人」→ 力施加给最近的那个方块。
+        world.Rules.ParameterAliases["最近敌人"] = TargetSelectorAlias("nearest", "enemy");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: 100.0, angle: 0.0, targetChoice: "最近敌人");
+        CheckClose(victim.Vx, 200.0, "施加力：目标写「最近敌人」→ 力施加给最近的敌方方块");
+
+        // ⑥ 数字变量（distance_to）：到目标的距离 200 → 力 200 → Δv 400。
+        world.Rules.ParameterAliases["到目标距离"] = DistanceAlias("target");
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "到目标距离", angle: 0.0);
+        CheckClose(victim.Vx, 400.0, "施加力：力写「到目标距离」→ 距离 200 → Δv 400");
+
+        // ⑦ 兜底：力写不存在的别名 → 按默认 100 算，不会崩、不会变成 0。
+        ResetMotion(victim);
+        ApplyForce(world, caster, victim, force: "不存在的别名", angle: 0.0);
+        CheckClose(victim.Vx, 200.0, "施加力：力写了不存在的别名 → 回退默认力 100");
+    }
+
+    private static void ResetMotion(BallState ball)
+    {
+        ball.Vx = 0.0;
+        ball.Vy = 0.0;
+        ball.LastForceX = 0.0;
+        ball.LastForceY = 0.0;
+    }
+
+    private static void ApplyForce(
+        BattleWorld world,
+        BallState caster,
+        BallState? target,
+        object force,
+        object? angle = null,
+        string targetChoice = "目标")
+    {
+        var effect = new EffectRule { Type = "施加力" };
+        effect.Parameters["力"] = force;
+        if (angle is not null)
+        {
+            effect.Parameters["方向"] = angle;
+        }
+
+        effect.Parameters["目标"] = targetChoice;
+        SkillEngine.RunGenericEffect(world, caster, "test_apply_force", effect, target, null);
+    }
+
+    private static ParameterAliasRule NumberAlias(string value)
+    {
+        var alias = new ParameterAliasRule { Type = "number_source" };
+        alias.Params["value"] = value;
+        return alias;
+    }
+
+    private static ParameterAliasRule AngleAlias(string angle, string target = "target")
+    {
+        var alias = new ParameterAliasRule { Type = "angle_source" };
+        alias.Params["angle"] = angle;
+        alias.Params["target"] = target;
+        return alias;
+    }
+
+    private static ParameterAliasRule TargetSelectorAlias(string mode, string team)
+    {
+        var alias = new ParameterAliasRule { Type = "target_selector" };
+        alias.Params["mode"] = mode;
+        alias.Params["team"] = team;
+        return alias;
+    }
+
+    private static ParameterAliasRule DistanceAlias(string target)
+    {
+        var alias = new ParameterAliasRule { Type = "distance_to" };
+        alias.Params["target"] = target;
+        return alias;
     }
 
     /// <summary>

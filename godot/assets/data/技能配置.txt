@@ -5,9 +5,9 @@
 #
 # 支持的类型：
 #   condition: wait / collision / wall_hit / attacked / lose_life / life_reduce
-#   effect:    heal / damage / freeze / burn / plant_fire
+#   effect:    heal / damage / freeze / burn / plant_fire / apply_force（施加力）
 #   special:   bind
-#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）/ damage_set（伤害集合）
+#   parameter: target_selector（选择目标）/ distance_to（到目标的距离）/ number_source（数值来源）/ angle_source（角度来源）/ damage_set（伤害集合）
 #
 # 伤害效果（damage）可以多写三个可选参数，不写就用默认值：
 #   damage_type:   normal / fire / ice / lightning（或 "普通"/"火焰"/"冰冻"/"雷电"）
@@ -34,7 +34,9 @@
 #
 # parameter: 别名 用来把复杂的参数选择规则取一个短名字；
 # 技能效果里写 target: 别名 就会按这个别名去选目标。
-# 可以用在数字参数（回复量/伤害/秒数……）上的别名，会直接变成数字。
+# 可以用在数字参数（回复量/伤害/秒数/力……）上的别名，会直接变成数字。
+# 可以用在角度参数（施加力的方向）上的别名，会变成角度（单位：度，正右 0°、
+# 正下 90°、正左 180°、正上 -90°，和游戏里的 x/y 坐标系一致）。
 # 可用字段和可选值见 parameter_types.py 和 help.md。
 
 parameter: self_target, {
@@ -140,7 +142,52 @@ parameter: current_attack_power, {
 #     }
 # },
 
-# 9. 伤害集合（写法“(全集yy)非xx”；目前只登记类型，还没有效果使用它）：
+# 9. 当前速度（数字）= 方块此刻的速度大小（像素/秒），被撞飞、冰冻时都会变
+parameter: current_speed, {
+    type: number_source,
+    {
+        value: current_speed
+    }
+},
+
+# 10. 当前生命值（数字）= 这一局此刻的生命值（受伤后变小）
+parameter: current_hp, {
+    type: number_source,
+    {
+        value: current_hp
+    }
+},
+
+# 11. 当前防御（数字）= 方块此刻的防御值（只减攻击伤害）
+parameter: current_defense, {
+    type: number_source,
+    {
+        value: current_defense
+    }
+},
+
+# 12. 基础大小（数字）= 该方块此刻撞一个“速度为 0 的普通方块”时会受到的力
+#     例：普通方块（质量 100、速度 200）撞静止普通方块 → 力 = 100，和“力=100”的基准一致
+parameter: basis_force, {
+    type: number_source,
+    {
+        value: basis_force
+    }
+},
+
+# 13. 角度来源（angle_source）：给“施加力”效果的“方向”用的变量（单位：度）。
+#     自带几个枚举值：move_dir（移动方向）/ move_dir_opposite（反移动方向）/
+#     up / down / left / right（正上 / 正下 / 正左 / 正右）。
+#     想“指向某个方块”，把 target 填成目标参数别名（也可以填 self / target）：
+parameter: toward_nearest_enemy, {
+    type: angle_source,
+    {
+        angle: toward,
+        target: nearest_enemy_target
+    }
+},
+
+# 14. 伤害集合（写法“(全集yy)非xx”；目前只登记类型，还没有效果使用它）：
 #    “(全集：攻击)非火焰伤害” = universe: "攻击", exclude: "火焰"
 #    exclude 必须是 universe 的子集：攻击能排除普通/火焰/冰冻/雷电/碰撞；
 #    失去生命、生命减少只能排除碰撞。
@@ -155,6 +202,10 @@ parameter: current_attack_power, {
 # 用法示例（写在效果的参数里）：
 #   effect: { type: damage, { amount: current_attack_power, target: nearest_enemy_target } }
 #   effect: { type: heal,   { amount: initial_max_hp, target: self_target } }
+#   effect: { type: apply_force, { amount: basis_force, angle: move_dir_opposite, target: self_target } }
+#     —— 沿“反移动方向”给自己施加“基础大小”的力（撞击时用来主动刹车 / 反推）。
+#   effect: { type: apply_force, { amount: 100, angle: down, target: nearest_enemy_target } }
+#     —— 给最近的敌方方块一个向下、大小为 100 的力。
 
 # ==================== 技能 ====================
 

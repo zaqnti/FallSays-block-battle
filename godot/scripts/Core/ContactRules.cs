@@ -201,20 +201,42 @@ public static class ContactRuleRegistry
         {
             if (a.Frozen && !b.Frozen)
             {
+                double aOldVx = a.Vx;
+                double aOldVy = a.Vy;
+                double bOldVx = b.Vx;
+                double bOldVy = b.Vy;
                 b.Vx = -context.BVx0;
                 b.Vy = -context.BVy0;
                 a.Vx = context.BVx0 * world.Rules.FrozenKnockRatio;
                 a.Vy = context.BVy0 * world.Rules.FrozenKnockRatio;
+                RecordKnockForce(a, aOldVx, aOldVy);
+                RecordKnockForce(b, bOldVx, bOldVy);
             }
             else if (b.Frozen && !a.Frozen)
             {
+                double aOldVx = a.Vx;
+                double aOldVy = a.Vy;
+                double bOldVx = b.Vx;
+                double bOldVy = b.Vy;
                 a.Vx = -context.AVx0;
                 a.Vy = -context.AVy0;
                 b.Vx = context.AVx0 * world.Rules.FrozenKnockRatio;
                 b.Vy = context.AVy0 * world.Rules.FrozenKnockRatio;
+                RecordKnockForce(a, aOldVx, aOldVy);
+                RecordKnockForce(b, bOldVx, bOldVy);
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// 把冰冻撞飞造成的速度变化记成一笔力（口径同碰撞 / 撞墙 / 偏转：Δv × 质量 ÷ 200）。
+        /// 冰冻撞飞是直接覆盖速度，这里补记力，避免力读数与实际运动变化对不上。
+        /// </summary>
+        private static void RecordKnockForce(BallState ball, double oldVx, double oldVy)
+        {
+            ball.LastForceX += (ball.Vx - oldVx) * ball.Mass / ContactSystem.ForceScale;
+            ball.LastForceY += (ball.Vy - oldVy) * ball.Mass / ContactSystem.ForceScale;
         }
     }
 
