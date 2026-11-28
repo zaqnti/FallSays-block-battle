@@ -36,7 +36,7 @@ public sealed class SidebarScroll
     /// <summary>“存活方块：”名单是否展开（原版默认展开）。</summary>
     public bool RosterExpanded { get; set; } = true;
 
-    /// <summary>已展开说明框的条目，key 形如 "skill:技能id" / "effect:效果id" / "buff:状态id"。</summary>
+    /// <summary>已展开说明框的条目，key 形如 "skill:技能id" / "effect:效果id" / "status:状态id"。</summary>
     public HashSet<string> ExpandedDetails { get; } = new();
 
     /// <summary>鼠标在窗口里的位置（绘制折叠行悬停、滚动条悬停用）。</summary>
@@ -185,7 +185,7 @@ public sealed class SidebarScroll
             return;
         }
 
-        // ③ 详情卡里的技能/特殊效果/buff 名字：展开或收起说明框。
+        // ③ 详情卡里的技能/特殊效果/状态名字：展开或收起说明框。
         if (viewRect.HasPoint(point))
         {
             foreach ((string key, Rect2 rect) in DetailHits)

@@ -495,8 +495,8 @@ public static class SidebarDrawer
                 }
             }
 
-            // ---- buff：烧伤显示等级/层数，其它状态显示剩余秒数 ----
-            AddLine("buff：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
+            // ---- 状态：烧伤显示等级/层数，其它状态显示剩余秒数 ----
+            AddLine("状态：", DetailFontSize, bold: true, color: TextColor, gapBefore: DetailSectionGap);
             if (ball.Statuses.Count == 0)
             {
                 AddLine("· " + DetailEmptyText, DetailFontSize, color: EmptyColor, indent: 6f, gapBefore: DetailItemGap);
@@ -516,7 +516,7 @@ public static class SidebarDrawer
                         suffix = "（剩余 " + Number(Math.Max(0.0, status.TimeLeft)) + " 秒）";
                     }
 
-                    AddDetailItem("buff:" + status.Id, "· " + status.Name + suffix, session.StatusDescription(status.Id));
+                    AddDetailItem("status:" + status.Id, "· " + status.Name + suffix, session.StatusDescription(status.Id));
                 }
             }
 

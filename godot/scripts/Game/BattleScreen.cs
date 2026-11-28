@@ -132,7 +132,7 @@ public partial class BattleScreen : Control
     }
 
     /// <summary>
-    /// 截图验收专用：模拟点一下详情卡里第一个可展开的条目（技能/特殊效果/buff 名字），
+    /// 截图验收专用：模拟点一下详情卡里第一个可展开的条目（技能/特殊效果/状态名字），
     /// 用来截图验证“点名字弹出说明框”是否正常。必须在界面画过至少一帧之后调用。
     /// </summary>
     public bool DebugClickFirstSidebarDetail()
