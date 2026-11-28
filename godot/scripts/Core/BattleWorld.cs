@@ -682,7 +682,7 @@ public sealed class BattleWorld
 
     /// <summary>
     /// 正横/正竖方向防卡死：速度方向正好水平或垂直时，随机偏 0.5~2 度。
-    /// 速度大小不变，只改方向。
+    /// 偏转定义为施加「偏转力」：只改方向、不改速率，力记录进 LastForceX/Y。
     /// </summary>
     internal void NudgeAxisAlignedDirection(BallState ball)
     {
@@ -710,14 +710,21 @@ public sealed class BattleWorld
         angle += offsetDeg * Math.PI / 180.0;
 
         // 用偏转后的角度重新生成速度，速度大小保持不变。
-        ball.Vx = speed * Math.Cos(angle);
-        ball.Vy = speed * Math.Sin(angle);
+        double newVx = speed * Math.Cos(angle);
+        double newVy = speed * Math.Sin(angle);
+
+        // 偏转力：Δv × 质量 ÷ ForceScale。方向 = Δv（偏转方向），只改方向不改速率。
+        ball.LastForceX += (newVx - ball.Vx) * ball.Mass / ContactSystem.ForceScale;
+        ball.LastForceY += (newVy - ball.Vy) * ball.Mass / ContactSystem.ForceScale;
+
+        ball.Vx = newVx;
+        ball.Vy = newVy;
     }
 
     /// <summary>
     /// 防僵持①的偏转：给每个存活方块的方向随机拧一个小角度（最多 StallNudgeDeg 度，默认 3°），
-    /// 速度大小保持不变。做法参考旧版绳子“僵持换向”的设计：不突然换随机方向，
-    /// 只在原方向附近偏一点，观感自然。
+    /// 速度大小保持不变。偏转 = 施加偏转力（见 RotateVelocity）。做法参考旧版绳子“僵持换向”的
+    /// 设计：不突然换随机方向，只在原方向附近偏一点，观感自然。
     /// 只剩 2 个方块时让它们反向偏转，保证两者的相对方向一定改变——否则两边同时
     /// 朝同一边偏、仍然平行，就可能一直追不上。
     /// </summary>
@@ -758,7 +765,7 @@ public sealed class BattleWorld
 
     /// <summary>
     /// 防僵持②的偏转：让一对“卡在同一水平线”的方块反向各偏一点（默认 ±3° 以内，速度不变），
-    /// 撞完这一下它们就会朝上下两个方向分开，不再沿原线反复弹。
+    /// 撞完这一下它们就会朝上下两个方向分开，不再沿原线反复弹。偏转 = 施加偏转力。
     /// </summary>
     private void NudgeBallsApart(BallState a, BallState b)
     {
@@ -771,7 +778,11 @@ public sealed class BattleWorld
         RotateVelocity(b, -baseOffset);
     }
 
-    /// <summary>把方块的速度方向旋转 offsetRad（弧度），速度大小保持不变；速度接近 0 时不动。</summary>
+    /// <summary>
+    /// 把方块的速度方向旋转 offsetRad（弧度），速度大小保持不变；速度接近 0 时不动。
+    /// 偏转定义为施加「偏转力」：偏转力的方向就是速度变化的 Δv 方向（决定往哪边偏），
+    /// 大小 = 冲量 ÷ ForceScale；速度 = 原速度 + 偏转力产生的速度变化。
+    /// </summary>
     private static void RotateVelocity(BallState ball, double offsetRad)
     {
         double speed = Math.Sqrt(ball.Vx * ball.Vx + ball.Vy * ball.Vy);
@@ -781,8 +792,15 @@ public sealed class BattleWorld
         }
 
         double angle = Math.Atan2(ball.Vy, ball.Vx) + offsetRad;
-        ball.Vx = speed * Math.Cos(angle);
-        ball.Vy = speed * Math.Sin(angle);
+        double newVx = speed * Math.Cos(angle);
+        double newVy = speed * Math.Sin(angle);
+
+        // 偏转力：Δv × 质量 ÷ ForceScale。方向 = Δv（偏转方向），只改方向不改速率。
+        ball.LastForceX += (newVx - ball.Vx) * ball.Mass / ContactSystem.ForceScale;
+        ball.LastForceY += (newVy - ball.Vy) * ball.Mass / ContactSystem.ForceScale;
+
+        ball.Vx = newVx;
+        ball.Vy = newVy;
     }
 
     /// <summary>

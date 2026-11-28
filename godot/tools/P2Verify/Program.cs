@@ -205,6 +205,13 @@ internal static class Program
         CheckClose(ball.Vx, 120 * Math.Cos(expectedAngle), "偏转 0.5 度后 vx 符合公式", 1e-9);
         CheckClose(ball.Vy, 120 * Math.Sin(expectedAngle), "偏转 0.5 度后 vy 符合公式", 1e-9);
 
+        // 偏转 = 施加偏转力：本步受力 = 撞墙力（+x 方向 120）+ 偏转力（Δv × 质量 ÷ 200）。
+        double nudgeForceX = (ball.Vx - 120) * ball.Mass / ContactSystem.ForceScale;
+        double nudgeForceY = (ball.Vy - 0) * ball.Mass / ContactSystem.ForceScale;
+        CheckClose(ball.LastForceX, 120 + nudgeForceX, "撞墙后偏转：受力 = 撞墙力 120 + 偏转力 x 分量");
+        CheckClose(ball.LastForceY, nudgeForceY, "撞墙后偏转：受力 y 分量 = 偏转力 y 分量");
+        CheckTrue(nudgeForceX < 0 && nudgeForceY < 0, "偏转力方向 = 速度变化方向（向左偏 → 偏转力向左）");
+
         // 斜向撞墙不偏转：vy 保持 60。
         var obliqueWorld = new BattleWorld { Random = new FixedRandomSource(0.0, 0.0) };
         var obliqueBall = Square("block_1", 16.5, 300);
