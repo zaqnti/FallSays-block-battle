@@ -37,13 +37,15 @@ logs/
 *.log
 *.ailog
 
-# 记忆语义检索的向量索引（由 tools/memory_search.py 生成，能从文档重新建，不入库）。
-.dsh/embedding/
-
-# 学习资料（视频/文档/独立游戏等）体积大、可能涉及版权，只在本机使用，不入库；
-# 只保留 .gitkeep 占住空文件夹，clone 后仍能看到入口，用户放资料时保持空目录。
-学习/学习资料/*
-!学习/学习资料/.gitkeep
+# —— 私有文件：只在本机保留，不进入公开仓库（2026-11-29 决定）——————————————
+# .dsh/ 存开发记忆、角色指令与技能；AGENTS.local.md 是本地角色协议；学习/ 含外部资料与笔记；
+# opencode.json 是本地工具配置；tools/memory_search.py 依赖本机 Ollama。
+# 这些内容会暴露本机绝对路径、Windows 用户名与开发过程，因此不进公开仓库。
+.dsh/
+AGENTS.local.md
+学习/
+opencode.json
+tools/memory_search.py
 
 # 本机便携工具链（换机后装的 Godot 4.7.2 .NET、.NET SDK、MinGit 的安装包与解压目录，
 # 500MB+）：换机时随整个项目文件夹复制，不属于游戏内容，不入库。
