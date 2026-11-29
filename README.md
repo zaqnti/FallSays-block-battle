@@ -41,6 +41,10 @@ dotnet run --project godot/tools/P2Verify/P2Verify.csproj
 > 仓库不包含作者本机的 `工具链/`（便携 Godot/.NET）与 `runtime/`（旧 Python 版遗留），
 > 所以 `启动游戏.bat`、`自动打包.bat`、`tools/验收.py` 在公开仓库里不能直接运行；
 > 需要时按 `机制约定/发布与运行环境.md` 自备环境。
+>
+> 本仓库是公开版：作者本机的 AI 协作者记忆与私有资料（`.dsh/`、`AGENTS.local.md`、
+> `学习/`、`opencode.json`、`tools/memory_search.py`）不随仓库分发；文档里出现这些路径时，
+> 按「作者本机专有」理解即可。
 
 ## 仓库结构
 
